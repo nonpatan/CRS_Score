@@ -71,6 +71,10 @@
   .field { margin-bottom: 14px; }
   .field:last-child { margin-bottom: 0; }
   .field-note { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  #kg-owner { min-height: 44px; }
+  #kg-owner-error { color: var(--danger); }
+  #kg-owner-error:empty { margin: 0; }
+  #kg-owner-readonly { margin: 0; }
   .credit-readonly { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--bg); color: var(--ink); min-height: 44px; }
   .credit-warning { color: var(--amber); }
   .credit-warning summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
@@ -441,6 +445,17 @@
     <div id="readonly-banner" style="display:none; background:var(--danger-soft); color:var(--danger); padding:8px 12px; border-radius:8px; margin-bottom:14px; font-size:13px;">
       คุณไม่ใช่เจ้าของวิชานี้ — ดูได้อย่างเดียว แก้ไข/ลบไม่ได้ (ให้ admin ตั้งเป็นเจ้าของก่อน)
     </div>
+    <div id="kg-subject-owner" hidden>
+      <div id="kg-owner-editor" hidden>
+        <div class="field">
+          <label for="kg-owner">ครูประจำวิชา (เลือกด้วยอีเมล)</label>
+          <select id="kg-owner" required aria-describedby="kg-owner-error"></select>
+          <div id="kg-owner-error" class="field-note" role="alert"></div>
+        </div>
+        <button type="button" class="primary" id="btn-save-kg-owner">บันทึกครูประจำวิชา</button>
+      </div>
+      <p id="kg-owner-readonly" hidden>ครูประจำวิชา <strong id="kg-owner-name"></strong></p>
+    </div>
     <div id="subject-form-body">
     <h3 class="section-title" id="subject-form-title">ข้อมูลวิชา</h3>
     <div class="field">
@@ -628,6 +643,9 @@ const fYear = document.getElementById("f-year");
 const fTerm = document.getElementById("f-term");
 const fPeriods = document.getElementById("f-periods");
 const fOwner = document.getElementById("f-owner");
+const kgOwner = document.getElementById("kg-owner");
+const kgOwnerError = document.getElementById("kg-owner-error");
+const btnSaveKgOwner = document.getElementById("btn-save-kg-owner");
 const fieldCredits = document.getElementById("field-credits");
 const creditsComputed = document.getElementById("credits-computed");
 const creditsError = document.getElementById("credits-error");
@@ -660,6 +678,7 @@ if (canEditAcademicSettings) {
     o.textContent = (p.email || p.id) + (p.role === "admin" ? " (admin)" : "");
     fOwner.appendChild(o);
   }
+  kgOwner.replaceChildren(...Array.from(fOwner.options, option => option.cloneNode(true)));
 }
 
 // รายการกลางของสมรรถนะ/องค์ประกอบ — ใช้เลือกตอนจัดโครงสร้างรายวิชาเท่านั้น
@@ -835,6 +854,12 @@ function setSubjectInfoDisabled(disabled) {
   }
 }
 
+function setKgOwnerError(message, invalid = false) {
+  kgOwnerError.textContent = message;
+  if (invalid) kgOwner.setAttribute("aria-invalid", "true");
+  else kgOwner.removeAttribute("aria-invalid");
+}
+
 // RLS เป็นตัวกันจริง: หัวหน้าวิชาการแก้ข้อมูลวิชาและโครงสร้างได้ แต่ลบ/กรอกคะแนนไม่ได้
 function applyEditPermissionUI() {
   const kindergarten = isKindergartenSubject(currentSubject);
@@ -843,6 +868,14 @@ function applyEditPermissionUI() {
   const canEditInfo = canEditAcademicSettings && !kindergarten;
   document.getElementById("kindergarten-structure-note").hidden = !kindergarten;
   document.getElementById("subject-form-body").hidden = kindergarten;
+  document.getElementById("kg-subject-owner").hidden = !kindergarten;
+  document.getElementById("kg-owner-editor").hidden = !canEditAcademicSettings;
+  document.getElementById("kg-owner-readonly").hidden = canEditAcademicSettings;
+  if (kindergarten) {
+    kgOwner.value = currentSubject.owner_id || "";
+    document.getElementById("kg-owner-name").textContent = subjectOwnerName(currentSubject);
+    setKgOwnerError("");
+  }
 
   // ข้อมูลวิชา: หัวหน้าวิชาการหรือ admin; ลบวิชา: admin เท่านั้น
   document.getElementById("btn-save-subject").style.display = canEditInfo ? "block" : "none";
@@ -858,7 +891,9 @@ function applyEditPermissionUI() {
   // แบนเนอร์อธิบายสิทธิ์
   const banner = document.getElementById("readonly-banner");
   if (kindergarten) {
-    banner.textContent = "ข้อมูลวิชาอนุบาลเปิดให้ดูอย่างเดียว";
+    banner.textContent = canEditAcademicSettings
+      ? "โครงสร้างวิชาอนุบาลเป็นรายการกลางตามหลักสูตร แก้ได้เฉพาะครูประจำวิชา"
+      : "ข้อมูลวิชาอนุบาลเปิดให้ดูอย่างเดียว";
     banner.style.background = "var(--bg)";
     banner.style.color = "var(--ink)";
     banner.style.display = "block";
@@ -1137,12 +1172,14 @@ function fillSelect(el, items, getLabel, placeholder) {
 // โชว์ปีเสมอ เพื่อกันเลือกวิชาผิดปีเมื่อมีวิชาชื่อซ้ำหลายปี (ยืนยันกับผู้ใช้แล้ว)
 function subjectLabel(s) {
   const parts = [s.code || "(ไม่มีรหัส)", s.name];
-  if (isKindergartenSubject(s)) parts.push("อนุบาล");
+  const kindergarten = isKindergartenSubject(s);
+  if (kindergarten) parts.push("อนุบาล");
   if (s.year) parts.push("ปี " + s.year);
   if (s.grade_level) parts.push("ชั้น " + s.grade_level);
   if (s.term) parts.push("เทอม " + s.term);
   if (s.subject_type === "บูรณาการ") parts.push("บูรณาการ");
-  if (sameCodeSiblings(s).length) parts.push(s.owner_id === myUserId ? "ของฉัน" : "ครู " + subjectOwnerName(s));
+  if (kindergarten) parts.push("ครู " + subjectOwnerName(s));
+  else if (sameCodeSiblings(s).length) parts.push(s.owner_id === myUserId ? "ของฉัน" : "ครู " + subjectOwnerName(s));
   return parts.join("  ·  ");
 }
 
@@ -1423,12 +1460,14 @@ function fillYearOptions() {
 }
 
 // ---------- โหลดวิชาทั้งหมด ----------
-async function loadSubjects(selectId) {
+async function loadSubjects(selectId, stillSelected = () => true) {
   const { data, error } = await sb.from("subjects").select("*").order("created_at");
   if (error) { showToast("โหลดวิชาไม่สำเร็จ: " + error.message, false); return; }
+  if (!stillSelected()) return;
   allSubjects = data || [];
   const memberResult = await fetchAllRows(() => sb.from("integration_members")
     .select("id,integrated_subject_id,member_subject_id"));
+  if (!stillSelected()) return;
   integrationMembersLoaded = !memberResult.error;
   integrationMembers = memberResult.error ? [] : memberResult.data;
   if (memberResult.error) showToast("โหลดรายการตรวจหน่วยกิตวิชาบูรณาการไม่สำเร็จ: " + memberResult.error.message, false);
@@ -1439,6 +1478,7 @@ async function loadSubjects(selectId) {
     showToast(yearError.message, false);
     return;
   }
+  if (!stillSelected()) return;
   if (selectId) {
     // เพิ่ง สร้าง/แก้ไข วิชานี้มา — ตั้งตัวกรองให้ตรงกับวิชานี้ จะได้ไม่หายไปจากลิสต์
     const target = allSubjects.find(s => s.id === selectId);
@@ -1562,6 +1602,67 @@ document.getElementById("expand-units").addEventListener("click", () => {
 document.getElementById("collapse-units").addEventListener("click", () => {
   units.forEach(unit => collapsedUnits.add(unitFoldKey(unit.id)));
   renderStructure();
+});
+
+let savingKgOwner = false;
+kgOwner.addEventListener("change", () => setKgOwnerError(""));
+btnSaveKgOwner.addEventListener("click", async () => {
+  const subject = currentSubject;
+  if (!canEditAcademicSettings || !isKindergartenSubject(subject) || savingKgOwner) return;
+  const owner_id = kgOwner.value;
+  setKgOwnerError("");
+  if (!owner_id) {
+    setKgOwnerError("กรุณาเลือกครูประจำวิชา", true);
+    kgOwner.focus();
+    return;
+  }
+  if (owner_id === subject.owner_id) {
+    showToast("ไม่มีการเปลี่ยนแปลง", true);
+    return;
+  }
+
+  const stillSelected = () => currentSubject === subject && elSubject.value === subject.id;
+  savingKgOwner = true;
+  try {
+    const agreed = await window.crsAskConfirm({
+      title: "เปลี่ยนครูประจำวิชาอนุบาล",
+      message: "เปลี่ยนครูประจำวิชา " + subject.name + " " + subject.grade_level + " ปี " + subject.year +
+        " จาก " + subjectOwnerName(subject) + " เป็น " + subjectOwnerName({ owner_id }) +
+        "\n\nครูใหม่จะกรอกพัฒนาการ สมรรถนะ และส่งแผนของวิชานี้ได้ ครูเดิมจะทำไม่ได้แล้ว",
+      okLabel: "เปลี่ยนครูประจำวิชา",
+      danger: false
+    });
+    if (!agreed || !stillSelected() || kgOwner.value !== owner_id) return;
+    kgOwner.disabled = btnSaveKgOwner.disabled = true;
+    btnSaveKgOwner.textContent = "กำลังบันทึก…";
+    // ตรวจครูเดิมที่ยืนยันไว้ เผื่อมีคนเปลี่ยนจากอีกเครื่องระหว่างเปิดกล่องยืนยัน
+    const update = sb.from("subjects").update({ owner_id }).eq("id", subject.id);
+    const matchPreviousOwner = subject.owner_id ? update.eq("owner_id", subject.owner_id) : update.is("owner_id", null);
+    const { data, error } = await matchPreviousOwner.select("id").maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!data) throw new Error("กรุณาเปิดวิชานี้ใหม่เพื่อตรวจสอบครูประจำวิชาและสิทธิ์ก่อนลองอีกครั้ง");
+
+    subject.owner_id = owner_id;
+    const listed = allSubjects.find(row => row.id === subject.id);
+    if (listed) {
+      listed.owner_id = owner_id;
+      const option = Array.from(elSubject.options).find(item => item.value === listed.id);
+      if (option) option.textContent = subjectLabel(listed);
+    }
+    if (stillSelected()) {
+      renderSubjectHead();
+      await loadSubjects(subject.id, stillSelected);
+    }
+    showToast("บันทึกครูประจำวิชาแล้ว", true);
+  } catch (error) {
+    const message = "บันทึกครูประจำวิชาไม่สำเร็จ: " + error.message;
+    if (stillSelected()) setKgOwnerError(message);
+    showToast(message, false);
+  } finally {
+    savingKgOwner = false;
+    kgOwner.disabled = btnSaveKgOwner.disabled = false;
+    btnSaveKgOwner.textContent = "บันทึกครูประจำวิชา";
+  }
 });
 
 // ---------- บันทึกข้อมูลวิชา (สร้างใหม่ หรือแก้ไข) ----------
@@ -2627,6 +2728,7 @@ function renderSubjectHead() {
   };
   if (isKindergartenSubject(s)) {
     addChip("อนุบาล");
+    addChip("ครู " + subjectOwnerName(s), "muted");
     addChip(s.subject_type === "บูรณาการ" ? members.length + " วิชาย่อย" : currentEnrollments.length + " คน", "muted");
     return;
   }
