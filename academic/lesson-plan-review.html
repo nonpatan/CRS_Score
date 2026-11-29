@@ -73,7 +73,7 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 <div id="toast" class="toast" role="status" aria-live="polite"></div></main></div>
 <script type="module">
 import { sb, requireAuth, signOut, getProfile, getAcademicYears, getActiveYear, setActiveYear, academicYearOf, academicTermOf, GRADE_ORDER, fetchAllRows } from '../supabase-client.js?k4=20261128-5';
-import { planOverallStatus, isIntegratedParent, summarizeSubjectPlans, samplingSummary, queueLabel, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText } from './lesson-plans.js?v=10';
+import { planOverallStatus, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, samplingSummary, queueLabel, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText } from './lesson-plans.js?v=11';
 const session = await requireAuth();
 if (!session) {} else {
   const $ = id => document.getElementById(id);
@@ -89,6 +89,7 @@ if (!session) {} else {
   const histories = new Map(), yearCache = new Map(), yearLoads = new Map();
   function toast(message,ok = true) { $('toast').textContent = message; $('toast').className = 'toast show '+(ok ? 'ok' : 'err'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'),5000); }
   function setBusy(value) { busy = value; document.querySelectorAll('button,input,select,textarea').forEach(node => node.disabled = value); }
+  const subjectName = subject => subject?.group_name || subject?.name || 'ไม่พบวิชา';
   const subjectMeta = subject => subject ? `${esc(subject.grade_level)} · ${subject.term == null ? 'ทั้งปี '+esc(subject.year) : 'ภาค '+esc(subject.term)+'/'+esc(subject.year)}` : 'ไม่พบข้อมูลวิชา';
   const canReview = plan => isReviewer && (isAdmin || plan.created_by !== session.user.id);
   const needsReview = status => ['ส่งแล้ว','รอตรวจ'].includes(status);
@@ -112,11 +113,11 @@ if (!session) {} else {
   function renderQueue() {
     const queue = recheckQueue();
     $('queue-count').textContent = 'ตรวจซ้ำ '+queue.length+' แผน';
-    $('queue').innerHTML = queue.map(plan => { const subject = subjectFor(plan); return `<li><button type="button" data-plan="${esc(plan.id)}" aria-current="${plan.id === selectedId}"><strong>${esc(subject?.name || 'ไม่พบวิชา')} · ${weekLabel(plan,subject)}</strong><span class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(subject?.grade_level || '')} · ${isKg(subject) ? 'ส่งแก้: แผน' : esc(queueLabel(plan))}</span><span class="meta">ส่ง ${esc(date(plan.submitted_at))}</span></button></li>`; }).join('');
+    $('queue').innerHTML = queue.map(plan => { const subject = subjectFor(plan); return `<li><button type="button" data-plan="${esc(plan.id)}" aria-current="${plan.id === selectedId}"><strong>${esc(subjectName(subject))} · ${weekLabel(plan,subject)}</strong><span class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(subject?.grade_level || '')} · ${isKg(subject) ? 'ส่งแก้: แผน' : esc(queueLabel(plan))}</span><span class="meta">ส่ง ${esc(date(plan.submitted_at))}</span></button></li>`; }).join('');
     $('queue-empty').hidden = queue.length > 0;
     const rows = subjectRows().filter(row => row.summary.submitted > 0 && ($('show-all').checked || !row.sampling.done));
     $('sample-count').textContent = rows.length+' วิชา';
-    $('sample-subjects').innerHTML = rows.map(({subject,summary,sampling}) => `<li><button type="button" data-subject="${esc(subject.id)}" aria-current="${subject.id === selectedSubjectId}"><strong>${esc(subject.name)}</strong><span class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</span><span>สุ่มแล้ว ${sampling.sampled}/${sampling.target} · ส่งแล้ว ${summary.submitted} แผน</span></button></li>`).join('');
+    $('sample-subjects').innerHTML = rows.map(({subject,summary,sampling}) => `<li><button type="button" data-subject="${esc(subject.id)}" aria-current="${subject.id === selectedSubjectId}"><strong>${esc(subjectName(subject))}</strong><span class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</span><span>สุ่มแล้ว ${sampling.sampled}/${sampling.target} · ส่งแล้ว ${summary.submitted} แผน</span></button></li>`).join('');
     $('sample-empty').hidden = rows.length > 0; $('sample-empty').textContent = $('show-all').checked ? 'ไม่มีวิชาที่ส่งแผนในช่วงนี้' : 'ทุกวิชาสุ่มตรวจครบแล้ว';
   }
   function samplingForm(scope,value) {
@@ -138,7 +139,7 @@ if (!session) {} else {
     const kg = isKg(subject);
     const documents = kg ? [['plan',kgDocumentTitle]] : [['plan','แผนการสอน'],['assessment','การวัดและประเมินผล']];
     const plans = [...subjectPlans(subject.id)].sort((a,b) => a.seq-b.seq), sample = sampleFor(subject.id), count = coverage.sampling.get(subject.id) ?? coverage.defaultCount;
-    $('review-detail').innerHTML = `<h2 id="subject-heading" tabindex="-1">${esc(subject.name)}</h2><p class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</p><p>สุ่มแล้ว ${sample.sampled}/${sample.target} · ส่งแล้ว ${plans.length} แผน</p>
+    $('review-detail').innerHTML = `<h2 id="subject-heading" tabindex="-1">${esc(subjectName(subject))}</h2><p class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</p><p>สุ่มแล้ว ${sample.sampled}/${sample.target} · ส่งแล้ว ${plans.length} แผน</p>
       ${canSetSampling ? samplingForm('subject',count) : `<p class="hint">วิชานี้สุ่ม ${count} แผน${coverage.sampling.has(subject.id) ? ' (กำหนดเฉพาะวิชานี้)' : ' (ใช้ค่ากลาง)'}</p>`}
       <ul class="sample-plans">${plans.map(plan => `<li><h3>${weekLabel(plan,subject)} · ${esc(plan.title)}${plan.teacher_note ? ' <span class="st note">มีหมายเหตุ</span>' : ''}</h3><p class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(plan.planned_periods)} ${kg ? 'วัน' : 'คาบ'}</p><div class="docs">${documents.map(([key,label]) => `<section class="doc"><h3>${label}</h3>${docLink(plan[key+'_url'])}<p>${badge(plan[key+'_status'])} ${stars(plan[key+'_stars'])}</p>${plan[key+'_comment'] ? `<p class="comment">${linkifyText(plan[key+'_comment'])}</p>` : ''}</section>`).join('')}${kg ? `<p class="meta">วัดผล ${kgAssessmentText}</p>` : ''}</div>${plan.teacher_note ? `<div class="teacher-note"><strong><span aria-hidden="true">📝 </span>หมายเหตุจากครู</strong>${linkifyText(plan.teacher_note)}</div>` : ''}
       ${subjectPlanAction(plan)}</li>`).join('')}</ul>`;
@@ -201,7 +202,7 @@ if (!session) {} else {
     if (!plan) { renderSubject(moveFocus); return; }
     const subject = subjectFor(plan), own = plan.created_by === session.user.id && !isAdmin;
     const docs = docsFor(plan), hasPending = docs.some(([key]) => needsReview(plan[key+'_status']));
-    $('review-detail').innerHTML = `<button id="back-subject" type="button">ดูแผนของวิชานี้</button><h2 id="review-heading" tabindex="-1">${esc(subject?.name || 'ไม่พบวิชา')} · ${weekLabel(plan,subject)} · ${esc(plan.title)}</h2><p class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${subjectMeta(subject)} · ${esc(plan.planned_periods)} ${isKg(subject) ? 'วัน' : 'คาบ'}</p>
+    $('review-detail').innerHTML = `<button id="back-subject" type="button">ดูแผนของวิชานี้</button><h2 id="review-heading" tabindex="-1">${esc(subjectName(subject))} · ${weekLabel(plan,subject)} · ${esc(plan.title)}</h2><p class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${subjectMeta(subject)} · ${esc(plan.planned_periods)} ${isKg(subject) ? 'วัน' : 'คาบ'}</p>
       ${own ? '<p class="readonly">แผนของคุณเอง ให้ผู้ดูแลระบบตรวจแทน</p>' : ''}
       ${canReview(plan) ? '<form id="review-form" novalidate>' : '<div class="review-readonly">'}<div class="rv-parts${isKg(subject) ? ' kg-review' : ''}">${docs.map(([key]) => reviewPart(plan,key,false,isKg(subject))).join('')}</div>${plan.teacher_note ? `<div class="teacher-note"><strong><span aria-hidden="true">📝 </span>หมายเหตุจากครู</strong>${linkifyText(plan.teacher_note)}</div>` : ''}
       ${canReview(plan) ? `${hasPending ? '<button id="save-review" class="primary" type="submit">บันทึกผลตรวจ</button>' : ''}</form>` : '</div>'}
@@ -353,20 +354,22 @@ if (!session) {} else {
     if (!yearLoads.has(selectedYear)) yearLoads.set(selectedYear,(async () => {
       const subjects = check(await fetchAllRows(() => sb.from('subjects').select(SUBJECT_COLUMNS).eq('year',selectedYear)));
       const owners = [...new Set(subjects.map(row => row.owner_id).filter(Boolean))], empty = {data:[],error:null};
-      const [membersResult,targetsResult,plansResult,profileRows,samplingResult,settingsRows] = (await Promise.all([
+      const [groups,...results] = await Promise.all([
+        loadPlanGroupRows(() => fetchAllRows(() => sb.rpc('lesson_plan_groups',{p_year:selectedYear}),'subject_id')),
         subjects.length ? fetchAllRows(() => sb.from('integration_members').select('integrated_subject_id,member_subject_id,subjects!integration_members_integrated_subject_id_fkey!inner(year)').eq('subjects.year',selectedYear),['integrated_subject_id','member_subject_id']) : empty,
         subjects.length ? fetchAllRows(() => sb.from('lesson_plan_targets').select('subject_id,plan_count,subjects!inner(year)').eq('subjects.year',selectedYear),'subject_id') : empty,
         subjects.length ? fetchAllRows(() => sb.from('lesson_plans').select(PLAN_COLUMNS+',subjects!inner(year)').eq('subjects.year',selectedYear)) : empty,
         owners.length ? fetchAllRows(() => sb.from('profiles').select('id,name,email').in('id',owners)) : empty,
         subjects.length ? fetchAllRows(() => sb.from('lesson_plan_sampling').select('subject_id,sample_count,subjects!inner(year)').eq('subjects.year',selectedYear),'subject_id') : empty,
         sb.from('app_settings').select('value').eq('key','lesson_plan_sample_default')
-      ])).map(check);
+      ]);
+      const [membersResult,targetsResult,plansResult,profileRows,samplingResult,settingsRows] = results.map(check);
       const defaultCount = Number(settingsRows[0]?.value);
       if (!Number.isInteger(defaultCount) || defaultCount < 0 || defaultCount > 60) throw new Error('ยังไม่พบค่ากลางจำนวนสุ่มตรวจที่ถูกต้อง');
       // ใช้ relation เฉพาะกรองปี ไม่เก็บคีย์ subjects ที่ embed มาใน state
       const withoutSubject = ({subjects:embeddedSubject,...row}) => row;
       const memberRows = membersResult.map(withoutSubject), targetRows = targetsResult.map(withoutSubject), planRows = plansResult.map(withoutSubject), samplingRows = samplingResult.map(withoutSubject);
-      const visibleSubjects = subjects.filter(subject => !isIntegratedParent(subject,memberRows)), visibleIds = new Set(visibleSubjects.map(subject => subject.id));
+      const visibleSubjects = applyPlanGroups(subjects.filter(subject => !isIntegratedParent(subject,memberRows)),groups), visibleIds = new Set(visibleSubjects.map(subject => subject.id));
       const data = {year:selectedYear,subjects:visibleSubjects,allSubjects:subjects,members:memberRows,targets:targetRows,plans:planRows.filter(plan => visibleIds.has(plan.subject_id)),profiles:new Map(profileRows.map(row => [row.id,row.name || row.email || 'ไม่ระบุชื่อครู'])),sampling:new Map(samplingRows.map(row => [row.subject_id,row.sample_count])),defaultCount};
       yearCache.set(selectedYear,data); return data;
     })());
@@ -389,14 +392,15 @@ if (!session) {} else {
     const submitted = rows.reduce((total,row) => total+row.summary.submitted,0), target = rows.reduce((total,row) => total+row.summary.target,0);
     const ids = new Set(rows.map(row => row.subject.id)), waiting = recheckQueue().filter(plan => ids.has(plan.subject_id)).length;
     $('kpis').innerHTML = [[rows.length,'วิชาที่ต้องมีแผน'],[rows.filter(row => row.summary.state === 'none').length,'ยังไม่มีแผนเลย'],[waiting,'รอตรวจซ้ำ'],[submitted+'/'+target,'แผนส่งแล้ว/ทั้งหมด'],[rows.filter(row => !row.sampling.done).length,'วิชาที่ยังสุ่มไม่ครบ']].map(([value,label]) => `<div class="kpi"><b>${value}</b><span>${label}</span></div>`).join('');
-    const filtered = rows.filter(row => matches(row,chip)).sort((a,b) => GRADE_ORDER.indexOf(a.subject.grade_level)-GRADE_ORDER.indexOf(b.subject.grade_level) || String(a.subject.term ?? '').localeCompare(String(b.subject.term ?? '')) || a.subject.name.localeCompare(b.subject.name,'th'));
+    const filtered = rows.filter(row => matches(row,chip)).sort((a,b) => GRADE_ORDER.indexOf(a.subject.grade_level)-GRADE_ORDER.indexOf(b.subject.grade_level) || String(a.subject.term ?? '').localeCompare(String(b.subject.term ?? '')) || subjectName(a.subject).localeCompare(subjectName(b.subject),'th'));
     let lastGroup = '';
     $('coverage-body').innerHTML = filtered.map(({subject,summary,sampling}) => {
       const group = subject.grade_level+' · '+(subject.term == null ? 'นับทั้งปี '+year : 'ภาค '+subject.term+'/'+year);
       let header = ''; if (group !== lastGroup) { header = `<tr class="grp"><th scope="rowgroup" colspan="8">${esc(group)}</th></tr>`; lastGroup = group; }
       const member = coverage.members.find(row => row.member_subject_id === subject.id), parent = coverage.allSubjects.find(row => row.id === member?.integrated_subject_id);
+      const label = subject.group_name ? `<strong>${esc(subject.group_name)}</strong>` : `<strong>${esc(subject.name)}</strong> ${esc(subject.code || '')}${parent ? `<div class="meta">วิชาย่อยของ ${esc(parent.name)}</div>` : ''}`;
       const status = {none:['none','✕ ยังไม่มีแผน'],partial:['fix','◐ ส่งไม่ครบ'],complete:['ok','✓ ครบ']}[summary.state];
-      return header+`<tr><td data-l="วิชา"><strong>${esc(subject.name)}</strong> ${esc(subject.code || '')}${parent ? `<div class="meta">วิชาย่อยของ ${esc(parent.name)}</div>` : ''}${isKg(subject) ? `<div class="meta">วัดผล ${kgAssessmentText}</div>` : ''}</td><td data-l="ครู">${subject.owner_id ? esc(coverage.profiles.get(subject.owner_id) || 'ไม่พบชื่อครู') : '<span class="st none">ไม่มีครูเจ้าของวิชา</span>'}</td><td data-l="สถานะ"><span class="st ${status[0]}">${status[1]}</span></td><td class="num" data-l="ส่ง/เป้า">${summary.submitted}/${summary.target || '—'}</td><td class="num" data-l="ผ่าน">${summary.passed}</td><td class="num" data-l="รอตรวจซ้ำ">${summary.waiting}</td><td class="num" data-l="ขอแก้">${summary.fix}</td><td class="num" data-l="สุ่มตรวจ">${sampling.sampled}/${sampling.target}</td></tr>`;
+      return header+`<tr><td data-l="วิชา">${label}${isKg(subject) ? `<div class="meta">วัดผล ${kgAssessmentText}</div>` : ''}</td><td data-l="ครู">${subject.owner_id ? esc(coverage.profiles.get(subject.owner_id) || 'ไม่พบชื่อครู') : '<span class="st none">ไม่มีครูเจ้าของวิชา</span>'}</td><td data-l="สถานะ"><span class="st ${status[0]}">${status[1]}</span></td><td class="num" data-l="ส่ง/เป้า">${summary.submitted}/${summary.target || '—'}</td><td class="num" data-l="ผ่าน">${summary.passed}</td><td class="num" data-l="รอตรวจซ้ำ">${summary.waiting}</td><td class="num" data-l="ขอแก้">${summary.fix}</td><td class="num" data-l="สุ่มตรวจ">${sampling.sampled}/${sampling.target}</td></tr>`;
     }).join('');
     $('coverage-empty').hidden = filtered.length > 0;
   }

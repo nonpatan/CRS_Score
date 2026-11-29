@@ -634,7 +634,7 @@
 
 <script type="module">
 import { sb, requireAuth, signOut, getProfile, getRosterForSubject, computeMissedPeriods, isKindergartenSubject, computeAttendanceRisk, MS_RETAKE_RATIO, MS_MAKEUP_RATIO, MS_WARN_PERCENT_PRIMARY, MS_WARN_PERCENT_SECONDARY, isLateMakeup, isPrimaryGrade, getAcademicYears, academicYearOf, academicTermOf, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, getSetting, getMyCoverageFor, loadDailyPrefill, getStudentPlacements, roomsFromPlacements, attendanceRoomLabel, attendanceSessionRooms, loadLessonLogBySession, loadLessonLogPlanOptions, loadLessonLogPlan, loadLessonPlanChoices, loadUnlinkedSessions, saveLessonLog, summarizeLessonLogSessions, lessonSessionAttendanceCounts, loadMyThemeWorkReminder, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261128-4";
-import { planOverallStatus } from "./lesson-plans.js?v=5";
+import { planOverallStatus } from "./lesson-plans.js?v=11";
 import { loadTimetableForDate, daySlots, normalizeDetails, attendancePeriodsOf } from "./timetable-fet.js?v=20261102-3";
 
 import { readGradeLock, gradeRowLocked, gradeLockError, renderGradeLockBanner, renderGradeLockRow } from "./grade-lock.js?v=5";
@@ -822,7 +822,8 @@ function lessonLogCurrentSessions() {
 }
 
 function lessonLogSubjectId() {
-  return blockMode ? pickedSubject?.id : currentSubjectId;
+  // แผนร่วมอาจอยู่ที่วิชาย่อยอีกตัว ฐานยอมให้ใช้เมื่อบันทึกผูกกับวิชาแม่
+  return pickedSubject?.subject_type === "บูรณาการ" ? pickedSubject.id : currentSubjectId;
 }
 
 // 🔑 เฉพาะวิชาย่อยที่ "ติ๊กในรอบนี้" (blockMembers) ไม่ใช่ทุกวิชาที่ครูเป็นเจ้าของ
@@ -830,6 +831,19 @@ function lessonLogSubjectId() {
 // คาบของบันทึกเดิมยังขึ้นครบ เพราะ refreshLessonLogCard รวม existingLog.sessions มาแยกต่างหาก
 function lessonLogSessionSubjectIds() {
   return blockMode ? blockMembers.map(m => m.id) : [currentSubjectId].filter(Boolean);
+}
+
+function lessonLogPlanSubjectIds(planSubjectId, sessionSubjectIds) {
+  const ids = new Set([planSubjectId, ...sessionSubjectIds].filter(Boolean));
+  if (pickedSubject?.subject_type !== "บูรณาการ") return [...ids];
+  // ใบเก่าที่ผูกกับวิชาย่อยใช้แผนของวิชาเดิมตามด่านบันทึก
+  if (planSubjectId !== pickedSubject.id) return [planSubjectId];
+  const owners = new Set(memberSubjects.filter(member => member.owner_id && ids.has(member.id))
+    .map(member => member.owner_id));
+  for (const member of memberSubjects) {
+    if (owners.has(member.owner_id)) ids.add(member.id);
+  }
+  return [...ids];
 }
 
 function applyLessonLogAccess(editable, logRow) {
@@ -911,6 +925,8 @@ function lessonLogPlanContext() {
 
 function renderLessonPlanChoice() {
   const root = lessonLogPlanMode === "continue" ? selectedLessonPlan() : null;
+  const planChoices = root?.subject_id && root.subject_id !== lessonLogSubjectId()
+    ? lessonLogPlanChoices.filter(plan => plan.subject_id === root.subject_id) : lessonLogPlanChoices;
   const selectedId = root ? lessonLogContinueChoices.get(root.id) ?? (lessonLog?.continues_log_id === root.id ? lessonLog.plan_id : root.plan_id) ?? "" : lessonLogPlanDraft.plan_id || "";
   elLessonPlanSelect.innerHTML = "";
   const keepLegacy = !!lessonLog && !lessonLog.plan_id && !selectedId;
@@ -920,8 +936,8 @@ function renderLessonPlanChoice() {
     placeholder.textContent = keepLegacy ? "คงชื่อแผนเดิม: " + (lessonLog.plan_name || lessonLogOwnPlan?.plan_name || "ไม่ระบุ") : "— เลือกแผน —";
     elLessonPlanSelect.appendChild(placeholder);
   }
-  const multipleSubjects = new Set(lessonLogPlanChoices.map(plan => plan.subject_id)).size > 1;
-  for (const plan of lessonLogPlanChoices) {
+  const multipleSubjects = new Set(planChoices.map(plan => plan.subject_id)).size > 1;
+  for (const plan of planChoices) {
     const option = document.createElement("option");
     option.value = plan.id;
     const subjectName = memberSubjects.find(subject => subject.id === plan.subject_id)?.name || allSubjects.find(subject => subject.id === plan.subject_id)?.name || currentSubject?.name || "วิชา";
@@ -931,7 +947,7 @@ function renderLessonPlanChoice() {
   }
   elLessonPlanSelect.value = selectedId;
   const context = lessonLogPlanContext();
-  const missing = !lessonLog && !context.fixed && !lessonLogPlanChoices.length;
+  const missing = !lessonLog && !context.fixed && !planChoices.length;
   document.getElementById("lesson-plan-empty").hidden = !missing;
   document.getElementById("lesson-plan-select-field").hidden = context.fixed || missing;
   document.getElementById("lesson-plan-select-label").textContent = keepLegacy ? "แผนการสอน" : "แผนการสอน *";
@@ -1176,14 +1192,19 @@ async function refreshLessonLogCard(preferredLogId, reusePlanChoices = false) {
     if (!existingLog && !editable) return;
 
     const planSubjectId = existingLog?.subject_id || subjectId;
-    const choiceSubjectIds = [...new Set([planSubjectId, ...lessonLogSessionSubjectIds()].filter(Boolean))];
+    const choiceSubjectIds = lessonLogPlanSubjectIds(planSubjectId, lessonLogSessionSubjectIds());
     const choiceKey = [...choiceSubjectIds].sort().join("|");
-    const [planOptions, ownPlan, choices] = await Promise.all([
+    // ในรอบวิชาย่อยเดียว ให้ยังต่อใบแรกที่เคยผูกกับวิชาย่อยนั้นได้
+    const legacySubjectId = editable && !existingLog && !blockMode && currentSubjectId !== planSubjectId ? currentSubjectId : null;
+    const [planOptions, ownPlan, choices, legacyOptions] = await Promise.all([
       typeof loadLessonLogPlanOptions === "function" ? loadLessonLogPlanOptions(planSubjectId, { excludeLogId:existingLog?.id }) : [],
       existingLog && typeof loadLessonLogPlan === "function" ? loadLessonLogPlan(existingLog.continues_log_id || existingLog.id) : null,
-      editable ? reusePlanChoices && choiceKey === lessonLogPlanChoiceKey ? lessonLogPlanChoices : loadLessonPlanChoices(choiceSubjectIds) : []
+      editable ? reusePlanChoices && choiceKey === lessonLogPlanChoiceKey ? lessonLogPlanChoices : loadLessonPlanChoices(choiceSubjectIds) : [],
+      legacySubjectId && typeof loadLessonLogPlanOptions === "function" ? loadLessonLogPlanOptions(legacySubjectId) : []
     ]);
     if (requestSeq !== lessonLogRequestSeq) return;
+    const hasLegacyPlan = choices.some(plan => plan.subject_id === legacySubjectId);
+    planOptions.push(...legacyOptions.filter(plan => plan.plan_id || hasLegacyPlan));
     // ใบที่กำลังแก้ต่อจากแผนเก่าอาจพ้น 20 ตัวเลือกล่าสุดแล้ว ต้องยังเลือกแผนเดิมได้
     if (existingLog?.continues_log_id && ownPlan && !planOptions.some(plan => plan.id === ownPlan.id)) planOptions.push(ownPlan);
     if (existingLog?.continues_log_id && !ownPlan) throw new Error("ไม่พบใบแรกของแผนเดิม กรุณาโหลดหน้าใหม่");
@@ -1318,12 +1339,13 @@ btnSaveLessonLog.addEventListener("click", async () => {
   lessonLogSaving = true;
   renderLessonLogSummary();
   try {
+    const root = lessonLogPlanMode === "continue" ? selectedLessonPlan() : null;
     await saveLessonLog({
       logId: lessonLog?.id || null,
-      subjectId: lessonLog?.subject_id || lessonLogSubjectId(),
+      subjectId: lessonLog?.subject_id || root?.subject_id || lessonLogSubjectId(),
       sessionIds: [...lessonLogSelectedIds],
       fields: {
-        continues_log_id: lessonLogPlanMode === "continue" ? elLessonContinuePlan.value : null,
+        continues_log_id: root?.id || null,
         ...(planContext.sendId ? { plan_id:planContext.sendId } : {}),
         plan_name: planContext.name,
         planned_periods: planContext.plannedPeriods,

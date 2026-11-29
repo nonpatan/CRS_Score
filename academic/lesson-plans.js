@@ -61,6 +61,33 @@ export function planOverallStatus(plan) {
 export function isIntegratedParent(subject, integrationMembers = []) {
   return subject.subject_type === 'บูรณาการ' || integrationMembers.some(row => String(row.integrated_subject_id) === String(subject.id));
 }
+export function applyPlanGroups(subjects, groupRows = []) {
+  const visibleIds = new Set(subjects.map(subject => subject.id));
+  const byHome = new Map(), byMember = new Map();
+  for (const row of groupRows) {
+    // ถ้าวิชาหลักโหลดมาไม่ครบ ให้ยังแสดงวิชารองตามเดิม
+    if (!visibleIds.has(row.home_id)) continue;
+    if (!byHome.has(row.home_id)) {
+      byHome.set(row.home_id, {group_name:row.group_name ?? null, group_parent:row.parent_id ?? null, group_member_ids:[row.home_id]});
+    }
+    if (row.subject_id !== row.home_id && !byMember.has(row.subject_id)) {
+      byHome.get(row.home_id).group_member_ids.push(row.subject_id);
+    }
+    byMember.set(row.subject_id,row.home_id);
+  }
+  return subjects.filter(({id}) => !byMember.has(id) || byMember.get(id) === id)
+    .map(subject => byHome.has(subject.id) ? {...subject,...byHome.get(subject.id)} : subject);
+}
+export async function loadPlanGroupRows(fetchGroups) {
+  try {
+    const {data,error} = await fetchGroups();
+    if (error) throw error;
+    return data ?? [];
+  } catch (error) {
+    console.warn('โหลดกลุ่มแผนการสอนไม่สำเร็จ',error);
+    return [];
+  }
+}
 export function summarizeSubjectPlans({ target, plans = [] }) {
   const count = Number(target?.plan_count ?? target) || 0;
   const submitted = plans.length;
@@ -117,15 +144,16 @@ export function lessonPlanAlertRows(data) {
   const row = (kind, text, href, linkLabel) => ({kind,text,href,linkLabel});
   const planQuery = plan => 'year='+encodeURIComponent(data.year ?? '')+'&term='+encodeURIComponent(plan.term ?? '')+'&plan='+encodeURIComponent(plan.plan_id ?? '');
   for (const plan of list('fix')) {
-    rows.push(row('ค้าง','แผนการสอนถูกขอให้แก้ · '+plan.name+' แผนที่ '+plan.seq+' · '+(plan.docs || []).join(' + '),'academic/lesson-plans.html?'+planQuery(plan),'ไปแก้'));
+    rows.push(row('ค้าง','แผนการสอนถูกขอให้แก้ · '+(plan.group_name || plan.name)+' แผนที่ '+plan.seq+' · '+(plan.docs || []).join(' + '),'academic/lesson-plans.html?'+planQuery(plan),'ไปแก้'));
   }
   const incomplete = list('incomplete');
   if (incomplete.length) {
     const subject = incomplete[0];
-    rows.push(row('ค้าง',incomplete.length > 1 ? 'แผนการสอนยังไม่ครบ '+incomplete.length+' วิชา' : subject.plan_count == null ? 'ยังไม่มีแผนการสอน · '+subject.name : 'แผนการสอนส่งแล้ว '+subject.submitted+'/'+subject.plan_count+' · '+subject.name,'academic/lesson-plans.html','ส่งแผน'));
+    const name = subject.group_name || subject.name;
+    rows.push(row('ค้าง',incomplete.length > 1 ? 'แผนการสอนยังไม่ครบ '+incomplete.length+' วิชา' : subject.plan_count == null ? 'ยังไม่มีแผนการสอน · '+name : 'แผนการสอนส่งแล้ว '+subject.submitted+'/'+subject.plan_count+' · '+name,'academic/lesson-plans.html','ส่งแผน'));
   }
   const passed = list('passed');
-  if (passed.length) rows.push(row('รอคุณ',passed.length > 1 ? 'แผนการสอนผ่านการตรวจแล้ว '+passed.length+' แผน' : 'แผนการสอนผ่านการตรวจแล้ว · '+passed[0].name+' แผนที่ '+passed[0].seq,'academic/lesson-plans.html?ack=1'+(passed.length === 1 ? '&'+planQuery(passed[0]) : ''),'ดูผล'));
+  if (passed.length) rows.push(row('รอคุณ',passed.length > 1 ? 'แผนการสอนผ่านการตรวจแล้ว '+passed.length+' แผน' : 'แผนการสอนผ่านการตรวจแล้ว · '+(passed[0].group_name || passed[0].name)+' แผนที่ '+passed[0].seq,'academic/lesson-plans.html?ack=1'+(passed.length === 1 ? '&'+planQuery(passed[0]) : ''),'ดูผล'));
   if (data.review?.waiting > 0) rows.push(row('รอคุณ','แผนการสอนรอตรวจซ้ำ '+data.review.waiting+' แผน · จากครู '+data.review.teachers+' คน','academic/lesson-plan-review.html?tab=queue','ไปตรวจ'));
   if (data.review?.subjects_to_sample > 0) rows.push(row('รอคุณ','วิชาที่ยังสุ่มตรวจแผนไม่ครบ '+data.review.subjects_to_sample+' วิชา','academic/lesson-plan-review.html?tab=queue','ไปตรวจ'));
   return rows;
