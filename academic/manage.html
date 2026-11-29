@@ -301,7 +301,7 @@
     <div class="row2">
       <div class="field">
         <label for="filter-grade">ชั้น</label>
-        <!-- ตัวเลือกชั้นสร้างจาก highest_grade ใน app_settings (โชว์เฉพาะชั้นที่โรงเรียนเปิดสอนจริง) -->
+        <!-- อนุบาลแสดงครบ ส่วนประถม/มัธยมจำกัดตาม highest_grade ใน app_settings -->
         <select id="filter-grade"><option value="">— ทุกชั้น —</option></select>
       </div>
       <div class="field">
@@ -937,14 +937,16 @@ function isGradeAllowed(g) {
 async function loadHighestGrade() {
   try { schoolHighestGrade = await getSetting("highest_grade"); } catch (e) { schoolHighestGrade = null; }
 }
-// ตัวกรองชั้นด้านบน — สร้างจากชั้นที่เปิดสอน (คงกลุ่ม ประถม/มัธยม)
+// ตัวกรองชั้นด้านบนแสดงอนุบาลด้วย ส่วนฟอร์มสร้างวิชาใช้ GRADE_OPTIONS ตามเดิม
 function populateFilterGradeOptions() {
+  const kindergarten = GRADE_ORDER.filter(isKindergartenGrade);
   const primary = GRADE_OPTIONS["ประถม"].filter(isGradeAllowed);
   const secondary = GRADE_OPTIONS["มัธยม"].filter(isGradeAllowed);
   const grp = (label, list) => list.length
     ? "<optgroup label='" + label + "'>" + list.map(g => "<option value='" + g + "'>" + g + "</option>").join("") + "</optgroup>"
     : "";
-  elFilterGrade.innerHTML = "<option value=''>— ทุกชั้น —</option>" + grp("ประถม", primary) + grp("มัธยม", secondary);
+  elFilterGrade.innerHTML = "<option value=''>— ทุกชั้น —</option>" +
+    grp("อนุบาล", kindergarten) + grp("ประถม", primary) + grp("มัธยม", secondary);
 }
 
 function updateGradeOptions(keepValue) {
@@ -1503,7 +1505,7 @@ function applySubjectFilter() {
   const filtered = allSubjects.filter(s => {
     if (yearFilter && s.year !== yearFilter) return false;
     if (gradeFilter && s.grade_level !== gradeFilter) return false;
-    if (termFilter && s.term !== termFilter) return false;
+    if (termFilter && s.term !== termFilter && !(isKindergartenSubject(s) && s.term == null)) return false;
     return true;
   });
   fillSelect(elSubject, filtered, subjectLabel, "— เลือกวิชา (" + filtered.length + " วิชา) —");
@@ -1548,9 +1550,10 @@ document.getElementById("btn-new-subject").addEventListener("click", () => {
   elSubject.value = "";
   fillSubjectForm(null);
   // เติมชั้น/ภาคเรียนตามตัวกรองที่เลือกอยู่ให้อัตโนมัติ (สะดวกเวลาไล่เพิ่มวิชาทีละชั้น)
-  if (elFilterGrade.value) {
-    fLevel.value = elFilterGrade.value.startsWith("ป.") ? "ประถม" : "มัธยม";
-    updateGradeOptions(elFilterGrade.value);
+  const gradeFilter = elFilterGrade.value;
+  if (gradeFilter.startsWith("ป.") || gradeFilter.startsWith("ม.")) {
+    fLevel.value = gradeFilter.startsWith("ป.") ? "ประถม" : "มัธยม";
+    updateGradeOptions(gradeFilter);
     updateLevelDependentFields();
   }
   if (elFilterTerm.value) fTerm.value = elFilterTerm.value;
