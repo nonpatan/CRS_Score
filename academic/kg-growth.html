@@ -38,6 +38,17 @@ body { margin:0; padding:16px; font:16px/1.55 "Sarabun",sans-serif; color:var(--
 .termchip, .band { justify-self:start; border-radius:8px; font-size:.875rem; font-weight:600; padding:3px 8px; }
 .termchip { border-radius:999px; padding:4px 12px; }
 .b3, .termchip { color:var(--teal); background:var(--teal-soft); }
+#measured-dates, .measured-date-row { display:grid; gap:8px; min-width:0; }
+#measured-dates-label { font-size:.875rem; font-weight:600; }
+.measured-date-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.measured-date-chips button {
+  max-width:100%; overflow-wrap:anywhere; padding:6px 10px;
+  border:1px solid var(--line); background:var(--white); color:var(--ink);
+  font:inherit; font-size:.875rem; font-weight:600;
+}
+.growth-content .measured-date-chips button[aria-pressed="true"] {
+  color:var(--teal); background:var(--teal-soft); border-color:var(--teal); font-weight:700;
+}
 .b24, .warn { color:var(--amber); background:var(--amber-soft); }
 .b15, .readonly { color:var(--danger); background:var(--danger-soft); }
 .counter { display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 8px; font-size:.9rem; }
@@ -114,7 +125,15 @@ body { margin:0; padding:16px; font:16px/1.55 "Sarabun",sans-serif; color:var(--
   .filter-pair { grid-template-columns:minmax(0,1fr); }
 }
 @media (min-width:1200px) {
+  .academic-shell .wrap > .growth-content { max-width:none; padding-inline:16px; }
   #load-status:not(:empty) { background:var(--white); padding:12px 14px; border-radius:12px; }
+  /* จอ 1440 เหลือ 1144px ก่อนหัก scrollbar · ใช้ช่องไฟ 8px ให้ชื่อและประวัติอยู่ครบ */
+  @container (min-width:1128px) {
+    .grid-head, .kid {
+      grid-template-columns:minmax(220px,1.4fr) minmax(78px,1fr) 170px 170px minmax(170px,1.3fr);
+      column-gap:8px;
+    }
+  }
 }
 </style>
 </head>
@@ -138,6 +157,11 @@ body { margin:0; padding:16px; font:16px/1.55 "Sarabun",sans-serif; color:var(--
       </div>
       <p id="date-error" class="hint" aria-live="polite"></p>
       <p id="term" class="termchip" hidden></p>
+      <div id="measured-dates" role="group" aria-labelledby="measured-dates-label" hidden>
+        <p id="measured-dates-label">วันที่เคยวัดในปีนี้</p>
+        <div class="measured-date-row" hidden><p class="hint">ภาค 1</p><div class="measured-date-chips"></div></div>
+        <div class="measured-date-row" hidden><p class="hint">ภาค 2</p><div class="measured-date-chips"></div></div>
+      </div>
       <div id="progress" hidden>
         <div id="counter" class="counter" role="status" aria-atomic="true"></div>
         <progress id="bar" value="0" max="1" aria-hidden="true"></progress>
@@ -271,14 +295,14 @@ if (session) {
   function dateError() {
     $("date").setAttribute("aria-invalid", "true");
     $("date-error").textContent = "เลือกวันที่วัดระหว่าง " + thaiShortDateText($("date").min) + " ถึง " + thaiShortDateText($("date").max);
-    $("results").hidden = $("progress").hidden = $("term").hidden = $("readonly").hidden = true;
+    $("results").hidden = $("progress").hidden = $("term").hidden = $("measured-dates").hidden = $("readonly").hidden = true;
   }
 
   async function refresh({ changeYear = false } = {}) {
     const request = ++requestId;
     model = null;
     $("retry-load").hidden = true;
-    $("results").hidden = $("progress").hidden = $("term").hidden = $("readonly").hidden = true;
+    $("results").hidden = $("progress").hidden = $("term").hidden = $("measured-dates").hidden = $("readonly").hidden = true;
     $("results").setAttribute("aria-busy", "true");
     $("load-status").textContent = "กำลังโหลดรายชื่อและผลการวัด…";
     try {
@@ -352,7 +376,7 @@ if (session) {
     const room = activeRoom.get($("room").value);
     return !access.isHead && !ownRooms.get(activeYear)?.has(room.grade_level + "\u0000" + room.classroom);
   };
-  const halfOf = date => date < term2Start ? 1 : 2;
+  const halfOf = (date, start) => date < start ? 1 : 2;
   const measured = (loaded, studentId, date) => loaded.histories.get(studentId)?.get(date);
   const formatAge = months => Math.floor(months / 12) + " ปี " + months % 12 + " เดือน";
   const bandClass = band => band === 3 ? "b3" : [2, 4].includes(band) ? "b24" : "b15";
@@ -362,14 +386,60 @@ if (session) {
   const clean = value => value.trim().replace(",", ".");
   const validNumber = (value, { min, max }) => /^\d+(?:\.\d)?$/.test(value) && Number(value) >= min && Number(value) <= max;
 
-  function paintCounter() {
-    const dates = new Set();
-    let count = 0;
-    const date = getDate();
-    for (const history of model.histories.values()) {
-      if (history.has(date)) count++;
-      for (const measuredOn of history.keys()) if (measuredOn <= date && halfOf(measuredOn) === halfOf(date)) dates.add(measuredOn);
+  function measuredDateGroups(histories, start) {
+    const counts = new Map();
+    for (const history of histories.values()) {
+      for (const date of history.keys()) counts.set(date, (counts.get(date) || 0) + 1);
     }
+    const groups = new Map();
+    for (const date of [...counts.keys()].sort()) {
+      const half = start ? halfOf(date, start) : null;
+      if (!groups.has(half)) groups.set(half, new Map());
+      groups.get(half).set(date, counts.get(date));
+    }
+    return groups;
+  }
+
+  function paintMeasuredDates(groups, selectedDate) {
+    const group = $("measured-dates");
+    group.hidden = !groups.size;
+    for (const [index, row] of [...group.querySelectorAll(".measured-date-row")].entries()) {
+      const dates = groups.get(term2Start ? index + 1 : null);
+      const chips = row.lastElementChild;
+      row.hidden = !dates || (!term2Start && index === 1);
+      if (row.hidden) {
+        chips.replaceChildren();
+        continue;
+      }
+      row.firstElementChild.hidden = !term2Start;
+      for (const chip of [...chips.children]) {
+        if (!dates.has(chip.dataset.measuredDate)) chip.remove();
+      }
+      // คงปุ่มเดิมไว้เมื่อ blur บันทึกสำเร็จระหว่างที่ครูกำลังกดชิป
+      let position = 0;
+      for (const [date, count] of dates) {
+        let chip = chips.children[position];
+        if (chip?.dataset.measuredDate !== date) {
+          const next = chip;
+          chip = document.createElement("button");
+          chip.type = "button";
+          chip.dataset.measuredDate = date;
+          chips.insertBefore(chip, next || null);
+        }
+        const label = `${thaiShortDateText(date)} · ${count} คน`;
+        if (chip.textContent !== label) chip.textContent = label;
+        chip.setAttribute("aria-pressed", String(date === selectedDate));
+        position++;
+      }
+    }
+  }
+
+  function paintCounter() {
+    const date = getDate();
+    const groups = measuredDateGroups(model.histories, term2Start);
+    const half = term2Start ? halfOf(date, term2Start) : null;
+    const dates = groups.get(half);
+    const count = dates?.get(date) || 0;
     const total = model.roster.length;
     const counter = $("counter");
     const text = "วัดแล้ว " + count + " จาก " + total + " คน";
@@ -381,8 +451,9 @@ if (session) {
     $("progress").hidden = !total;
     $("term").hidden = false;
     $("term").textContent = term2Start
-      ? "ภาค " + halfOf(date) + (dates.has(date) ? " · วัดครั้งที่ " + dates.size + " ของภาคนี้" : "")
+      ? "ภาค " + half + (count ? " · วัดครั้งที่ " + [...dates.keys()].filter(day => day <= date).length + " ของภาคนี้" : "")
       : "ยังไม่ได้ตั้งวันเริ่มภาค 2";
+    paintMeasuredDates(groups, date);
   }
 
   function render() {
@@ -564,6 +635,21 @@ if (session) {
   $("year").addEventListener("change", () => void refresh({ changeYear:true }));
   $("room").addEventListener("change", () => void refresh());
   $("date").addEventListener("change", () => void refresh());
+  const activeMeasurement = () => document.activeElement?.matches("#students input[data-field]") ? document.activeElement : null;
+  $("measured-dates").addEventListener("mousedown", event => {
+    // ให้ blur ตอน click เพื่อไม่ให้ชิปเลื่อนตำแหน่งก่อนปล่อยเมาส์
+    if (event.button === 0 && event.target.closest("button[data-measured-date]") && activeMeasurement()) event.preventDefault();
+  });
+  $("measured-dates").addEventListener("click", async event => {
+    const chip = event.target.closest("button[data-measured-date]");
+    if (!chip || !dateValid(chip.dataset.measuredDate)) return;
+    activeMeasurement()?.blur();
+    $("date").value = chip.dataset.measuredDate;
+    const loading = refresh();
+    const request = requestId;
+    await loading;
+    if (request === requestId && model) $("room-heading").focus();
+  });
   $("retry-load").addEventListener("click", () => void refresh());
   $("students").addEventListener("input", event => {
     const input = event.target;
