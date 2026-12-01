@@ -233,16 +233,16 @@ function syncFinanceKpiTones() {
         {
           label: "ลงคะแนน",
           items: [
-            ["attendance.html", "เช็คชื่อ"],
-            ["entry.html", "กรอกคะแนน"],
-            ["kg-entry.html", "กรอกพัฒนาการอนุบาล", { kgEntry: true }],
-            ["kg-growth.html", "น้ำหนัก/ส่วนสูงอนุบาล", { kgEntry: true }],
-            ["kg-notes.html", "ความเห็นครูและสุขภาพอนุบาล", { kgEntry: true }],
-            ["grade-edit-requests.html", "คำขอแก้คะแนน"],
-            ["competency-entry.html", "กรอกคะแนนกิจกรรม/กิจวัตร"],
+            ["attendance.html", "เช็คชื่อระดับพื้นฐาน"],
+            ["entry.html", "กรอกคะแนนระดับพื้นฐาน"],
+            ["kg-entry.html", "กรอกพัฒนาการระดับอนุบาล", { kgEntry: true }],
+            ["kg-growth.html", "น้ำหนัก/ส่วนสูงระดับอนุบาล", { kgEntry: true }],
+            ["kg-notes.html", "ความเห็นครูและสุขภาพระดับอนุบาล", { kgEntry: true }],
+            ["grade-edit-requests.html", "คำขอแก้คะแนนหลังอนุมัติผล"],
+            ["competency-entry.html", "กรอกสมรรถนะจากกิจกรรม/กิจวัตร"],
             ["theme-works.html", "ส่งผลงานตามธีม"],
             ["lesson-plans.html", "แผนการสอนของฉัน"],
-            ["traits.html", "ประเมินคุณลักษณะ"]
+            ["traits.html", "ประเมินคุณลักษณะอันพึงประสงค์"]
           ]
         },
         {
@@ -294,16 +294,16 @@ function syncFinanceKpiTones() {
       ],
       workflows: {
         "kg-entry.html": {
-          title: "กรอกพัฒนาการอนุบาล",
+          title: "กรอกพัฒนาการระดับอนุบาล",
           steps: ["เลือกภาคและครั้งที่", "เลือกเด็ก", "กรอกพัฒนาการ"]
         },
         "kg-growth.html": {
-          title: "น้ำหนัก/ส่วนสูงอนุบาล",
+          title: "น้ำหนัก/ส่วนสูงระดับอนุบาล",
           description: "เลือกห้องและวันที่วัด ระบบแปลผลและบันทึกเมื่อออกจากช่อง",
           steps: ["เลือกห้องและวันที่", "กรอกค่าวัด", "ตรวจผล"]
         },
         "kg-notes.html": {
-          title: "ความเห็นครูและสุขภาพอนุบาล",
+          title: "ความเห็นครูและสุขภาพระดับอนุบาล",
           steps: ["เลือกห้อง", "เขียนความเห็นหรือบันทึกสุขภาพ"]
         },
         "kg-book.html": {
@@ -341,17 +341,17 @@ function syncFinanceKpiTones() {
           steps: ["เลือกปี", "ดูสิ่งที่ต้องตาม", "ดูรายการทั้งหมด"]
         },
         "grade-edit-requests.html": {
-          title: "คำขอแก้คะแนน",
+          title: "คำขอแก้คะแนนหลังอนุมัติผล",
           description: "ติดตามคำขอแก้คะแนนและผลพิจารณา",
           steps: []
         },
         "entry.html": {
-          title: "กรอกคะแนน",
+          title: "กรอกคะแนนระดับพื้นฐาน",
           description: "เลือกวิชาของฉัน แล้วแตะครั้งที่ที่ต้องการกรอก",
           steps: ["เลือกวิชา", "เลือกครั้งที่", "กรอกคะแนน"]
         },
         "attendance.html": {
-          title: "เช็คชื่อรายวิชา",
+          title: "เช็คชื่อรายวิชาระดับพื้นฐาน",
           description: "แตะวิชาของฉัน แล้วแตะสถานะเฉพาะคนที่ไม่ได้มา",
           steps: ["เลือกวิชา", "แตะสถานะ", "บันทึก"]
         },
@@ -439,7 +439,7 @@ function syncFinanceKpiTones() {
           steps: ["จัดการรายการ", "ตั้งน้ำหนัก", "ตั้งเกณฑ์"]
         },
         "competency-entry.html": {
-          title: "กรอกคะแนนกิจกรรม/กิจวัตร",
+          title: "กรอกสมรรถนะจากกิจกรรม/กิจวัตร",
           description: "เลือกรายการเพื่อกรอกคะแนนสมรรถนะ และบันทึกผลผ่าน/ไม่ผ่านสำหรับกิจกรรมพัฒนาผู้เรียน",
           steps: ["เลือกรายการ", "กรอกคะแนน", "บันทึกผลกิจกรรม"]
         },
@@ -449,7 +449,7 @@ function syncFinanceKpiTones() {
           steps: ["เลือกวิชา", "ตั้งจำนวนแผน", "ส่งแผน"]
         },
         "traits.html": {
-          title: "ประเมินคุณลักษณะ",
+          title: "ประเมินคุณลักษณะอันพึงประสงค์",
           description: "ครูประจำชั้นให้ระดับคุณลักษณะอันพึงประสงค์รายข้อ",
           steps: ["เลือกห้องและช่วง", "ให้ระดับรายข้อ", "บันทึก"]
         },
@@ -914,8 +914,9 @@ function syncFinanceKpiTones() {
 
   nav.innerHTML = dashboardLink + moduleHomeLink + mod.groups.map(group => {
     const isCurrent = group.items.some(([href]) => href === current);
+    const scoringGroup = moduleKey === "academic" && group.label === "ลงคะแนน" ? " shell-scoring-group" : "";
     const links = group.items.map(([href, label, metadata]) => buildLink(href, label, "", metadata)).join("");
-    return `<span class="shell-nav-sep" aria-hidden="true"></span><div class="nav-group${isCurrent ? " current" : ""}"><span class="nav-group-label">${group.label}</span><div class="nav-group-links">${links}</div></div>`;
+    return `<span class="shell-nav-sep" aria-hidden="true"></span><div class="nav-group${isCurrent ? " current" : ""}${scoringGroup}"><span class="nav-group-label">${group.label}</span><div class="nav-group-links">${links}</div></div>`;
   }).join("") + `<div class="shell-side-foot"><a href="#" id="btn-signout" class="crs-signout">${signoutIcon}${signoutLabel}</a></div>`;
 
   // แบรนด์ไม่ใช้ heading และ crumb ไม่ใช้ p เพื่อคง selector ของหน้าเดิม
@@ -940,6 +941,11 @@ function syncFinanceKpiTones() {
   const initializeSidebar = () => {
     const wrap = header && header.parentElement;
     if (!wrap || !wrap.classList.contains("wrap")) return;
+    if (moduleKey === "academic") {
+      const style = document.createElement("style");
+      style.textContent = ".shell-sidebar .nav .shell-scoring-group a { white-space:normal; overflow-wrap:anywhere; }";
+      document.head.appendChild(style);
+    }
     const sidebar = document.createElement("aside");
     sidebar.className = "shell-sidebar emerald";
     sidebar.setAttribute("aria-label", mod.label);
