@@ -43,7 +43,6 @@ textarea { min-height:90px; resize:vertical; } .row2,.docs { display:grid; grid-
 .amend-actions .primary { width:auto; }
 @media(max-width:1199px) { .rv-parts { grid-template-columns:1fr; } }
 .rv-part { border:1px solid var(--line); border-radius:10px; padding:12px; margin:12px 0; } legend { font-weight:600; padding:0 4px; }
-.rv-parts.kg-review { grid-template-columns:1fr; }
 .star-input { border:0; padding:0; margin:8px 0 0; } .star-rating { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; } .star-options { display:flex; gap:4px; } .star-value { color:var(--muted); font-size:14px; } .star-option { position:relative; } .star-option input { position:absolute; width:1px; height:1px; opacity:0; } .star-option label { display:grid; place-items:center; width:44px; height:44px; font-size:28px; cursor:pointer; border:0; border-radius:8px; color:var(--muted); } .star-option label.on { color:var(--amber); } .star-option label:active { background:var(--amber-soft); } .star-option input:focus-visible + label { outline:3px solid var(--teal); outline-offset:2px; }
 .verdict { padding:0; margin:12px 0; border:0; } .verdict label { display:inline-flex; align-items:center; gap:8px; min-height:44px; padding:6px 10px; margin:4px 8px 4px 0; border:1px solid var(--line); border-radius:8px; cursor:pointer; } .verdict input { width:20px; height:20px; } summary { cursor:pointer; min-height:44px; padding:8px 0; } .hist { margin:12px 0; }
 .kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:16px 0; } .kpi { border:1px solid var(--line); border-radius:12px; background:var(--white); padding:12px; } .kpi b { display:block; font-size:24px; } .kpi span { font-size:13px; color:var(--muted); }
@@ -73,7 +72,7 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 <div id="toast" class="toast" role="status" aria-live="polite"></div></main></div>
 <script type="module">
 import { sb, requireAuth, signOut, getProfile, getAcademicYears, getActiveYear, setActiveYear, academicYearOf, academicTermOf, GRADE_ORDER, fetchAllRows } from '../supabase-client.js?k4=20261128-5';
-import { planOverallStatus, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, samplingSummary, queueLabel, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText } from './lesson-plans.js?v=11';
+import { kgAssessmentMissing, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, samplingSummary, queueLabel, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText } from './lesson-plans.js?v=12';
 const session = await requireAuth();
 if (!session) {} else {
   const $ = id => document.getElementById(id);
@@ -97,27 +96,33 @@ if (!session) {} else {
   const reviewDocs = [['plan','แผน'],['assessment','วัดผล']];
   const isKg = subject => subject?.level === 'อนุบาล';
   const subjectFor = plan => coverage?.subjects.find(row => row.id === plan.subject_id);
-  const docsFor = plan => isKg(subjectFor(plan)) ? reviewDocs.slice(0,1) : reviewDocs;
+  const assessmentMissing = plan => isKg(subjectFor(plan)) && kgAssessmentMissing(plan);
+  const reviewableDocs = plan => assessmentMissing(plan) ? reviewDocs.slice(0,1) : reviewDocs;
   const weekLabel = (plan,subject) => (isKg(subject) ? 'สัปดาห์ที่ ' : 'แผนที่ ')+plan.seq;
-  const kgDocumentTitle = 'แผนการจัดประสบการณ์ (รวมการวัดผล)';
-  const kgAssessmentText = '— (อยู่ในแผน)';
+  const documentTitle = (key,kg) => key === 'assessment' ? 'การวัดและประเมินผล' : kg ? 'แผนการจัดประสบการณ์' : 'แผนการสอน';
+  const missingAssessmentNotice = '<p class="hint">ครูยังไม่ส่งไฟล์วัดผล</p>';
+  const missingAssessmentCount = summary => summary.missingAssessment ? `<span class="meta">ยังไม่ส่งไฟล์วัดผล ${summary.missingAssessment}</span>` : '';
   // ประวัติเรียงจากผลล่าสุดด้วยลำดับเดียวกับ RPC
   const canAmend = (rows,doc,admin,userId) => admin || rows.find(row => row.doc === doc)?.reviewed_by === userId;
   const hasReviewed = plan => !!(plan.plan_reviewed_at || plan.assessment_reviewed_at);
   const subjectPlans = id => coverage.plans.filter(plan => plan.subject_id === id);
   const sampleFor = id => samplingSummary({plans:subjectPlans(id),sampleCount:coverage.sampling.get(id),defaultCount:coverage.defaultCount});
   const recheckQueue = () => coverage ? coverage.plans
-    .filter(plan => plan.plan_status === 'รอตรวจ' || (plan.assessment_status === 'รอตรวจ' && !isKg(subjectFor(plan))))
+    .filter(plan => reviewableDocs(plan).some(([key]) => plan[key+'_status'] === 'รอตรวจ'))
     .sort((a,b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id.localeCompare(b.id)) : [];
-  const subjectRows = () => coverage ? subjectsForPlanTerm(coverage.subjects,{year,term}).map(subject => ({subject,summary:summarizeSubjectPlans({target:coverage.targets.find(row => row.subject_id === subject.id),plans:subjectPlans(subject.id)}),sampling:sampleFor(subject.id)})) : [];
+  const subjectRows = () => coverage ? subjectsForPlanTerm(coverage.subjects,{year,term}).map(subject => ({
+    subject,
+    summary:summarizeSubjectPlans({target:coverage.targets.find(row => row.subject_id === subject.id),plans:subjectPlans(subject.id),kindergarten:isKg(subject)}),
+    sampling:sampleFor(subject.id)
+  })) : [];
   function renderQueue() {
     const queue = recheckQueue();
     $('queue-count').textContent = 'ตรวจซ้ำ '+queue.length+' แผน';
-    $('queue').innerHTML = queue.map(plan => { const subject = subjectFor(plan); return `<li><button type="button" data-plan="${esc(plan.id)}" aria-current="${plan.id === selectedId}"><strong>${esc(subjectName(subject))} · ${weekLabel(plan,subject)}</strong><span class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(subject?.grade_level || '')} · ${isKg(subject) ? 'ส่งแก้: แผน' : esc(queueLabel(plan))}</span><span class="meta">ส่ง ${esc(date(plan.submitted_at))}</span></button></li>`; }).join('');
+    $('queue').innerHTML = queue.map(plan => { const subject = subjectFor(plan); return `<li><button type="button" data-plan="${esc(plan.id)}" aria-current="${plan.id === selectedId}"><strong>${esc(subjectName(subject))} · ${weekLabel(plan,subject)}</strong><span class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(subject?.grade_level || '')} · ${esc(queueLabel(plan))}</span><span class="meta">ส่ง ${esc(date(plan.submitted_at))}</span></button></li>`; }).join('');
     $('queue-empty').hidden = queue.length > 0;
     const rows = subjectRows().filter(row => row.summary.submitted > 0 && ($('show-all').checked || !row.sampling.done));
     $('sample-count').textContent = rows.length+' วิชา';
-    $('sample-subjects').innerHTML = rows.map(({subject,summary,sampling}) => `<li><button type="button" data-subject="${esc(subject.id)}" aria-current="${subject.id === selectedSubjectId}"><strong>${esc(subjectName(subject))}</strong><span class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</span><span>สุ่มแล้ว ${sampling.sampled}/${sampling.target} · ส่งแล้ว ${summary.submitted} แผน</span></button></li>`).join('');
+    $('sample-subjects').innerHTML = rows.map(({subject,summary,sampling}) => `<li><button type="button" data-subject="${esc(subject.id)}" aria-current="${subject.id === selectedSubjectId}"><strong>${esc(subjectName(subject))}</strong>${missingAssessmentCount(summary)}<span class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</span><span>สุ่มแล้ว ${sampling.sampled}/${sampling.target} · ส่งแล้ว ${summary.submitted} แผน</span></button></li>`).join('');
     $('sample-empty').hidden = rows.length > 0; $('sample-empty').textContent = $('show-all').checked ? 'ไม่มีวิชาที่ส่งแผนในช่วงนี้' : 'ทุกวิชาสุ่มตรวจครบแล้ว';
   }
   function samplingForm(scope,value) {
@@ -130,24 +135,31 @@ if (!session) {} else {
   function subjectPlanAction(plan) {
     if (!canReview(plan)) return isReviewer ? '<p class="readonly">แผนของคุณเอง ให้ผู้ดูแลระบบตรวจแทน</p>' : '';
     if (!hasReviewed(plan)) return `<button type="button" class="ghost" data-review="${esc(plan.id)}">เลือกตรวจแผนนี้</button>`;
-    if (docsFor(plan).some(([key]) => isReviewed(plan[key+'_status']))) return `<button type="button" class="ghost" data-reviewed-plan="${esc(plan.id)}">ดูผลตรวจ</button>`;
+    if (reviewableDocs(plan).some(([key]) => isReviewed(plan[key+'_status']))) return `<button type="button" class="ghost" data-reviewed-plan="${esc(plan.id)}">ดูผลตรวจ</button>`;
     return '';
   }
   function renderSubject(moveFocus = false) {
     const subject = coverage?.subjects.find(row => row.id === selectedSubjectId);
     if (!subject) { $('review-detail').innerHTML = '<p class="empty">เลือกวิชาเพื่อดูแผน หรือเลือกแผนรอตรวจซ้ำ</p>'; return; }
     const kg = isKg(subject);
-    const documents = kg ? [['plan',kgDocumentTitle]] : [['plan','แผนการสอน'],['assessment','การวัดและประเมินผล']];
     const plans = [...subjectPlans(subject.id)].sort((a,b) => a.seq-b.seq), sample = sampleFor(subject.id), count = coverage.sampling.get(subject.id) ?? coverage.defaultCount;
     $('review-detail').innerHTML = `<h2 id="subject-heading" tabindex="-1">${esc(subjectName(subject))}</h2><p class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</p><p>สุ่มแล้ว ${sample.sampled}/${sample.target} · ส่งแล้ว ${plans.length} แผน</p>
       ${canSetSampling ? samplingForm('subject',count) : `<p class="hint">วิชานี้สุ่ม ${count} แผน${coverage.sampling.has(subject.id) ? ' (กำหนดเฉพาะวิชานี้)' : ' (ใช้ค่ากลาง)'}</p>`}
-      <ul class="sample-plans">${plans.map(plan => `<li><h3>${weekLabel(plan,subject)} · ${esc(plan.title)}${plan.teacher_note ? ' <span class="st note">มีหมายเหตุ</span>' : ''}</h3><p class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(plan.planned_periods)} ${kg ? 'วัน' : 'คาบ'}</p><div class="docs">${documents.map(([key,label]) => `<section class="doc"><h3>${label}</h3>${docLink(plan[key+'_url'])}<p>${badge(plan[key+'_status'])} ${stars(plan[key+'_stars'])}</p>${plan[key+'_comment'] ? `<p class="comment">${linkifyText(plan[key+'_comment'])}</p>` : ''}</section>`).join('')}${kg ? `<p class="meta">วัดผล ${kgAssessmentText}</p>` : ''}</div>${plan.teacher_note ? `<div class="teacher-note"><strong><span aria-hidden="true">📝 </span>หมายเหตุจากครู</strong>${linkifyText(plan.teacher_note)}</div>` : ''}
+      <ul class="sample-plans">${plans.map(plan => `<li><h3>${weekLabel(plan,subject)} · ${esc(plan.title)}${plan.teacher_note ? ' <span class="st note">มีหมายเหตุ</span>' : ''}</h3><p class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(plan.planned_periods)} ${kg ? 'วัน' : 'คาบ'}</p><div class="docs">${reviewDocs.map(([key]) => sampleDocument(plan,key,kg)).join('')}</div>${plan.teacher_note ? `<div class="teacher-note"><strong><span aria-hidden="true">📝 </span>หมายเหตุจากครู</strong>${linkifyText(plan.teacher_note)}</div>` : ''}
       ${subjectPlanAction(plan)}</li>`).join('')}</ul>`;
     if (moveFocus) { $('subject-heading').focus(); if (matchMedia('(max-width:899px)').matches) $('subject-heading').scrollIntoView({block:'start'}); }
   }
+  function sampleDocument(plan,key,kg) {
+    const content = key === 'assessment' && kg && kgAssessmentMissing(plan) ? missingAssessmentNotice
+      : `${docLink(plan[key+'_url'])}<p>${badge(plan[key+'_status'])} ${stars(plan[key+'_stars'])}</p>${plan[key+'_comment'] ? `<p class="comment">${linkifyText(plan[key+'_comment'])}</p>` : ''}`;
+    return `<section class="doc"><h3>${documentTitle(key,kg)}</h3>${content}</section>`;
+  }
   function reviewPart(plan,key,amending = false,kg = false) {
+    const label = documentTitle(key,kg);
+    if (key === 'assessment' && kg && kgAssessmentMissing(plan)) {
+      return `<fieldset class="rv-part" data-part="assessment"><legend>${label}</legend>${missingAssessmentNotice}</fieldset>`;
+    }
     const status = plan[key+'_status'], waiting = needsReview(status), editable = waiting && canReview(plan);
-    const label = key === 'plan' ? (kg ? kgDocumentTitle : 'แผนการสอน') : 'การวัดและประเมินผล';
     const initialStars = amending ? Math.min(Number(plan[key+'_stars']),MAX_STARS) : 0;
     return `<fieldset class="rv-part" data-part="${key}"><legend>${label}</legend>${docLink(plan[key+'_url'])}
       ${editable || amending ? `${amending ? '<p class="hint">กำลังแก้ผลตรวจ · ครูจะได้รับแจ้งเตือนอีกครั้ง</p>' : plan[key+'_reviewed_at'] ? `<p class="hint previous-review">ผลตรวจครั้งก่อน: ${stars(plan[key+'_stars'])} ${linkifyText(plan[key+'_comment'] || 'ไม่มีข้อเสนอแนะ')}</p>` : ''}
@@ -201,10 +213,10 @@ if (!session) {} else {
     const plan = coverage?.plans.find(row => row.id === selectedId);
     if (!plan) { renderSubject(moveFocus); return; }
     const subject = subjectFor(plan), own = plan.created_by === session.user.id && !isAdmin;
-    const docs = docsFor(plan), hasPending = docs.some(([key]) => needsReview(plan[key+'_status']));
+    const docs = reviewableDocs(plan), hasPending = docs.some(([key]) => needsReview(plan[key+'_status']));
     $('review-detail').innerHTML = `<button id="back-subject" type="button">ดูแผนของวิชานี้</button><h2 id="review-heading" tabindex="-1">${esc(subjectName(subject))} · ${weekLabel(plan,subject)} · ${esc(plan.title)}</h2><p class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${subjectMeta(subject)} · ${esc(plan.planned_periods)} ${isKg(subject) ? 'วัน' : 'คาบ'}</p>
       ${own ? '<p class="readonly">แผนของคุณเอง ให้ผู้ดูแลระบบตรวจแทน</p>' : ''}
-      ${canReview(plan) ? '<form id="review-form" novalidate>' : '<div class="review-readonly">'}<div class="rv-parts${isKg(subject) ? ' kg-review' : ''}">${docs.map(([key]) => reviewPart(plan,key,false,isKg(subject))).join('')}</div>${plan.teacher_note ? `<div class="teacher-note"><strong><span aria-hidden="true">📝 </span>หมายเหตุจากครู</strong>${linkifyText(plan.teacher_note)}</div>` : ''}
+      ${canReview(plan) ? '<form id="review-form" novalidate>' : '<div class="review-readonly">'}<div class="rv-parts">${reviewDocs.map(([key]) => reviewPart(plan,key,false,isKg(subject))).join('')}</div>${plan.teacher_note ? `<div class="teacher-note"><strong><span aria-hidden="true">📝 </span>หมายเหตุจากครู</strong>${linkifyText(plan.teacher_note)}</div>` : ''}
       ${canReview(plan) ? `${hasPending ? '<button id="save-review" class="primary" type="submit">บันทึกผลตรวจ</button>' : ''}</form>` : '</div>'}
       <details class="hist" id="history" data-plan="${esc(plan.id)}"><summary>ประวัติการตรวจแผนนี้</summary><div id="history-content" class="hint">เปิดเพื่อดูประวัติการตรวจ</div></details>`;
     const form = $('review-form');
@@ -264,7 +276,7 @@ if (!session) {} else {
     button.hidden = false; button.focus();
   }
   async function saveAmend(plan,form,key,button) {
-    const docs = docsFor(plan), doc = docs.find(([part]) => part === key)?.[1];
+    const docs = reviewableDocs(plan), doc = docs.find(([part]) => part === key)?.[1];
     if (!doc) return;
     const {review,firstInvalid} = readReview(form,key,doc);
     if (review.stars === Math.min(Number(plan[key+'_stars']),MAX_STARS) && review.verdict === plan[key+'_status'] && review.comment === (plan[key+'_comment'] ?? '').trim()) {
@@ -309,7 +321,7 @@ if (!session) {} else {
     if (event.target.id !== 'review-form') return; event.preventDefault(); if (busy) return;
     const form = event.target, plan = coverage?.plans.find(row => row.id === selectedId); if (!plan || !isReviewer || (!isAdmin && plan.created_by === session.user.id)) return;
     const reviews = []; let firstInvalid = null;
-    const docs = docsFor(plan);
+    const docs = reviewableDocs(plan);
     for (const [key,doc] of docs) {
       if (!needsReview(plan[key+'_status'])) continue;
       const result = readReview(form,key,doc);
@@ -400,7 +412,7 @@ if (!session) {} else {
       const member = coverage.members.find(row => row.member_subject_id === subject.id), parent = coverage.allSubjects.find(row => row.id === member?.integrated_subject_id);
       const label = subject.group_name ? `<strong>${esc(subject.group_name)}</strong>` : `<strong>${esc(subject.name)}</strong> ${esc(subject.code || '')}${parent ? `<div class="meta">วิชาย่อยของ ${esc(parent.name)}</div>` : ''}`;
       const status = {none:['none','✕ ยังไม่มีแผน'],partial:['fix','◐ ส่งไม่ครบ'],complete:['ok','✓ ครบ']}[summary.state];
-      return header+`<tr><td data-l="วิชา">${label}${isKg(subject) ? `<div class="meta">วัดผล ${kgAssessmentText}</div>` : ''}</td><td data-l="ครู">${subject.owner_id ? esc(coverage.profiles.get(subject.owner_id) || 'ไม่พบชื่อครู') : '<span class="st none">ไม่มีครูเจ้าของวิชา</span>'}</td><td data-l="สถานะ"><span class="st ${status[0]}">${status[1]}</span></td><td class="num" data-l="ส่ง/เป้า">${summary.submitted}/${summary.target || '—'}</td><td class="num" data-l="ผ่าน">${summary.passed}</td><td class="num" data-l="รอตรวจซ้ำ">${summary.waiting}</td><td class="num" data-l="ขอแก้">${summary.fix}</td><td class="num" data-l="สุ่มตรวจ">${sampling.sampled}/${sampling.target}</td></tr>`;
+      return header+`<tr><td data-l="วิชา">${label}${summary.missingAssessment ? `<div>${missingAssessmentCount(summary)}</div>` : ''}</td><td data-l="ครู">${subject.owner_id ? esc(coverage.profiles.get(subject.owner_id) || 'ไม่พบชื่อครู') : '<span class="st none">ไม่มีครูเจ้าของวิชา</span>'}</td><td data-l="สถานะ"><span class="st ${status[0]}">${status[1]}</span></td><td class="num" data-l="ส่ง/เป้า">${summary.submitted}/${summary.target || '—'}</td><td class="num" data-l="ผ่าน">${summary.passed}</td><td class="num" data-l="รอตรวจซ้ำ">${summary.waiting}</td><td class="num" data-l="ขอแก้">${summary.fix}</td><td class="num" data-l="สุ่มตรวจ">${sampling.sampled}/${sampling.target}</td></tr>`;
     }).join('');
     $('coverage-empty').hidden = filtered.length > 0;
   }

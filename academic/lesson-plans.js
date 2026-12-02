@@ -53,10 +53,15 @@ export function pdfUrlError(url) {
   if (/^https:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders(?:\/|$)/i.test(value)) return 'ลิงก์นี้เป็นโฟลเดอร์ ให้ใช้ลิงก์ของไฟล์ PDF';
   return PLAN_PDF_URL_RE.test(value) ? null : 'ใช้ลิงก์ไฟล์ Google Drive หรือลิงก์ที่ลงท้าย .pdf';
 }
-export function planOverallStatus(plan) {
-  if ([plan.plan_status, plan.assessment_status].includes('ขอให้แก้')) return 'ขอให้แก้';
-  if ([plan.plan_status, plan.assessment_status].includes('รอตรวจ')) return 'รอตรวจ';
-  return plan.plan_status === 'ผ่าน' && plan.assessment_status === 'ผ่าน' ? 'ผ่าน' : 'ส่งแล้ว';
+// ใช้กับแผนอนุบาลเท่านั้น ลิงก์วัดผลของแผนเก่าชี้ไปที่ไฟล์แผน
+export function kgAssessmentMissing(plan) {
+  return Boolean(plan.plan_url && plan.assessment_url === plan.plan_url);
+}
+export function planOverallStatus(plan, assessmentMissing = false) {
+  const assessment = assessmentMissing ? 'ส่งแล้ว' : plan.assessment_status;
+  if ([plan.plan_status, assessment].includes('ขอให้แก้')) return 'ขอให้แก้';
+  if ([plan.plan_status, assessment].includes('รอตรวจ')) return 'รอตรวจ';
+  return plan.plan_status === 'ผ่าน' && assessment === 'ผ่าน' ? 'ผ่าน' : 'ส่งแล้ว';
 }
 export function isIntegratedParent(subject, integrationMembers = []) {
   return subject.subject_type === 'บูรณาการ' || integrationMembers.some(row => String(row.integrated_subject_id) === String(subject.id));
@@ -88,15 +93,20 @@ export async function loadPlanGroupRows(fetchGroups) {
     return [];
   }
 }
-export function summarizeSubjectPlans({ target, plans = [] }) {
+export function summarizeSubjectPlans({ target, plans = [], kindergarten = false }) {
   const count = Number(target?.plan_count ?? target) || 0;
   const submitted = plans.length;
-  const passed = plans.filter(plan => planOverallStatus(plan) === 'ผ่าน').length;
-  const fix = plans.filter(plan => planOverallStatus(plan) === 'ขอให้แก้').length;
-  const waiting = plans.filter(plan => planOverallStatus(plan) === 'รอตรวจ').length;
-  const sent = plans.filter(plan => planOverallStatus(plan) === 'ส่งแล้ว').length;
-  const complete = count > 0 && submitted >= count;
+  const statuses = {'ผ่าน':0,'ขอให้แก้':0,'รอตรวจ':0,'ส่งแล้ว':0};
+  let missingAssessment = 0;
+  for (const plan of plans) {
+    const assessmentMissing = kindergarten && kgAssessmentMissing(plan);
+    if (assessmentMissing) missingAssessment++;
+    statuses[planOverallStatus(plan, assessmentMissing)]++;
+  }
+  const complete = count > 0 && submitted >= count && missingAssessment === 0;
+  const {'ผ่าน':passed, 'ขอให้แก้':fix, 'รอตรวจ':waiting, 'ส่งแล้ว':sent} = statuses;
   return { target:count, submitted, passed, waiting, sent, fix, missing:Math.max(0, count - submitted),
+    ...(kindergarten ? {missingAssessment} : {}),
     state:!submitted ? 'none' : complete ? 'complete' : 'partial' };
 }
 export function samplingSummary({ plans = [], sampleCount, defaultCount }) {
@@ -151,6 +161,12 @@ export function lessonPlanAlertRows(data) {
     const subject = incomplete[0];
     const name = subject.group_name || subject.name;
     rows.push(row('ค้าง',incomplete.length > 1 ? 'แผนการสอนยังไม่ครบ '+incomplete.length+' วิชา' : subject.plan_count == null ? 'ยังไม่มีแผนการสอน · '+name : 'แผนการสอนส่งแล้ว '+subject.submitted+'/'+subject.plan_count+' · '+name,'academic/lesson-plans.html','ส่งแผน'));
+  }
+  const missingAssessment = list('missing_assessment');
+  if (missingAssessment.length) {
+    const subject = missingAssessment[0], multiple = missingAssessment.length > 1;
+    const detail = multiple ? missingAssessment.length+' วิชา' : subject.count+' สัปดาห์ · '+(subject.group_name || subject.name);
+    rows.push(row('ค้าง','แผนอนุบาลยังไม่ส่งไฟล์วัดผล '+detail,'academic/lesson-plans.html'+(multiple ? '' : '?'+planQuery(subject)),'ส่งไฟล์วัดผล'));
   }
   const passed = list('passed');
   if (passed.length) rows.push(row('รอคุณ',passed.length > 1 ? 'แผนการสอนผ่านการตรวจแล้ว '+passed.length+' แผน' : 'แผนการสอนผ่านการตรวจแล้ว · '+(passed[0].group_name || passed[0].name)+' แผนที่ '+passed[0].seq,'academic/lesson-plans.html?ack=1'+(passed.length === 1 ? '&'+planQuery(passed[0]) : ''),'ดูผล'));
