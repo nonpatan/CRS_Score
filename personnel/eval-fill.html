@@ -105,6 +105,16 @@
   .skeleton { height:14px; border-radius:6px; background:var(--line); margin:6px 0; }
   .facts-err { background:var(--amber-soft); color:var(--amber); padding:10px 12px; border-radius:9px; font-size:14px; display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
   .facts-err button { min-height:44px; border:0; border-radius:8px; padding:8px 14px; background:var(--white); color:var(--amber); font:inherit; font-weight:600; cursor:pointer; }
+  .conduct-facts { margin:0 0 12px; border:1px solid var(--line); border-radius:9px; }
+  .conduct-facts summary { min-height:44px; padding:10px 12px; cursor:pointer; font-weight:600; }
+  .conduct-facts summary, .conduct-facts button { scroll-margin-top:232px; scroll-margin-bottom:110px; }
+  .conduct-facts-body { padding:0 12px 12px; overflow-wrap:anywhere; }
+  .conduct-facts-body p { margin:4px 0; }
+  .conduct-facts-body ol { list-style:none; padding:0; margin:8px 0 0; }
+  .conduct-facts-body li { border-top:1px solid var(--line); padding:8px 0; }
+  .conduct-facts-text { white-space:pre-wrap; }
+  .conduct-facts-kind { display:inline-block; padding:2px 8px; border-radius:6px; color:var(--teal); background:var(--teal-soft); }
+  .conduct-facts-kind.concern { color:var(--amber); background:var(--amber-soft); }
   @media (max-width:520px) { .fact { grid-template-columns:1fr; } .fact-val { text-align:left; } }
   #toast { position:fixed; z-index:60; bottom:78px; left:50%; transform:translateX(-50%); max-width:min(90vw,520px);
     padding:10px 16px; background:var(--ink); color:var(--white); border-radius:9px; opacity:0; pointer-events:none; }
@@ -138,7 +148,8 @@
 <script type="module">
 import { requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, myStaffId, loadEvalFillData, listStaffPicker, saveEvalResponse,
   saveEvalTexts, submitEvalAssignment, evalItemRequirement, evalFillProgress,
-  thaiShortDateText, loadEvalWorkFacts, buildEvalWorkFacts, evalRound2 } from "../supabase-client.js?v=20261128-4";
+  thaiShortDateText, loadEvalWorkFacts, buildEvalWorkFacts, evalRound2,
+  listConductNotes, conductNotesForRound, listConductNoteStaff } from "../supabase-client.js?v=20261203-1";
 
 // ข้อมูลประกอบเท่านั้น: ร่างไม่เปิดคะแนน/เหตุผล และเพื่อนครูไม่แยกรายคน
 function buildEvalInsight({ form, domainCode, assignments = [], responses = [] }) {
@@ -208,6 +219,7 @@ if (!session) {
       const directorView = section.kind === "committee" && assignment.rater_staff_id === round.director_staff_id;
       const showWorkFacts = section.kind === "dept_head" || directorView;
       let workFacts = null, workFactsState = showWorkFacts ? "loading" : "none";
+      let conductState = "loading", conductOpen = false, conduct = null, recorderNames = new Map();
       let insight = null, insightState = directorView ? "loading" : "none";
       const peerInsightDomain = domains.some(domain => domain.code === "1.4") ? "1.4" : "1.3";
       const hasSelfInsight = form.sections.some(section => section.kind === "self" &&
@@ -294,6 +306,50 @@ if (!session) {
         catch (error) { workFactsState = "error"; }
         paintWorkFacts();
         applyEvalInsight(raw);
+      };
+      const conductSummary = () => conductState === "ready"
+        ? `บันทึกระหว่างปี (ชื่นชม ${conduct.praise.length} · ต้องปรับปรุง ${conduct.concern.length})`
+        : "บันทึกระหว่างปี";
+      const conductBody = () => {
+        if (conductState === "loading") return '<p role="status">กำลังโหลดบันทึกระหว่างปี…</p>';
+        if (conductState === "error") return '<div class="facts-err"><span role="status">โหลดบันทึกระหว่างปีไม่สำเร็จ · ให้คะแนนต่อได้ตามปกติ</span><button type="button" data-retry-conduct>ลองใหม่</button></div>';
+        if (!conduct.total) return '<p class="meta">ไม่มีบันทึกในช่วงรอบ</p>';
+        const ordered = [...conduct.praise, ...conduct.concern].sort((a, b) => a.event_date.localeCompare(b.event_date));
+        return `<ol>${ordered.map(note => `<li>
+          <span class="conduct-facts-kind ${note.kind}">${note.kind === "praise" ? "ชื่นชม" : "ต้องปรับปรุง"}</span>
+          <span class="meta">${esc(thaiShortDateText(note.event_date))}</span>
+          ${directorView ? `<p class="meta">บันทึกโดย ${esc(recorderNames.get(note.recorder_staff_id) || "ไม่พบชื่อ")}</p>` : ""}
+          <p class="conduct-facts-text">${esc(note.details)}</p>
+          ${note.source ? `<p class="conduct-facts-text"><b>ที่มา</b> ${esc(note.source)}</p>` : ""}
+          ${note.action_taken ? `<p class="conduct-facts-text"><b>ดำเนินการแล้ว</b> ${esc(note.action_taken)}</p>` : ""}
+        </li>`).join("")}</ol>`;
+      };
+      const conductHtml = () => `<details class="conduct-facts" data-conduct-box ${conductOpen ? "open" : ""}>
+        <summary>${conductSummary()}</summary>
+        <div class="conduct-facts-body"><p class="meta">ใช้ประกอบการพิจารณาเท่านั้น ไม่ใช่คะแนน</p>
+          <div data-conduct-body>${conductBody()}</div></div></details>`;
+      const paintConductNotes = () => {
+        const box = app.querySelector("[data-conduct-box]");
+        if (!box) return;
+        const summary = box.querySelector("summary");
+        if (box.contains(document.activeElement) && document.activeElement !== summary) summary.focus({ preventScroll:true });
+        summary.textContent = conductSummary();
+        box.querySelector("[data-conduct-body]").innerHTML = conductBody();
+      };
+      const fetchConductNotes = async () => {
+        conductState = "loading";
+        paintConductNotes();
+        try {
+          const notes = await listConductNotes({ staffId:target.staff_id, from:round.period_from, to:round.period_to });
+          conduct = conductNotesForRound(notes, round);
+          if (directorView && conduct.total) {
+            recorderNames = new Map((await listConductNoteStaff()).map(row => [row.id, row.full_name]));
+          }
+          conductState = "ready";
+        } catch (error) {
+          conductState = "error";
+        }
+        paintConductNotes();
       };
       const getProgress = () => evalFillProgress({ section, responses:[...responses.values()], rules:form.rules, snapshot });
       const statusText = () => readonly ? assignment.status === "submitted" ? "ส่งแล้ว" : "อ่านอย่างเดียว" :
@@ -421,6 +477,7 @@ if (!session) {
         const selected = readonly ? domains : [domains[domainIndex]];
         stickyObserver?.disconnect();
         stickyObserver = null;
+        conductOpen = app.querySelector("[data-conduct-box]")?.open ?? conductOpen;
         app.className = "";
         app.innerHTML = `<div class="sticky-sentinel" aria-hidden="true"></div><div class="sticky-head"><div class="card"><a class="back-link" href="eval-my.html#a-${esc(assignment.id)}">← เลือกครูคนอื่น</a><h2>${self ? "ประเมินตนเอง" : esc(name)}</h2>
           <div class="meta">ส่วนที่ ${esc(section.code)} · ${esc(section.title)}</div>
@@ -430,7 +487,7 @@ if (!session) {
           ${readonly ? `<div class="card ${assignment.status === "submitted" ? "success" : "warn"}">${assignment.status === "submitted" ? "ส่งแล้ว " + esc(submittedText(assignment.submitted_at)) : "ปิดรับคะแนนแล้ว"}</div>` : ""}
           ${selected.map((domain, index) => `<section class="card domain" id="domain-${esc(domain.code)}"><h3>ด้าน ${esc(domain.code)} · ${esc(domain.title)}</h3>
             ${directorView && ["1.3", "1.4"].includes(domain.code) ? `<div data-insight="${esc(domain.code)}">${insightHtml(domain.code)}</div>` : ""}
-            ${showWorkFacts && index === 0 ? factIntroHtml() + `<div data-facts-box>${factBoxHtml()}</div>` : ""}
+            ${showWorkFacts && index === 0 ? factIntroHtml() + `<div data-facts-box>${factBoxHtml()}</div>` + conductHtml() : ""}
             ${domain.items.map(item => renderItem(item, domain)).join("")}
             ${domain === domains[domains.length - 1] ? renderTexts() : ""}</section>`).join("")}
           <div class="footbar"><div class="footbar-inner">${readonly ? '<a class="button-link ghost" href="eval-my.html">กลับงานประเมินของฉัน</a>' :
@@ -476,6 +533,7 @@ if (!session) {
       });
       app.addEventListener("click", async event => {
         if (event.target.closest("[data-retry-facts]")) { fetchWorkFacts(); return; }
+        if (event.target.closest("[data-retry-conduct]")) { fetchConductNotes(); return; }
         const jump = event.target.closest("[data-jump]");
         if (jump) {
           event.preventDefault();
@@ -501,6 +559,7 @@ if (!session) {
       window.addEventListener("beforeunload", event => {
         if (pending.size || inFlight.size) { event.preventDefault(); event.returnValue = ""; }
       });
+      if (showWorkFacts) fetchConductNotes();
       render();
       if (showWorkFacts) fetchWorkFacts();
     }

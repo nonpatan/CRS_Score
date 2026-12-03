@@ -104,8 +104,8 @@
 import { requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, myStaffId, listMyEvalAssignments, countMyEvalResponses,
   listStaffPicker, loadEvalForm, evalSelfDueDate, thaiShortDateText, isPersonnelHead, getProfile,
   bangkokNow, toDateStr, listEvalRoundsICanSee, loadMyEvalResults, evalDecisionLabel,
-  evalThaiDateStr, addWorkingDays, addDaysStr, loadEvalAppealHolidays, acknowledgeEvalResult
-} from "../supabase-client.js?v=20261128-4";
+  evalThaiDateStr, addWorkingDays, addDaysStr, loadEvalAppealHolidays, acknowledgeEvalResult, isDeptHead
+} from "../supabase-client.js?v=20261203-1";
 
 const session = await requireAuth();
 if (!session) {
@@ -123,15 +123,23 @@ if (!session) {
     event.preventDefault(); await signOut();
   });
   try {
-    const me = await myStaffId();
+    const [me, profile] = await Promise.all([myStaffId(), getProfile(session.user.id)]);
+    const conductShortcut = ["conduct-notes.html", "บันทึกการปฏิบัติงานครู", "ผอ. และหัวหน้าฝ่าย"];
     if (!me) {
       app.innerHTML = "บัญชีนี้ยังไม่ได้ผูกกับทะเบียนบุคลากร ติดต่อฝ่ายบุคคล";
+      if (profile?.role === "admin") {
+        const link = document.createElement("a");
+        link.className = "shortcut";
+        [link.href, link.textContent] = conductShortcut;
+        app.append(link);
+      }
     } else {
       const data = await listMyEvalAssignments(me);
       const [visibleRounds, myResults] = await Promise.all([listEvalRoundsICanSee(), loadMyEvalResults()]);
       const mine = data.assignments.filter(row => row.rater_staff_id === me);
-      const [staff, counts, head, profile] = await Promise.all([
-        listStaffPicker(), countMyEvalResponses(mine.map(row => row.id)), isPersonnelHead(), getProfile(session.user.id)
+      const [staff, counts, head, canSeeConductNotes] = await Promise.all([
+        listStaffPicker(), countMyEvalResponses(mine.map(row => row.id)), isPersonnelHead(),
+        profile?.role === "admin" || isDeptHead().catch(() => false)
       ]);
       const names = new Map(staff.map(row => [row.id, row.full_name]));
       const forms = new Map();
@@ -146,6 +154,7 @@ if (!session) {
       if (head) shortcuts.push(["eval-rounds.html", "รอบประเมิน", "เปิดรอบ จัดผู้ประเมิน และติดตามการส่ง"]);
       // Red Flag เห็นเฉพาะ admin (= ผอ.) — ไม่อยู่ในเมนูเพราะ hrOnly เปิดให้ทั้งฝ่ายบุคคล
       if (profile?.role === "admin") shortcuts.push(["red-flags.html", "บันทึก Red Flag", "เห็นเฉพาะผู้อำนวยการ"]);
+      if (canSeeConductNotes) shortcuts.push(conductShortcut);
       for (const item of myResults) {
         const decision = item.decision, computed = decision.computed;
         if (!computed) continue;

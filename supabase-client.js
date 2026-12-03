@@ -8475,6 +8475,72 @@ export async function myStaffId() {
   return data || null;
 }
 
+// ---------- บันทึกการปฏิบัติงานครู ----------
+export async function isDeptHead() {
+  const { data, error } = await sb.rpc("is_dept_head");
+  if (error) throw new Error("ตรวจสิทธิ์หัวหน้าฝ่ายไม่สำเร็จ");
+  return data === true;
+}
+
+export async function listConductNoteStaff() {
+  const { data, error } = await sb.rpc("conduct_note_staff");
+  if (error) throw new Error("โหลดรายชื่อบุคลากรไม่สำเร็จ");
+  return data || [];
+}
+
+export async function listConductNotes({ staffId, from, to, id } = {}) {
+  const sessionMessage = "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่";
+  const { data: auth, error: sessionError } = await sb.auth.getSession();
+  if (sessionError || !auth?.session) throw new Error(sessionMessage);
+
+  const { data, error } = await fetchAllRows(() => {
+    let query = sb.from("staff_conduct_notes").select("*").order("event_date", { ascending:false });
+    if (staffId) query = query.eq("staff_id", staffId);
+    if (from) query = query.gte("event_date", from);
+    if (to) query = query.lte("event_date", to);
+    if (id) query = query.eq("id", id);
+    return query;
+  });
+  if (error) throw new Error("โหลดบันทึกการปฏิบัติงานไม่สำเร็จ");
+  // RLS อาจคืนรายการว่างเมื่อเซสชันสิ้นสุดระหว่างโหลด ตรวจบัญชีก่อนแสดงว่าไม่มีบันทึก
+  if (!data.length) {
+    const { data: user, error: userError } = await sb.auth.getUser();
+    if (userError || !user?.user || user.user.id !== auth.session.user.id) {
+      throw new Error("ตรวจสอบเซสชันสำหรับโหลดบันทึกไม่สำเร็จ");
+    }
+  }
+  return data;
+}
+
+export async function saveConductNote({ id, staff_id, kind, event_date, details, source, action_taken }) {
+  const fields = { kind, event_date, details, source, action_taken };
+  // ผู้บันทึกมาจากฐานข้อมูล ส่วนครูที่ถูกบันทึกแก้ไม่ได้หลังสร้าง
+  const query = id ? sb.from("staff_conduct_notes").update(fields).eq("id", id)
+    : sb.from("staff_conduct_notes").insert({ ...fields, staff_id });
+  const { data, error } = await query.select().single();
+  if (error) throw new Error("บันทึกไม่สำเร็จ กรุณาตรวจสิทธิ์และลองใหม่");
+  return data;
+}
+
+export async function deleteConductNote(id) {
+  const { data, error } = await sb.from("staff_conduct_notes").delete().eq("id", id).select("id").maybeSingle();
+  if (error || !data) throw new Error("ลบไม่สำเร็จ รายการอาจถูกลบแล้วหรือคุณไม่มีสิทธิ์");
+}
+
+export function conductNotesForRound(notes, round) {
+  const result = { praise:[], concern:[], total:0 };
+  if (!round?.period_from || !round.period_to) return result;
+  const ordered = notes.filter(row => row.event_date >= round.period_from && row.event_date <= round.period_to)
+    .sort((a, b) => a.event_date.localeCompare(b.event_date));
+  for (const row of ordered) {
+    if (row.kind === "praise" || row.kind === "concern") {
+      result[row.kind].push(row);
+      result.total++;
+    }
+  }
+  return result;
+}
+
 export async function listMyEvalAssignments(staffId) {
   if (!staffId) return { assignments:[], targets:[], rounds:[] };
   const { data, error } = await sb.from("eval_assignments").select("*").eq("rater_staff_id", staffId);

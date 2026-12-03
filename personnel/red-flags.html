@@ -51,7 +51,7 @@
 <script type="module">
 import { requireAuth, signOut, getProfile, checkDepartment, applyPersonnelMenuAccess, listStaffPicker,
   listRedFlagTypes, listRedFlags, saveRedFlag, deleteRedFlag, redFlagDeadlines, loadEvalAppealHolidays,
-  thaiShortDateText, bangkokNow, toDateStr, addDaysStr } from "../supabase-client.js?v=20261128-4";
+  thaiShortDateText, bangkokNow, toDateStr, addDaysStr, listConductNotes, listConductNoteStaff } from "../supabase-client.js?v=20261203-1";
 
 const session = await requireAuth();
 if (!session) {
@@ -86,9 +86,31 @@ if (!session) {
       const openDates = state.flags.filter(f => !["confirmed","dismissed"].includes(f.status)).map(f => f.reported_date).sort();
       const from = openDates[0] || today;
       state.holidays = await loadEvalAppealHolidays(from, addDaysStr(today, 60));
+      const noteId = new URLSearchParams(location.search).get("from_note");
+      if (noteId !== null) await prefillFromNote(noteId);
       render();
     } catch (error) {
       el("app").innerHTML = '<div class="card banner err">โหลดไม่สำเร็จ: ' + esc(error.message) + '</div>';
+    }
+  }
+
+  async function prefillFromNote(id) {
+    try {
+      const [note] = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(id)
+        ? await listConductNotes({ id }) : [];
+      if (!note || note.kind !== "concern") {
+        toast("ไม่พบบันทึกที่ต้องการยกระดับ", true);
+        return;
+      }
+      if (!state.staff.some(row => row.id === note.staff_id)) {
+        const person = (await listConductNoteStaff()).find(row => row.id === note.staff_id);
+        if (person) state.staff.push(person);
+      }
+      state.editing = { status:"reported", reported_date:today, child_protection:{},
+        staff_id:note.staff_id, incident_date:note.event_date,
+        details:[note.details, note.source && "ที่มา: " + note.source].filter(Boolean).join("\n\n") };
+    } catch (error) {
+      toast("โหลดบันทึกที่จะยกระดับไม่สำเร็จ", true);
     }
   }
 
