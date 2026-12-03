@@ -288,6 +288,10 @@
       <div class="section-head"><div><h2 id="project-form-title">เพิ่มรายการ</h2><p id="project-form-sub">ช่องที่มี * ต้องกรอก</p></div></div>
       <form id="project-form">
         <div class="banner warn" id="project-lock-note" hidden>แผนถูกล็อกหลังอนุมัติ · กด ขอแก้ไขแผน เพื่อปลดล็อก</div>
+        <div class="banner warn" id="project-revision-note" hidden role="note">
+          กำลังแก้แผนที่เคยอนุมัติแล้ว · แก้เสร็จกด “บันทึก” แล้วกด <strong>“ส่งขออนุมัติ”</strong> ที่การ์ด ผู้อนุมัติจึงจะเห็นฉบับแก้
+          · ไฟล์เดิมที่ต้องการให้ผู้อนุมัติเทียบ อย่ากด “เอาออก” ให้แนบฉบับแก้เพิ่มแทน
+        </div>
         <div id="project-plan-summary" class="plan-summary" hidden><span id="project-plan-summary-text"></span><button type="button" id="toggle-project-plan" aria-expanded="false">ดูแผนทั้งหมด</button><div class="hint">แผนถูกล็อกหลังอนุมัติ · ต้องการแก้แผนให้กด “ขอแก้ไขแผน” ที่การ์ด</div></div>
         <fieldset class="plan-fields" id="project-plan-fields">
           <div class="form-step" id="project-step-1"><h3><span class="step-number">1</span>เลือกจากทะเบียน</h3>
@@ -332,8 +336,8 @@
         <h2 id="revision-title">ขอแก้ไขแผน</h2>
         <p id="revision-project-name"></p>
         <form id="revision-form">
-          <div class="field"><label for="revision-reason">เหตุผลที่ขอแก้ไข</label><textarea id="revision-reason" maxlength="2000" required></textarea><div class="hint">กรุณาระบุว่าจะปรับอะไรและเพราะเหตุใด เพื่อให้ผู้อนุมัติพิจารณาได้ตรงจุด</div></div>
-          <div class="toolbar"><button class="primary" id="confirm-revision" type="submit">ส่งคำขอแก้ไขแผน</button><button class="ghost" id="cancel-revision" type="button">ยกเลิก</button></div>
+          <div class="field"><label for="revision-reason">เหตุผลที่ขอแก้ไข</label><textarea id="revision-reason" maxlength="2000" required aria-describedby="revision-reason-hint"></textarea><div class="hint" id="revision-reason-hint">กรุณาระบุว่าจะปรับอะไรและเพราะเหตุใด · ผู้อนุมัติจะเห็นเหตุผลนี้ตอนครูส่งขออนุมัติอีกครั้ง</div></div>
+          <div class="toolbar"><button class="primary" id="confirm-revision" type="submit">ปลดล็อกและแก้แผน</button><button class="ghost" id="cancel-revision" type="button">ยกเลิก</button></div>
         </form>
       </div>
     </div>
@@ -1370,6 +1374,7 @@ if (!session) {
     el("project-plan-fields").disabled = progressMode;
     el("project-plan-fields").hidden = progressMode;
     el("project-lock-note").hidden = true;
+    el("project-revision-note").hidden = !(mode === "plan" && project?.approval_status === "ร่าง" && project.approved_at);
     el("project-plan-summary").hidden = !progressMode;
     el("toggle-project-plan").setAttribute("aria-expanded", "false");
     el("toggle-project-plan").textContent = "ดูแผนทั้งหมด";
@@ -1422,6 +1427,7 @@ if (!session) {
     el("project-plan-fields").disabled = false;
     el("project-plan-fields").hidden = false;
     el("project-lock-note").hidden = true;
+    el("project-revision-note").hidden = true;
     el("project-plan-summary").hidden = true;
     el("project-progress-fields").hidden = true;
     el("project-step-4").hidden = false;
@@ -1474,7 +1480,7 @@ if (!session) {
 
   async function loadData() {
     const year = el("filter-year").value;
-    if (!year) return;
+    if (!year) return false;
     el("project-list").innerHTML = '<div class="empty">กำลังโหลด…</div>';
     try {
       const [projectRows, okrRows, planRows] = await Promise.all([
@@ -1494,8 +1500,10 @@ if (!session) {
       okrTree = buildOkrTree(okrs);
       coverageByKr = okrCoverage(okrTree, projects);
       renderProjects(); renderOkrPicker();
+      return true;
     } catch (error) {
       el("project-list").innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+      return false;
     }
   }
 
@@ -1630,15 +1638,15 @@ if (!session) {
     const reason = el("revision-reason").value.trim();
     if (!reason) {
       el("revision-reason").focus();
-      return toast("กรุณากรอกว่าจะปรับแผนเรื่องใดและเพราะเหตุใด แล้วกดส่งคำขออีกครั้ง", true);
+      return toast("กรุณากรอกว่าจะปรับแผนเรื่องใดและเพราะเหตุใด แล้วกด “ปลดล็อกและแก้แผน” อีกครั้ง", true);
     }
     if (!project || !canEditProject(project) || project.approval_status !== "อนุมัติ") {
       return toast("สถานะรายการเปลี่ยนไปแล้ว กรุณาปิดกล่องและโหลดข้อมูลใหม่ก่อนขอแก้ไขแผน", true);
     }
     if (!await window.crsAskConfirm({
       title:"ขอแก้ไขแผน",
-      message:`ส่งเหตุผลขอแก้ไขแผน “${project.name}” ให้ผู้อนุมัติหรือไม่?`,
-      okLabel:"ส่งคำขอแก้ไขแผน",
+      message:`ปลดล็อกแผน “${project.name}” เพื่อแก้ไขหรือไม่? แก้เสร็จแล้วต้องกด “ส่งขออนุมัติ” อีกครั้ง ผู้อนุมัติจึงจะเห็น`,
+      okLabel:"ปลดล็อกและแก้แผน",
       requireText:null,
       danger:false
     })) return;
@@ -1646,9 +1654,16 @@ if (!session) {
     button.disabled = true;
     try {
       await requestProjectRevision(project.id, reason);
-      toast("ปลดล็อกแผนแล้ว กรุณาแก้รายละเอียดและส่งขออนุมัติอีกครั้ง");
+      const revisedId = project.id;
       closeRevisionForm();
-      await loadData();
+      const loaded = await loadData();
+      const fresh = loaded ? projects.find(row => row.id === revisedId) : null;
+      if (fresh && fresh.approval_status === "ร่าง" && canEditProject(fresh) && el("project-form-card").hidden) {
+        openProjectForm(fresh);
+        toast("ปลดล็อกแผนแล้ว · แก้ได้เลย");
+      } else {
+        toast("ปลดล็อกแผนแล้ว แต่เปิดฟอร์มไม่สำเร็จ กรุณากด “แก้ไข” ที่การ์ด", true);
+      }
     } catch (error) {
       toast("ขอแก้ไขแผนไม่สำเร็จ: " + error.message, true);
     } finally {
@@ -1840,8 +1855,7 @@ if (!session) {
     try {
       let projectId = editingProjectId;
       if (projectId) {
-        const existing = projects.find(row => row.id === projectId);
-        if (!canEditProject(existing)) throw new Error("คุณแก้ได้เฉพาะโครงการหรือกิจกรรมของตัวเอง");
+        if (!canEditProject(existingProject)) throw new Error("คุณแก้ได้เฉพาะโครงการหรือกิจกรรมของตัวเอง");
         const { error } = await sb.from("academic_projects").update(payload).eq("id", projectId);
         if (error) throw error;
       } else {
@@ -1851,7 +1865,11 @@ if (!session) {
       }
       await replaceProjectDetails(projectId, selected, links);
       trashUnusedProjectFiles(links);
-      toast(editingProjectId ? "แก้โครงการ/กิจกรรมแล้ว" : "เพิ่มโครงการ/กิจกรรมแล้ว");
+      if (existingProject?.approval_status === "ร่าง" && existingProject.approved_at) {
+        toast("บันทึกแล้ว · อย่าลืมกด “ส่งขออนุมัติ” ที่การ์ด");
+      } else {
+        toast(editingProjectId ? "แก้โครงการ/กิจกรรมแล้ว" : "เพิ่มโครงการ/กิจกรรมแล้ว");
+      }
       closeProjectForm(); await loadData(); restoreListScroll();
     } catch (error) { toast(friendlyProjectError(error.message), true); }
     finally {
