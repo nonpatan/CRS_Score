@@ -128,6 +128,8 @@
   .week-col b,.week-col span { display:block; overflow:hidden; text-overflow:ellipsis; }
   .week-col span { color:var(--muted); white-space:nowrap; }
   .big-number { color:var(--teal); font-size:32px; font-weight:700; line-height:1.2; }
+  .slip-link { display:inline-flex; align-items:center; flex-wrap:wrap; min-height:44px; gap:8px; margin-top:10px; }
+  .slip-link .count-chip { font-variant-numeric:tabular-nums; }
   .term-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:12px; }
   .term-box { padding:10px; border:1px solid var(--line); border-radius:10px; }
   .term-box span { display:block; color:var(--muted); font-size:13px; }
@@ -203,6 +205,7 @@
         <div class="panel-head"><h2 class="panel-title"><span class="symbol">◫</span>ค่าใช้จ่ายนักเรียนค้างชำระ</h2><a class="panel-link" href="fee-report.html">รายงาน →</a></div>
         <div class="panel-body"><div class="big-number money" id="fee-outstanding">—</div><div class="field-note" id="fee-year"></div>
           <div class="term-grid"><div class="term-box"><span>ภาคเรียนที่ 1</span><b class="money" id="fee-term-1">—</b></div><div class="term-box"><span>ภาคเรียนที่ 2</span><b class="money" id="fee-term-2">—</b></div></div>
+          <a class="panel-link slip-link" href="fee-slips.html">ตรวจสลิปโอน <span id="slip-count" class="count-chip" role="status" hidden></span></a>
         </div>
       </section>
     </div>
@@ -219,6 +222,7 @@ import {
   summarizeFinanceDay, summarizeFinanceWeek, loadRoomTransportDebtors, summarizeSavingsByStudent,
   computeFeeOutstanding, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs
 } from "../supabase-client.js?v=20261128-4";
+import { countPaymentSlips, loadPaymentSlips } from "./payment-slips.js?v=20261203-1";
 const el = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
 // จำนวนเต็มไม่ต่อ .00; ยอดติดลบใช้เครื่องหมายเดียวกับรายงานค่าใช้จ่าย
@@ -319,6 +323,19 @@ function renderFees(charges, payments, year) {
     el("fee-term-"+term).textContent = baht(computeFeeOutstanding(rows,mine.filter(row => termIds.has(row.charge_id))).outstanding)+" บาท";
   }
 }
+async function loadSlipCount(today) {
+  const badge = el("slip-count");
+  try {
+    // คิวคืนสลิปรอตรวจทุกวันเสมอ จึงขอประวัติประกอบแค่วันนี้
+    const {pending} = countPaymentSlips(await loadPaymentSlips(sb, today));
+    badge.textContent = "รอตรวจ " + pending;
+    badge.classList.toggle("ok", pending === 0);
+    badge.hidden = false;
+  } catch {
+    badge.hidden = true;
+  }
+}
+
 async function loadFinance(today, year, workdays, holidays, holiday, rules) {
   const dates = pickSchoolDays({holidays,workdays,endDate:today,days:5});
   const start = dates[0] || today;
@@ -457,6 +474,7 @@ if (session) {
       const next = pickNextSchoolDay({holidays,workdays,afterDate:today});
       el("holiday-note").textContent = "ไม่มีการรับเงินจากห้องเรียน · ทำงานอีกครั้ง "+(next ? shortDate(next) : "เมื่อเปิดเรียน");
     }
+    if (canFinance) void loadSlipCount(today);
     if (canFinance) await loadFinance(today,year,workdays,holidays,holiday,rules);
     else await loadTeacher(today,year,years,workdays,holidays,holiday,session.user.id,rules);
   } catch (error) { toast(error); }

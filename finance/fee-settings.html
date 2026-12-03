@@ -100,6 +100,11 @@
   .toast { position:sticky; bottom:10px; z-index:20; display:none; margin-top:12px; padding:11px 14px; border-radius:10px; color:var(--white); background:var(--teal); }
   .toast.ok, .toast.err { display:block; }
   .toast.err { background:var(--danger); }
+  #bank-fields { min-width:0; margin:0; padding:0; border:0; }
+  #bank-number { font-variant-numeric:tabular-nums; }
+  #bank-missing { color:var(--amber); background:var(--amber-soft); }
+  #bank-error, #bank-number-error { color:var(--danger); }
+  #bank-error:empty, #bank-number-error:empty { display:none; }
   @media (max-width:760px) { .row3 { grid-template-columns:1fr 1fr; } }
   @media (max-width:560px) {
     .row2, .row3, .tool-row { grid-template-columns:1fr; }
@@ -219,6 +224,27 @@
           <div class="actions"><button id="cancel-promotion" class="ghost" type="button">ยกเลิก</button><button class="primary" type="submit">บันทึกโปรโมชั่น</button></div>
         </form>
       </section>
+      <section class="card" id="bank-card" aria-labelledby="bank-title">
+        <div class="section-head"><h2 id="bank-title">บัญชีรับโอนที่แสดงในแอปผู้ปกครอง</h2></div>
+        <p id="bank-loading" class="hint" role="status">กำลังโหลดบัญชี…</p>
+        <p id="bank-missing" class="banner" role="status" hidden>ยังไม่ได้ตั้งบัญชี ผู้ปกครองจะไม่เห็นเลขบัญชีในแอป</p>
+        <p id="bank-error" class="hint" role="alert"></p>
+        <button id="bank-retry" class="ghost" type="button" hidden>ลองโหลดบัญชีใหม่</button>
+        <form id="bank-form" hidden>
+          <fieldset id="bank-fields">
+            <div class="row2">
+              <div class="field"><label for="bank-name">ชื่อธนาคาร</label><input id="bank-name" type="text" required></div>
+              <div class="field"><label for="bank-account-name">ชื่อบัญชี</label><input id="bank-account-name" type="text" required></div>
+            </div>
+            <div class="field">
+              <label for="bank-number">เลขบัญชี</label>
+              <input id="bank-number" type="text" inputmode="numeric" aria-describedby="bank-number-error" required>
+              <p id="bank-number-error" class="hint" role="alert"></p>
+            </div>
+            <button id="bank-save" class="primary" type="submit">บันทึกบัญชีรับโอน</button>
+          </fieldset>
+        </form>
+      </section>
       <section class="card" id="remit-rules-card">
         <div class="section-head"><div><h2>วันส่งเงินประจำสัปดาห์</h2><p>ครูประจำชั้นส่งเงินออมทรัพย์และค่ารถภายในวันนี้ของสัปดาห์ที่รับเงิน · ถ้าตรงวันหยุดเลื่อนเป็นวันทำงานก่อนหน้า</p></div></div>
         <p id="remit-current"><b>ตอนนี้: วันศุกร์</b></p>
@@ -320,6 +346,76 @@ let remitBusy = false;
 const remitKey = "finance_remit_weekday_rules";
 const remitMonday = addDaysStr(today, 1 - isoWeekday(today));
 const remitShortDate = date => new Intl.DateTimeFormat("th-TH", {day:"numeric", month:"short", year:"numeric", timeZone:"Asia/Bangkok"}).format(new Date(date+"T00:00:00+07:00"));
+
+function renderBankAccount(account) {
+  el("bank-name").value = account?.bank_name || "";
+  el("bank-account-name").value = account?.account_name || "";
+  const no = account?.account_no || "";
+  el("bank-number").value = no.length === 10
+    ? no.replace(/^(\d{3})(\d)(\d{5})(\d)$/, "$1-$2-$3-$4")
+    : no.match(/.{1,4}/g)?.join("-") || "";
+  el("bank-missing").hidden = Boolean(account?.bank_name && account?.account_name && no);
+}
+
+async function loadBankAccount() {
+  el("bank-loading").hidden = false;
+  el("bank-retry").hidden = true;
+  el("bank-error").textContent = "";
+  try {
+    const {data, error} = await sb.rpc("school_bank_account");
+    if (error) throw error;
+    renderBankAccount(data);
+    el("bank-form").hidden = false;
+  } catch (error) {
+    el("bank-error").textContent = "โหลดบัญชีรับโอนไม่สำเร็จ · " + friendlyError(error);
+    el("bank-retry").hidden = false;
+  } finally {
+    el("bank-loading").hidden = true;
+  }
+}
+
+async function saveBankAccount(event) {
+  event.preventDefault();
+  const fields = el("bank-fields");
+  if (!canFinance || fields.disabled) return;
+  const bankName = el("bank-name"), accountName = el("bank-account-name"), number = el("bank-number");
+  const bankError = el("bank-error"), numberError = el("bank-number-error");
+  bankError.textContent = numberError.textContent = "";
+  number.removeAttribute("aria-invalid");
+  const account = {
+    bank_name:bankName.value.trim(),
+    account_name:accountName.value.trim(),
+    account_no:number.value.replace(/[\s-]/g, "")
+  };
+  if (!account.bank_name || !account.account_name) {
+    bankError.textContent = "กรอกชื่อธนาคารและชื่อบัญชี";
+    (account.bank_name ? accountName : bankName).focus();
+    return;
+  }
+  if (!/^[0-9]{10,15}$/.test(account.account_no)) {
+    numberError.textContent = "เลขบัญชีต้องเป็นตัวเลข 10–15 หลัก";
+    number.setAttribute("aria-invalid", "true");
+    number.focus();
+    return;
+  }
+  const button = el("bank-save");
+  fields.disabled = true;
+  button.textContent = "กำลังบันทึก…";
+  try {
+    const {error} = await sb.rpc("set_school_bank_account", {
+      p_bank_name:account.bank_name, p_account_name:account.account_name, p_account_no:account.account_no
+    });
+    if (error) throw error;
+    renderBankAccount(account);
+    toast("บันทึกบัญชีรับโอนแล้ว");
+  } catch (error) {
+    bankError.textContent = "บันทึกบัญชีรับโอนไม่สำเร็จ · " + friendlyError(error);
+  } finally {
+    fields.disabled = false;
+    button.textContent = "บันทึกบัญชีรับโอน";
+    button.focus();
+  }
+}
 
 function renderRemitRules() {
   el("remit-current").innerHTML = "<b>ตอนนี้: วัน"+remitWeekdayLabel(remitWeekdayFor(today,remitRules))+"</b>";
@@ -792,6 +888,12 @@ el("fill-column").addEventListener("click", fillColumn);
 el("copy-term").addEventListener("click", copyTermOne);
 el("save-rates").addEventListener("click", () => saveRates().catch(error => toast(friendlyError(error), true)));
 el("save-subsidies").addEventListener("click", () => saveSubsidies().catch(error => toast(friendlyError(error), true)));
+el("bank-retry").addEventListener("click", loadBankAccount);
+el("bank-form").addEventListener("submit", saveBankAccount);
+el("bank-number").addEventListener("input", () => {
+  el("bank-number-error").textContent = "";
+  el("bank-number").removeAttribute("aria-invalid");
+});
 el("add-promotion").addEventListener("click", () => openPromotionForm());
 el("cancel-promotion").addEventListener("click", () => { editingPromotionId = null; el("promotion-form").hidden = true; });
 el("promotion-form").querySelector(".promotion-scope").addEventListener("change", () => { el("promotion-scope-error").textContent = ""; });
@@ -834,6 +936,7 @@ if (session) {
       el("year-select").value = currentYear;
       el("year-select").disabled = false;
       el("settings-app").hidden = false;
+      void loadBankAccount();
       el("remit-from").min = addDaysStr(remitMonday,7);
       await loadItems();
       await loadYearData();

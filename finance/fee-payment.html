@@ -73,6 +73,11 @@
     .banner, .readonly { margin-bottom:14px; padding:12px 14px; border-radius:10px; color:var(--amber); background:var(--amber-soft); }
     .banner.info { color:var(--teal); background:var(--teal-soft); }
     .banner.bad, .readonly { color:var(--danger); background:var(--danger-soft); }
+    .slip-summary { display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px; }
+    .slip-summary > div { flex:1 1 220px; min-width:0; }
+    .slip-summary p { margin:0 0 6px; font-variant-numeric:tabular-nums; }
+    .slip-summary img { width:88px; height:96px; object-fit:contain; background:var(--white); border-radius:8px; }
+    .slip-summary a { display:inline-flex; align-items:center; min-height:44px; color:var(--teal); }
     .empty { padding:22px 8px; color:var(--muted); text-align:center; }
     .toast { position:sticky; bottom:10px; z-index:20; display:none; margin-top:12px; padding:11px 14px; border-radius:10px; color:var(--white); background:var(--teal); }
     .toast.ok, .toast.err { display:block; }
@@ -128,7 +133,7 @@
   <main data-kpi-tones class="academic-content">
     <section id="access-card" class="card" hidden></section>
     <div id="app" hidden>
-      <section class="card">
+      <section class="card" id="payment-selectors">
         <div class="filters">
           <div class="field"><label for="year">ปีการศึกษา</label><select id="year" disabled></select></div>
           <div class="field"><label for="term">ภาคเรียน</label><select id="term"><option value="1">ภาคเรียน 1</option><option value="2">ภาคเรียน 2</option></select></div>
@@ -139,6 +144,16 @@
       </section>
 
       <section class="card">
+        <div id="slip-error" class="banner bad" role="alert" hidden></div>
+        <div id="slip-placement-error" class="banner bad" role="status" hidden>ไม่พบห้องของนักเรียนคนนี้ในปีที่เลือก · เลือกปีการศึกษาที่ต้องการรับเงิน</div>
+        <div id="slip-summary" class="banner info slip-summary" hidden>
+          <div>
+            <p id="slip-detail" role="status"></p>
+            <a href="fee-slips.html">กลับไปตรวจสลิปโอน</a>
+          </div>
+          <img id="slip-thumbnail" alt="" loading="lazy" hidden>
+          <span id="slip-image-error" class="hint" hidden>เปิดรูปไม่ได้</span>
+        </div>
         <div class="section-head">
           <div><h2 id="payment-title">รายการค้าง</h2><p>ระบบเติมยอดให้จากรายการเก่าสุดก่อน คุณแก้รายการและจำนวนเงินได้ก่อนบันทึก</p></div>
           <a id="receipt-link" class="button-link" href="#" hidden>เปิดใบแจ้งหนี้</a>
@@ -246,6 +261,7 @@ import {
   computeSavingsBalance, computeScholarshipBalance, computeStockBalance, formatMoney, fetchAllRows, getStaffNamesByUser
 } from "../supabase-client.js?v=20261128-4";
 import { MANUAL_NOTE_PLACEHOLDER } from "../shared/money.js?v=20261121-2";
+import { loadPaymentSlips, paymentSlipProblem, signPaymentSlipImage, slipAmountExceeded, slipRemaining } from "./payment-slips.js?v=20261203-1";
 
 
 const el=id=>document.getElementById(id);
@@ -340,7 +356,67 @@ let items=[],prices=[],moves=[],promotions=[],subsidies=[],addKind="product",add
 let receipts=[],payments=[],savingsTxns=[],scholarshipTxns=[],saving=false,submissionBlocked=false,loadToken=0;
 let activeVoidPayment=null,voidBusy=false,voidBlocked=false;
 let activeVoidCharge=null,voidChargeBusy=false;
+let paymentSlip=null,slipStudentId="",slipReady=false;
 const profileNames=new Map();
+
+function showSlipError(message){
+  el("slip-error").textContent=message;
+  el("slip-error").hidden=!message
+}
+
+function renderSlipSummary(){
+  const remaining=slipRemaining(paymentSlip);
+  el("slip-detail").textContent=`รับเงินจากสลิปโอน ${money(paymentSlip.amount)} (โอน ${formatThaiDateTime(paymentSlip.transferred_at)}) · เหลือออกใบเสร็จได้ ${money(remaining)}`
+}
+
+async function showSlipThumbnail(){
+  const thumbnail=el("slip-thumbnail");
+  thumbnail.alt=`สลิปโอน ${money(paymentSlip.amount)}`;
+  thumbnail.onerror=()=>{
+    thumbnail.hidden=true;
+    el("slip-image-error").hidden=false
+  };
+  try{
+    thumbnail.src=await signPaymentSlipImage(sb,paymentSlip.image_path);
+    thumbnail.hidden=false
+  }catch{thumbnail.onerror()}
+}
+
+async function initPaymentSlip(slipId,studentId){
+  const slip=(await loadPaymentSlips(sb)).find(row=>row.id===slipId);
+  const error=paymentSlipProblem(slip,studentId);
+  if(error){
+    showSlipError(`ใช้สลิปนี้ไม่ได้ · ${error} · หน้านี้เปิดในโหมดรับเงินปกติ`);
+    return
+  }
+  paymentSlip=slip;
+  slipStudentId=studentId;
+  el("method").value="โอน";
+  el("method").disabled=true;
+  el("draft-hint").setAttribute("role","status");
+  el("slip-summary").hidden=false;
+  renderSlipSummary();
+  void showSlipThumbnail()
+}
+
+async function refreshPaymentSlip(){
+  if(!paymentSlip)return;
+  slipReady=false;
+  updateSavePaymentButton();
+  try{
+    const latest=(await loadPaymentSlips(sb)).find(row=>row.id===paymentSlip.id);
+    const problem=paymentSlipProblem(latest,slipStudentId);
+    if(problem)throw new Error(problem);
+    paymentSlip=latest;
+    renderSlipSummary();
+    showSlipError("");
+    slipReady=true;
+    syncSelectedTotal()
+  }catch(error){
+    showSlipError("ตรวจยอดสลิปล่าสุดไม่สำเร็จ · "+friendly(error)+" · โหลดหน้าใหม่ก่อนออกใบเสร็จ");
+    throw error
+  }
+}
 
 function selectedRoom(){return rooms[Number(el("room").value)]||null}
 function selectedPlacement(){return roomPlacements.find(row=>row.student_id===el("student").value)||null}
@@ -536,17 +612,27 @@ function collectAllocations(){
 }
 
 function syncSelectedTotal(){
-  const total=roundMoney(collectAllocations().reduce((sum,row)=>sum+row.amount,0));
+  const allocations=collectAllocations();
+  const total=roundMoney(allocations.reduce((sum,row)=>sum+row.amount,0));
   el("selected-total").textContent=`รวมที่เลือก ${money(total)}`;
-  const error=paymentDraftError(el("received").value,collectAllocations(),computeFeeOutstanding(selectedCharges(),payments).outstanding);
+  const error=slipDraftError(total)||paymentDraftError(el("received").value,allocations,computeFeeOutstanding(selectedCharges(),payments).outstanding);
   el("draft-hint").textContent=error||"ยอดตรงกันแล้ว · ตรวจช่องทางก่อนบันทึก";
   el("draft-hint").className=`hint${error?" due":""}`;
   updateSavePaymentButton()
 }
 
+function slipDraftError(total){
+  if(!paymentSlip)return "";
+  const remaining=slipRemaining(paymentSlip);
+  if(remaining===0)return "สลิปนี้ออกใบเสร็จครบแล้ว";
+  total??=collectAllocations().reduce((sum,row)=>sum+row.amount,0);
+  return slipAmountExceeded(paymentSlip,total)?`ยอดที่เลือกเกินยอดสลิปที่เหลือ ${money(remaining)}`:""
+}
+
 function updateSavePaymentButton(){
   const placement=selectedPlacement(),outstanding=computeFeeOutstanding(selectedCharges(),payments).outstanding;
   el("save-payment").disabled=saving||submissionBlocked||!placement||outstanding<=0||!squash(el("payer-name").value)
+    || Boolean(paymentSlip&&(!slipReady||slipDraftError()))
 }
 
 function applyOldestFirst(){
@@ -569,7 +655,7 @@ function renderPayment(){
   renderAddLineForms();
   el("payment-history").innerHTML=renderPaymentHistory(receipts,payments,rows,profileNames,true);
   el("received").value="";
-  el("payer-name").value="";
+  el("payer-name").value=(placement&&paymentSlip?.uploader_name||"").slice(0,120);
   el("receipt-link").hidden=!placement;
   el("receipt-link").href=receiptHref();
   updateSavingsHint();
@@ -578,6 +664,10 @@ function renderPayment(){
 
 async function loadStudent(){
   const placement=selectedPlacement(),token=++loadToken;
+  if(paymentSlip){
+    slipReady=false;
+    updateSavePaymentButton()
+  }
   addKind="product";
   receipts=[];payments=[];savingsTxns=[];scholarshipTxns=[];
   el("new-receipt-link").hidden=true;
@@ -602,7 +692,8 @@ async function loadStudent(){
     if(token!==loadToken)return;
     payments=paymentRes.data||[]
   }
-  submissionBlocked=false;
+  if(!paymentSlip)submissionBlocked=false;
+  if(paymentSlip)slipReady=!el("slip-error").textContent;
   renderPayment()
 }
 
@@ -615,6 +706,10 @@ function renderStudents(preferredStudentId=""){
 }
 
 async function loadYear(preferred={}){
+  if(paymentSlip){
+    slipReady=false;
+    updateSavePaymentButton()
+  }
   const [placementRes,chargeRes,itemRes,priceRes,moveRes,promoRes,subsidyRes]=await Promise.all([
     getStudentPlacements(currentYear),
     fetchAllRows(()=>sb.from("student_charges").select("*").eq("year",currentYear),["student_id","charge_date","id"]),
@@ -631,7 +726,10 @@ async function loadYear(preferred={}){
   if(moveRes.error)throw new Error("โหลดยอดคลังไม่สำเร็จ: "+moveRes.error.message);
   if(promoRes.error)throw new Error("โหลดส่วนลดไม่สำเร็จ: "+promoRes.error.message);
   if(subsidyRes.error)throw new Error("โหลดเงินอุดหนุนค่าเครื่องแบบไม่สำเร็จ: "+subsidyRes.error.message);
-  placements=activePlacements(placementRes.data||[]);
+  // สลิปออกใบเสร็จให้นักเรียนคนที่เปิดมาจากคิว และใช้ทะเบียนของปีที่เลือกสำหรับยอดค้างเก่า
+  placements=paymentSlip
+    ?(placementRes.data||[]).filter(row=>row.student_id===slipStudentId)
+    :activePlacements(placementRes.data||[]);
   charges=chargeRes.data||[];
   items=itemRes.data||[];
   prices=priceRes.data||[];
@@ -646,7 +744,16 @@ async function loadYear(preferred={}){
   const roomIndex=rooms.findIndex(room=>roomLabel(room)===preferredRoomLabel);
   el("room").value=String(roomIndex>=0?roomIndex:0);
   renderStudents(preferred.studentId);
+  el("slip-placement-error").hidden=!paymentSlip||Boolean(selectedPlacement());
   await loadStudent()
+}
+
+async function loadPaymentYear(preferred){
+  if(!paymentSlip)return loadYear(preferred);
+  const selectors=el("payment-selectors");
+  selectors.inert=true;
+  try{await loadYear(preferred)}
+  finally{selectors.inert=false}
 }
 
 el("room").onchange=async()=>{renderStudents();try{await loadStudent()}catch(error){toast(friendly(error),true)}};
@@ -946,7 +1053,10 @@ el("void-payment-form").onsubmit=async event=>{
       :result.scholarship_returned
         ?`ยกเลิกรายการแล้ว · คืนเงิน ${money(result.amount)} เข้าบัญชีทุนแล้ว`
         :`ยกเลิกรายการ ${money(result.amount)} แล้ว · ไม่มีการคืนเข้าบัญชีภายใน`);
-    try{await loadStudent()}catch(loadError){toast("ยกเลิกแล้ว แต่โหลดข้อมูลล่าสุดไม่สำเร็จ: "+friendly(loadError),true)}
+    try{
+      await loadStudent();
+      if(paymentSlip)await refreshPaymentSlip()
+    }catch(loadError){toast("ยกเลิกแล้ว แต่โหลดข้อมูลล่าสุดไม่สำเร็จ: "+friendly(loadError),true)}
   }catch(voidError){
     voidBlocked=requestUncertain;
     el("void-payment-error").textContent=requestUncertain
@@ -962,13 +1072,17 @@ el("save-payment").onclick=async()=>{
   if(saving)return;
   if(submissionBlocked)return toast("ผลการบันทึกครั้งก่อนยังไม่แน่ชัด · โหลดหน้าใหม่ก่อนทำรายการต่อเพื่อป้องกันรับเงินซ้ำ",true);
   const placement=selectedPlacement(),received=roundMoney(el("received").value),allocations=collectAllocations();
+  const slipId=paymentSlip?.id,year=currentYear,term=Number(el("term").value);
+  if(slipId&&(!slipReady||placement?.student_id!==slipStudentId))return;
+  const slipError=slipDraftError(allocations.reduce((sum,row)=>sum+row.amount,0));
+  if(slipError)return toast(slipError,true);
   const payerName=squash(el("payer-name").value);
   if(!payerName)return toast("กรุณากรอกชื่อผู้จ่ายเงินก่อนบันทึก",true);
   el("payer-name").value=payerName;
   const outstanding=computeFeeOutstanding(selectedCharges(),payments).outstanding;
   const error=paymentDraftError(received,allocations,outstanding);
   if(error)return toast(error,true);
-  const method=el("method").value;
+  const method=slipId?"โอน":el("method").value;
   if(method==="หักทุน"){
     const balance=computeScholarshipBalance(scholarshipTxns);
     if(balance+0.005<received)return toast(`ยอดทุนไม่พอ (เหลือ ${money(balance)}) · ลดจำนวนที่รับหรือเลือกช่องทางอื่น`,true)
@@ -979,21 +1093,35 @@ el("save-payment").onclick=async()=>{
     okLabel:"บันทึกรับเงิน",
     danger:false
   }))return;
+  if(slipId&&(saving||!slipReady||year!==currentYear||term!==Number(el("term").value)||placement!==selectedPlacement()))return;
   saving=true;
+  if(slipId){
+    el("payment-selectors").inert=true;
+    el("save-payment").textContent="กำลังบันทึก…"
+  }
   el("save-payment").disabled=true;
   let requestUncertain=false,paymentSaved=false;
   try{
     requestUncertain=true;
-    const receiptRes=await sb.rpc("receive_fee_payment",{
+    const params={
       p_student_id:placement.student_id,
       p_year:currentYear,
       p_term:Number(el("term").value),
       p_grade_level:placement.grade_level,
       p_classroom:placement.classroom,
-      p_method:method,
       p_payer_name:payerName,
       p_lines:allocations.map(a=>({charge_id:a.charge_id,amount:a.amount,description:a.description}))
-    });
+    };
+    const receiptRes=slipId
+      ?await sb.rpc("receive_fee_payment_from_slip",{...params,p_slip_id:slipId})
+      :await sb.rpc("receive_fee_payment",{...params,p_method:method});
+    if(slipId&&receiptRes.error){
+      requestUncertain=receiptRes.status===0||receiptRes.status>=500;
+      if(!requestUncertain&&receiptRes.error.message?.startsWith("ยอดเกินสลิป")){
+        try{await refreshPaymentSlip()}catch{/* แสดงข้อผิดพลาดจากการโหลดสลิปไว้ในแถบของสลิปแล้ว */}
+      }
+      throw receiptRes.error
+    }
     if(receiptRes.error){requestUncertain=false;throw receiptRes.error}
     const savedReceipt=Array.isArray(receiptRes.data)?receiptRes.data[0]:receiptRes.data;
     if(!savedReceipt?.id||!savedReceipt?.receipt_no)throw new Error("ฐานข้อมูลไม่คืนใบเสร็จครบ กรุณาโหลดใหม่ก่อนลองอีกครั้ง");
@@ -1002,6 +1130,7 @@ el("save-payment").onclick=async()=>{
     await loadStudent();
     el("new-receipt-link").href=`fee-receipt.html?receipt=${encodeURIComponent(savedReceipt.id)}`;
     el("new-receipt-link").hidden=false;
+    if(slipId)await refreshPaymentSlip();
     toast(`รับเงิน ${money(received)} แล้ว · ใบเสร็จเลขที่ ${savedReceipt.receipt_no}`)
   }catch(saveError){
     const failure=paymentFailureState(paymentSaved,requestUncertain);
@@ -1009,6 +1138,10 @@ el("save-payment").onclick=async()=>{
     toast(failure.prefix+friendly(saveError),true)
   }finally{
     saving=false;
+    if(slipId){
+      el("payment-selectors").inert=false;
+      el("save-payment").textContent="บันทึกรับเงิน"
+    }
     updateSavePaymentButton()
   }
 };
@@ -1031,9 +1164,13 @@ if(session){
       el("year").innerHTML=[...years].sort((a,b)=>String(b.year).localeCompare(String(a.year),"th",{numeric:true})).map(row=>`<option>${esc(row.year)}</option>`).join("");
       el("year").value=currentYear;
       if([1,2].includes(requestedTerm))el("term").value=String(requestedTerm);
+      if(params.has("slip")){
+        try{await initPaymentSlip(params.get("slip"),requestedStudent)}
+        catch(error){throw new Error("โหลดสลิปไม่สำเร็จ · โหลดหน้าใหม่ก่อนรับเงิน · "+friendly(error))}
+      }
       el("year").disabled=false;
       el("app").hidden=false;
-      await loadYear({studentId:requestedStudent})
+      await loadPaymentYear({studentId:requestedStudent})
     }
   }catch(error){
     el("access-card").hidden=false;
@@ -1044,7 +1181,7 @@ if(session){
 el("year").onchange=async()=>{
   const preferred={roomLabel:roomLabel(selectedRoom()),studentId:el("student").value};
   currentYear=el("year").value;
-  try{await loadYear(preferred)}catch(error){toast(friendly(error),true)}
+  try{await loadPaymentYear(preferred)}catch(error){toast(friendly(error),true)}
 };
 </script>
 <script type="module">

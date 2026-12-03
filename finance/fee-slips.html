@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ตรวจสลิปโอน — CRS MIS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56; --teal-soft:#e1f5ee;
+      --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d; --danger-soft:#fceaea;
+      --amber:#8a5a00; --amber-soft:#fff4df;
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:16px; color:var(--ink); background:var(--bg); font:16px/1.6 "Sarabun",sans-serif; }
+    .wrap { max-width:760px; margin:auto; }
+    header h1 { margin:4px 0; font-size:22px; }
+    header p { margin:0 0 8px; color:var(--muted); font-size:14px; }
+    header .nav { min-height:54px; }
+    .card { padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--white); }
+    .queue-controls, .slip-list { margin-bottom:16px; }
+    .queue-counts, .filters, .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    .queue-counts { margin:0 0 12px; font-weight:600; }
+    .badge { display:inline-block; padding:3px 9px; border-radius:8px; color:var(--muted); background:var(--bg); font-size:14px; }
+    .badge.pending { color:var(--amber); background:var(--amber-soft); }
+    .badge.approved { color:var(--teal); background:var(--teal-soft); }
+    .badge.rejected { color:var(--danger); background:var(--danger-soft); }
+    button, .button-link { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; padding:8px 12px; border:0; border-radius:8px; font:inherit; font-weight:600; text-decoration:none; text-align:center; cursor:pointer; }
+    .primary, button[aria-pressed="true"] { color:var(--white); background:var(--teal); }
+    .ghost, .button-link, .filters button[aria-pressed="false"] { color:var(--teal); background:var(--teal-soft); }
+    button:disabled { opacity:.55; cursor:wait; }
+    :is(button,a,textarea):focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+    .slip-list { display:grid; gap:12px; align-items:start; }
+    .slip-card { min-width:0; overflow-wrap:anywhere; }
+    .slip-info { display:grid; grid-template-columns:minmax(80px,104px) minmax(0,1fr); align-items:start; gap:14px; }
+    .slip-amount { margin:0; color:var(--teal); font-size:24px; line-height:1.35; }
+    .money { font-variant-numeric:tabular-nums; }
+    .slip-fields { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:2px 8px; margin:8px 0; }
+    .slip-fields dt, .meta, .hint, .empty { color:var(--muted); font-size:14px; }
+    .slip-fields dd, .meta { margin:0; }
+    .slip-students { margin:0; padding-inline-start:20px; }
+    .slip-card .actions { margin-top:12px; }
+    .thumb-button { display:block; width:100%; min-height:120px; padding:4px; background:var(--bg); color:var(--teal); font-size:14px; }
+    .thumb-button img { display:block; width:100%; height:112px; object-fit:contain; }
+    .image-error { text-align:center; }
+    .image-error p { margin:0 0 6px; color:var(--danger); font-size:14px; }
+    .empty { text-align:center; }
+    .readonly, .form-error { color:var(--danger); }
+    .form-error { margin:8px 0 0; }
+    .form-error:empty { margin:0; }
+    .toast { position:sticky; bottom:10px; z-index:20; display:none; padding:11px 14px; border-radius:10px; color:var(--white); background:var(--teal); }
+    .toast:not(:empty) { display:block; }
+    dialog.modal { width:min(calc(100% - 32px),520px); max-height:calc(100dvh - 32px); padding:16px; border:1px solid var(--line); border-radius:12px; color:var(--ink); }
+    dialog.modal::backdrop { background:rgb(31 42 46 / .65); }
+    dialog.modal h2 { margin:0; font-size:19px; }
+    .modal-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; }
+    #image-dialog { width:min(calc(100% - 32px),760px); }
+    #full-slip-image { display:block; max-width:100%; max-height:calc(100dvh - 130px); margin:auto; object-fit:contain; }
+    .field label { display:block; margin:12px 0 6px; font-weight:600; }
+    textarea { width:100%; min-height:92px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; color:var(--ink); font:inherit; resize:vertical; }
+    .modal-actions { justify-content:flex-end; margin-top:12px; }
+    [hidden] { display:none!important; }
+    @media (min-width:1600px) { .slip-list { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  </style>
+  <link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>ตรวจสลิปโอน</h1>
+    <p>ตรวจยอดเงินเข้าบัญชีโรงเรียนก่อนยืนยันสลิปค่าธรรมเนียมและออกใบเสร็จ</p>
+    <div class="nav"></div>
+    <script src="../app-shell.js?v=20261201-1"></script>
+  </header>
+  <main class="academic-content">
+    <section id="access-card" class="card readonly" role="alert" hidden></section>
+    <div id="app" hidden>
+      <section class="card queue-controls">
+        <div id="queue-counts" class="queue-counts" role="status" aria-atomic="true"></div>
+        <div id="filters" class="filters" role="group" aria-label="กรองสลิปตามสถานะ">
+          <button type="button" data-filter="pending" aria-pressed="true">รอตรวจ</button>
+          <button type="button" data-filter="receipts" aria-pressed="false">ยืนยันแล้ว · ออกใบเสร็จยังไม่ครบ</button>
+          <button type="button" data-filter="recent" aria-pressed="false">ทั้งหมด 60 วัน</button>
+        </div>
+      </section>
+      <div id="queue-status" class="card">
+        <p id="queue-message" class="empty" role="status">กำลังโหลดสลิป…</p>
+        <button id="queue-retry" class="ghost" type="button" hidden>ลองโหลดคิวใหม่</button>
+      </div>
+      <div id="slip-list" class="slip-list"></div>
+    </div>
+    <div id="toast" class="toast" role="status"></div>
+
+    <dialog id="image-dialog" class="modal" aria-labelledby="image-title">
+      <div class="modal-head">
+        <h2 id="image-title">รูปสลิปโอน</h2>
+        <form method="dialog"><button class="ghost" type="submit" autofocus>ปิดรูป</button></form>
+      </div>
+      <p id="full-image-status" class="hint" role="status"></p>
+      <button id="full-image-retry" class="ghost" type="button" hidden>ลองเปิดรูปใหม่</button>
+      <img id="full-slip-image" alt="" hidden>
+    </dialog>
+
+    <dialog id="reject-dialog" class="modal" aria-labelledby="reject-title">
+      <form id="reject-form">
+        <h2 id="reject-title">ระบุเหตุผลที่สลิปไม่ผ่าน</h2>
+        <div class="field">
+          <label for="reject-reason">เหตุผล (ผู้ปกครองจะเห็นข้อความนี้)</label>
+          <textarea id="reject-reason" required autofocus aria-describedby="reject-error" placeholder="ยอดไม่ตรงกับเงินเข้า / รูปไม่ชัด"></textarea>
+          <p id="reject-error" class="form-error" role="alert"></p>
+        </div>
+        <div class="actions modal-actions">
+          <button id="reject-cancel" class="ghost" type="button">กลับ</button>
+          <button id="reject-submit" class="danger" type="submit">บันทึกว่าไม่ผ่าน</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+</div>
+<script type="module">
+import {
+  sb, requireAuth, signOut, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs,
+  bangkokNow, toDateStr, addDaysStr
+} from "../supabase-client.js?v=20261128-4";
+import {
+  countPaymentSlips, filterPaymentSlips, loadPaymentSlips, needsSlipReceipt, signPaymentSlipImage
+} from "./payment-slips.js?v=20261203-1";
+
+const el = id => document.getElementById(id);
+const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
+const baht = new Intl.NumberFormat("th-TH", {minimumFractionDigits:2, maximumFractionDigits:2});
+const money = value => baht.format(Number(value));
+const thaiDateTime = new Intl.DateTimeFormat("th-TH", {day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit", timeZone:"Asia/Bangkok"});
+const dateTime = value => value ? thaiDateTime.format(new Date(value)) : "—";
+const emptyText = {pending:"ไม่มีสลิปรอตรวจ", receipts:"ไม่มีสลิปที่ออกใบเสร็จยังไม่ครบ", recent:"ไม่มีสลิปในช่วงนี้"};
+const statusClass = {"รอตรวจ":"pending", "ยืนยันแล้ว":"approved", "ไม่ผ่าน":"rejected"};
+let filter = "pending", queue = null, recent = null, queueError = "", recentError = "";
+let queueVersion = 0, loadingRecent = false, reviewing = false, rejectTarget = null;
+let fullImageVersion = 0, fullImageSlip = null, toastTimer;
+let shownSlips = new Map();
+const imageObserver = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    imageObserver.unobserve(entry.target);
+    loadThumbnail(entry.target);
+  }
+}, {rootMargin:"160px"});
+
+function slipStudents(slip) {
+  return (slip.students ?? []).map(student => {
+    const grade = student.grade_level || "", classroom = student.classroom || "";
+    const room = classroom && !classroom.startsWith(grade + "/") && grade ? grade + "/" + classroom : classroom || grade;
+    return `<li>${esc(student.name)}${room ? ` · ${esc(room)}` : ""}</li>`;
+  }).join("") || "<li>ไม่พบรายชื่อนักเรียน</li>";
+}
+
+function renderActions(slip) {
+  if (slip.status === "รอตรวจ") {
+    return '<button type="button" class="primary" data-action="approve">ยืนยันเงินเข้า</button><button type="button" class="danger" data-action="reject">ไม่ผ่าน</button>';
+  }
+  if (!needsSlipReceipt(slip)) return "";
+  const links = (slip.students ?? []).map(student =>
+    `<a class="button-link" href="fee-payment.html?student=${encodeURIComponent(student.id)}&amp;slip=${encodeURIComponent(slip.id)}">ออกใบเสร็จ ${esc(student.name)}</a>`);
+  if (Number(slip.receipted_amount ?? 0) === 0) {
+    links.push('<button type="button" class="ghost" data-action="reject">เปลี่ยนเป็นไม่ผ่าน</button>');
+  }
+  return links.join("");
+}
+
+function renderSlip(slip) {
+  const actions = renderActions(slip);
+  const result = slip.status === "ยืนยันแล้ว"
+    ? `<p class="meta money">ออกใบเสร็จแล้ว ${money(slip.receipted_amount ?? 0)} / ${money(slip.amount)} บาท · โดย ${esc(slip.reviewed_by_name || "—")}</p>`
+    : slip.status === "ไม่ผ่าน" ? `<p class="meta">เหตุผลที่ไม่ผ่าน · ${esc(slip.reject_reason || "—")}</p>` : "";
+  return `<article class="card slip-card" data-slip="${esc(slip.id)}">
+    <div class="slip-info">
+      <div>
+        <button type="button" class="thumb-button" data-action="image" aria-label="เปิดรูปสลิปโอน ${money(slip.amount)} บาท">
+          <span>เปิดรูปสลิป</span><img alt="สลิปโอน ${money(slip.amount)} บาท" loading="lazy" hidden>
+        </button>
+        <div class="image-error" hidden><p role="status">เปิดรูปไม่ได้</p><button type="button" class="ghost" data-action="retry-image">ลองใหม่</button></div>
+      </div>
+      <div>
+        <h2 class="slip-amount money">${money(slip.amount)} บาท</h2>
+        <span class="badge ${statusClass[slip.status] || ""}">${esc(slip.status)}</span>
+        <dl class="slip-fields">
+          <dt>โอนเมื่อ</dt><dd>${esc(dateTime(slip.transferred_at))}</dd>
+          <dt>ผู้ส่ง</dt><dd>${esc(slip.uploader_name || "—")}</dd>
+          <dt>ส่งเมื่อ</dt><dd>${esc(dateTime(slip.created_at))}</dd>
+          ${slip.note ? `<dt>หมายเหตุ</dt><dd>${esc(slip.note)}</dd>` : ""}
+          <dt>นักเรียน</dt><dd><ul class="slip-students">${slipStudents(slip)}</ul></dd>
+        </dl>
+        ${result}
+      </div>
+    </div>
+    ${actions ? `<div class="actions">${actions}</div>` : ""}
+    <p class="form-error" role="alert"></p>
+  </article>`;
+}
+
+function visibleSlips() {
+  return filterPaymentSlips((filter === "recent" ? recent : queue) ?? [], filter);
+}
+
+function renderQueue() {
+  for (const button of el("filters").querySelectorAll("[data-filter]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.filter === filter));
+  }
+  const counts = queue ? countPaymentSlips(queue) : null;
+  el("queue-counts").innerHTML = counts
+    ? `<span class="badge pending money">รอตรวจ ${counts.pending} ใบ</span> <span class="badge money ${counts.receipts ? "pending" : ""}">ยืนยันแล้วยังออกใบเสร็จไม่ครบ ${counts.receipts} ใบ</span>`
+    : "";
+  const rows = visibleSlips();
+  shownSlips = new Map(rows.map(slip => [slip.id, slip]));
+  const error = queueError || (filter === "recent" ? recentError : "");
+  const loading = !queue || (filter === "recent" && !recent);
+  el("queue-message").textContent = error || (loading ? "กำลังโหลดสลิป…" : emptyText[filter]);
+  el("queue-status").hidden = !error && rows.length > 0;
+  el("queue-retry").hidden = !error;
+  imageObserver.disconnect();
+  el("slip-list").innerHTML = rows.map(renderSlip).join("");
+  for (const card of el("slip-list").children) imageObserver.observe(card);
+}
+
+async function loadRecent() {
+  if (loadingRecent || recent) return;
+  loadingRecent = true;
+  recentError = "";
+  const version = queueVersion;
+  renderQueue();
+  try {
+    const rows = await loadPaymentSlips(sb, addDaysStr(toDateStr(bangkokNow()), -60));
+    if (version === queueVersion) recent = rows;
+  } catch (error) {
+    if (version === queueVersion) recentError = "โหลดสลิป 60 วันไม่สำเร็จ · " + error.message;
+  } finally {
+    if (version === queueVersion) {
+      loadingRecent = false;
+      if (filter === "recent") renderQueue();
+    }
+  }
+}
+
+async function reloadQueue() {
+  const version = ++queueVersion;
+  queue = recent = null;
+  queueError = recentError = "";
+  loadingRecent = false;
+  renderQueue();
+  try {
+    const rows = await loadPaymentSlips(sb);
+    if (version === queueVersion) queue = rows;
+  } catch (error) {
+    if (version === queueVersion) queueError = "โหลดคิวตรวจสลิปไม่สำเร็จ · " + error.message;
+  }
+  if (version !== queueVersion) return;
+  renderQueue();
+  if (queue && filter === "recent") await loadRecent();
+}
+
+async function loadThumbnail(card) {
+  const slip = shownSlips.get(card.dataset.slip);
+  if (!slip) return;
+  const button = card.querySelector(".thumb-button");
+  const label = button.querySelector("span"), image = button.querySelector("img");
+  const errorState = card.querySelector(".image-error");
+  const restoreFocus = errorState.contains(document.activeElement);
+  errorState.hidden = true;
+  button.hidden = false;
+  image.hidden = true;
+  label.hidden = false;
+  label.textContent = "เปิดรูปสลิป";
+  if (restoreFocus) button.focus();
+  function showError() {
+    errorState.hidden = false;
+    if (button === document.activeElement) errorState.querySelector("button").focus();
+    button.hidden = true;
+  }
+  image.onerror = showError;
+  image.onload = () => { label.hidden = true; };
+  try {
+    image.src = await signPaymentSlipImage(sb, slip.image_path);
+    image.hidden = false;
+  } catch {
+    showError();
+  }
+}
+
+async function loadFullImage() {
+  if (!fullImageSlip) return;
+  const version = ++fullImageVersion;
+  const image = el("full-slip-image"), status = el("full-image-status"), retry = el("full-image-retry");
+  retry.hidden = true;
+  image.hidden = true;
+  image.removeAttribute("src");
+  status.textContent = "กำลังเปิดรูปสลิป…";
+  function showError() {
+    if (version !== fullImageVersion) return;
+    image.hidden = true;
+    status.textContent = "เปิดรูปไม่ได้";
+    retry.hidden = false;
+  }
+  image.onload = () => {
+    if (version !== fullImageVersion) return;
+    image.hidden = false;
+    status.textContent = "";
+  };
+  image.onerror = showError;
+  try {
+    const src = await signPaymentSlipImage(sb, fullImageSlip.image_path);
+    if (version === fullImageVersion) image.src = src;
+  } catch {
+    showError();
+  }
+}
+
+function showToast(message) {
+  el("toast").textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el("toast").textContent = ""; }, 5000);
+}
+
+async function sendReview(slip, decision, reason = null) {
+  const { error } = await sb.rpc("review_payment_slip", {p_id:slip.id, p_decision:decision, p_reason:reason});
+  if (error) throw error;
+  if (el("reject-dialog").open) el("reject-dialog").close();
+  showToast(decision === "ยืนยันแล้ว" ? "ยืนยันเงินเข้าแล้ว" : "บันทึกว่าสลิปไม่ผ่านแล้ว");
+  el("filters").querySelector('[aria-pressed="true"]').focus();
+  await reloadQueue();
+}
+
+el("filters").onclick = event => {
+  const button = event.target.closest("[data-filter]");
+  if (!button || button.dataset.filter === filter || reviewing) return;
+  filter = button.dataset.filter;
+  renderQueue();
+  if (queue && filter === "recent") void loadRecent();
+};
+el("queue-retry").onclick = () => queueError ? reloadQueue() : loadRecent();
+el("full-image-retry").onclick = loadFullImage;
+el("image-dialog").onclose = () => {
+  ++fullImageVersion;
+  fullImageSlip = null;
+  el("full-slip-image").removeAttribute("src");
+};
+el("slip-list").onclick = async event => {
+  const button = event.target.closest("[data-action]");
+  if (!button) return;
+  const card = button.closest("[data-slip]");
+  const slip = shownSlips.get(card.dataset.slip);
+  if (!slip) return;
+  if (button.dataset.action === "retry-image") return loadThumbnail(card);
+  if (button.dataset.action === "image") {
+    fullImageSlip = slip;
+    el("full-slip-image").alt = `สลิปโอน ${money(slip.amount)} บาท`;
+    el("image-dialog").showModal();
+    return loadFullImage();
+  }
+  if (reviewing) return;
+  const cardError = card.querySelector(".form-error");
+  cardError.textContent = "";
+  if (button.dataset.action === "reject") {
+    rejectTarget = {slip, cardError};
+    el("reject-reason").value = "";
+    el("reject-reason").removeAttribute("aria-invalid");
+    el("reject-error").textContent = "";
+    el("reject-dialog").showModal();
+    return;
+  }
+  reviewing = true;
+  try {
+    if (!await window.crsAskConfirm({
+      title:"ยืนยันเงินเข้า",
+      message:`ยืนยันว่าเงิน ${money(slip.amount)} บาท เข้าบัญชีโรงเรียนแล้ว? ผู้ปกครองจะได้รับแจ้งทันที`,
+      okLabel:"ยืนยันเงินเข้า", danger:false
+    })) return;
+    button.disabled = true;
+    button.textContent = "กำลังยืนยัน…";
+    await sendReview(slip, "ยืนยันแล้ว");
+  } catch (error) {
+    cardError.textContent = "ยืนยันสลิปไม่สำเร็จ · " + error.message;
+  } finally {
+    reviewing = button.disabled = false;
+    button.textContent = "ยืนยันเงินเข้า";
+    if (button.isConnected) button.focus();
+  }
+};
+
+el("reject-cancel").onclick = () => el("reject-dialog").close();
+el("reject-dialog").oncancel = event => { if (reviewing) event.preventDefault(); };
+el("reject-dialog").onclose = () => { rejectTarget = null; };
+el("reject-reason").oninput = () => {
+  el("reject-error").textContent = "";
+  el("reject-reason").removeAttribute("aria-invalid");
+};
+el("reject-form").onsubmit = async event => {
+  event.preventDefault();
+  if (reviewing || !rejectTarget) return;
+  const {slip, cardError} = rejectTarget;
+  const input = el("reject-reason"), reason = input.value.trim(), button = el("reject-submit");
+  if (!reason) {
+    el("reject-error").textContent = "กรุณาระบุเหตุผลที่สลิปไม่ผ่าน";
+    input.setAttribute("aria-invalid", "true");
+    input.focus();
+    return;
+  }
+  reviewing = button.disabled = input.disabled = el("reject-cancel").disabled = true;
+  button.textContent = "กำลังบันทึก…";
+  try {
+    await sendReview(slip, "ไม่ผ่าน", reason);
+  } catch (error) {
+    const message = "บันทึกผลตรวจไม่สำเร็จ · " + error.message;
+    el("reject-error").textContent = cardError.textContent = message;
+  } finally {
+    reviewing = button.disabled = input.disabled = el("reject-cancel").disabled = false;
+    button.textContent = "บันทึกว่าไม่ผ่าน";
+    if (el("reject-dialog").open) input.focus();
+  }
+};
+
+const session = await requireAuth();
+if (session) {
+  el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
+  try {
+    const canFinance = await checkDepartment("การเงิน");
+    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
+    if (canFinance) {
+      el("app").hidden = false;
+      await reloadQueue();
+    } else {
+      el("access-card").hidden = false;
+      el("access-card").textContent = "หน้านี้สำหรับฝ่ายการเงินและผู้ดูแลระบบเท่านั้น";
+    }
+  } catch (error) {
+    el("access-card").hidden = false;
+    el("access-card").textContent = "เปิดหน้าตรวจสลิปโอนไม่สำเร็จ · " + error.message;
+  }
+}
+</script>
+</body>
+</html>
