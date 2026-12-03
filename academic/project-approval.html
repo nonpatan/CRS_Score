@@ -318,9 +318,19 @@ if (!session) {
     return (project.approval_history || []).find(row => row.action === "ส่งกลับให้แก้" || row.action === "ไม่อนุมัติ");
   }
 
+  // เหตุผล "ขอแก้ไขแผน" ของรอบนี้เท่านั้น ถ้าเจอ "อนุมัติ" ก่อน แปลว่าเป็นรอบเก่า
+  function pendingRevision(project) {
+    for (const row of project.approval_history || []) {
+      if (row.action === "ขอแก้ไขแผน") return row;
+      if (row.action === "อนุมัติ") return null;
+    }
+    return null;
+  }
+
   function pendingCard(project) {
     const responsible = projectResponsibleName(project) || "ยังไม่ระบุ";
     const previous = previousDecision(project);
+    const revision = pendingRevision(project);
     const expanded = expandedDetails.has(project.id);
     const selfWarning = myStaffId && project.responsible_staff_id === myStaffId
       ? '<div class="self-warning">⚠ คุณเป็นผู้รับผิดชอบรายการนี้เอง — ตรวจข้อมูลให้ครบก่อนตัดสิน</div>'
@@ -328,13 +338,14 @@ if (!session) {
     return `<article class="queue-card">
       <div class="queue-content">
         <div class="queue-title">${esc(project.name)}</div>
-        <div class="chips"><span class="chip">${esc(project.kind)}</span>${budgetOverParent(project) ? '<span class="chip fail">เกินเพดานงบแม่</span>' : ""}${krChips(project)}</div>
+        <div class="chips"><span class="chip">${esc(project.kind)}</span>${revision ? '<span class="chip warn">ขอแก้ไขหลังอนุมัติ</span>' : ""}${budgetOverParent(project) ? '<span class="chip fail">เกินเพดานงบแม่</span>' : ""}${krChips(project)}</div>
         <dl class="queue-facts">
           <div><dt>ผู้รับผิดชอบ:</dt><dd>${esc(responsible)}</dd></div>
           <div><dt>ช่วงวันที่:</dt><dd>${esc(projectRange(project))}</dd></div>
           <div><dt>งบตั้งไว้:</dt><dd>${esc(fmtMoney(project.budget_planned))}</dd></div>
           <div><dt>ส่งเมื่อ:</dt><dd>${esc(fmtDateTime(project.submitted_at))}</dd></div>
         </dl>
+        ${revision ? `<div class="banner warn previous-decision"><b>ขอแก้ไขแผนเมื่อ ${esc(fmtDateTime(revision.created_at))} · ${esc(revision.acted_by_name || "—")}:</b> ${esc(revision.note || "—")}</div>` : ""}
         ${previous ? `<div class="banner warn previous-decision"><b>${previous.action === "ส่งกลับให้แก้" ? "ส่งกลับครั้งก่อน" : "ไม่อนุมัติครั้งก่อน"} (${esc(fmtDateTime(previous.created_at))}):</b> ${esc(previous.note || "—")}</div>` : ""}
         <div class="detail"><b>รายละเอียด</b><div class="detail-copy${expanded ? " is-expanded" : ""}" id="detail-${esc(project.id)}" data-detail-copy="${esc(project.id)}">${esc(project.detail || "—")}</div>
           <button type="button" class="ghost detail-toggle" data-detail-toggle="${esc(project.id)}" aria-controls="detail-${esc(project.id)}" aria-expanded="${expanded}" hidden>${expanded ? "ย่อรายละเอียด ▴" : "อ่านทั้งหมด ▾"}</button>
@@ -422,8 +433,9 @@ if (!session) {
     el("pending-count").textContent = `รออนุมัติ ${pendingProjects.length} รายการ`;
     const projectCount = pendingProjects.filter(row => row.kind === "โครงการ").length;
     const resubmitted = pendingProjects.filter(row => previousDecision(row)).length;
+    const revised = pendingProjects.filter(row => pendingRevision(row)).length;
     el("pending-summary").innerHTML = pendingProjects.length
-      ? `<span class="chip">โครงการ ${projectCount}</span><span class="chip">กิจกรรม ${pendingProjects.length - projectCount}</span>${resubmitted ? `<span class="chip warn">ส่งมาใหม่หลังแก้ ${resubmitted}</span>` : ""}` : "";
+      ? `<span class="chip">โครงการ ${projectCount}</span><span class="chip">กิจกรรม ${pendingProjects.length - projectCount}</span>${resubmitted ? `<span class="chip warn">ส่งมาใหม่หลังแก้ ${resubmitted}</span>` : ""}${revised ? `<span class="chip warn">ขอแก้ไขหลังอนุมัติ ${revised}</span>` : ""}` : "";
     // Map จำลำดับที่พบกลุ่มแรก และไม่เรียงหรือแก้ pendingProjects
     const groups = new Map();
     for (const project of pendingProjects) {
