@@ -900,7 +900,7 @@ if(session){
       $("state").textContent="คุณไม่มีสิทธิ์ดูประวัตินักเรียนคนนี้";
     }else{
       isAcademic=await checkDepartment("วิชาการ");
-      const st=await sb.from("students").select("id,student_no,prefix,first_name,last_name,name,grade_level,classroom,status").eq("id",id).maybeSingle();
+      const st=await sb.from("students").select("id,student_no,prefix,first_name,last_name,name,grade_level,classroom,status,student_type").eq("id",id).maybeSingle();
       if(st.error)throw st.error;
       if(!st.data)throw new Error("ไม่พบนักเรียน");
       student=st.data;
@@ -1035,7 +1035,7 @@ function guardianAppDate(value,withTime=false){
   return new Intl.DateTimeFormat("th-TH",{timeZone:"Asia/Bangkok",day:"numeric",month:"short",year:"numeric",...(withTime?{hour:"2-digit",minute:"2-digit"}:{})}).format(date);
 }
 function guardianAppHtml(g){
-  if(!guardianAppStatus)return "";
+  if(student.student_type!=="ปกติ"||!guardianAppStatus)return "";
   const status=guardianAppStatus.get(g.id),busy=guardianAppBusy.has(g.id);
   const badge=status?.linked?'<span class="badge">ใช้แอปแล้ว</span>':guardianInvitePending(status)?`<span class="badge waiting">มีรหัสรอใช้ ถึง ${esc(guardianAppDate(status.invite_expires_at))}</span>`:"";
   const buttons=canEdit&&student.status==="กำลังศึกษา"?`<div class="actions"><button type="button" class="ghost" data-invite="${esc(g.id)}" ${busy?'disabled aria-busy="true"':""}>${busy?"กำลังดำเนินการ…":status?.linked?"ออกรหัสใหม่":"ออกรหัสแอป"}</button>${status?.linked?`<button type="button" class="danger" data-revoke="${esc(g.id)}" ${busy?'disabled aria-busy="true"':""}>ยกเลิกการใช้แอป</button>`:""}</div>`:"";
@@ -1060,6 +1060,8 @@ function focusGuardianAppButton(guardianId){
   [...$("guardians").querySelectorAll("[data-invite]")].find(button=>button.dataset.invite===guardianId)?.focus();
 }
 function guardianAppError(error,revoking=false){
+  const message=error?.message??"";
+  if(/[ก-ฮ]/.test(message))return (revoking?"ยกเลิกการใช้แอปไม่สำเร็จ · ":"ออกรหัสไม่ได้ · ")+message;
   if(error?.code==="42501")return revoking?"ไม่มีสิทธิ์ยกเลิกการใช้แอปให้นักเรียนคนนี้":"ไม่มีสิทธิ์ออกรหัสให้นักเรียนคนนี้";
   if(error?.code==="P0001")return "ออกรหัสไม่ได้ นักเรียนต้องมีสถานะกำลังศึกษา";
   return (revoking?"ยกเลิกการใช้แอปไม่สำเร็จ":"ออกรหัสไม่สำเร็จ")+" · ลองใหม่อีกครั้ง";
@@ -1132,8 +1134,9 @@ $("copy-invite").addEventListener("click",async()=>{
 $("close-invite").addEventListener("click",()=>closeModal("invite-modal"));
 function renderGuardians(){
   const box=$("guardians");
+  const appHint=student.student_type==="ปกติ"?"":'<div class="hint" style="grid-column:1/-1">แอปผู้ปกครองใช้เฉพาะนักเรียนประเภทปกติ</div>';
   const cards=guardians.map(g=>`<div class="guardian ${g.is_primary?"primary-contact":""}"><span class="guardian-avatar" aria-hidden="true">${esc(initials(g.first_name,""))||personSvg}</span><div class="guardian-name">${esc([g.prefix,g.first_name,g.last_name].filter(Boolean).join(" "))} ${g.is_primary?'<span class="badge">ผู้ติดต่อหลัก</span>':""}</div><div class="guardian-rel">${esc(g.relation)}${g.occupation?" · "+esc(g.occupation):""}</div><div class="guardian-row">${g.phone?`<a href="tel:${esc(normalizePhone(g.phone))}">${esc(formatPhone(g.phone))}</a>`:'<span class="no-tel">ยังไม่มีเบอร์โทร</span>'}${canEdit?`<button type="button" class="ghost" data-edit="${esc(g.id)}">แก้ไข</button>`:""}</div>${g.copied_from_student_id?`<small class="hint" style="grid-column:1/-1">คัดลอกจาก ${esc(sourceNames.get(g.copied_from_student_id)||"พี่น้อง")}</small>`:""}${guardianAppHtml(g)}</div>`).join("");
-  box.innerHTML=cards+(canEdit?`<div class="guardian-add"><span>${guardians.length?"เพิ่มผู้ปกครองอีกคน":"ยังไม่มีข้อมูลผู้ปกครอง"}</span><div class="actions"><button type="button" class="ghost" id="add-guardian">+ เพิ่มผู้ปกครอง</button><button type="button" class="ghost" id="copy-sibling">คัดลอกจากพี่น้อง</button></div></div>`:guardians.length?"":'<div class="guardian-add">ยังไม่มีข้อมูลผู้ปกครอง</div>');
+  box.innerHTML=appHint+cards+(canEdit?`<div class="guardian-add"><span>${guardians.length?"เพิ่มผู้ปกครองอีกคน":"ยังไม่มีข้อมูลผู้ปกครอง"}</span><div class="actions"><button type="button" class="ghost" id="add-guardian">+ เพิ่มผู้ปกครอง</button><button type="button" class="ghost" id="copy-sibling">คัดลอกจากพี่น้อง</button></div></div>`:guardians.length?"":'<div class="guardian-add">ยังไม่มีข้อมูลผู้ปกครอง</div>');
 }
 $("guardians").addEventListener("click",e=>{
   const edit=e.target.closest("[data-edit]"),
