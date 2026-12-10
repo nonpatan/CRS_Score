@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>บริการสุขภาพระดับอนุบาล — CRS MIS</title>
+<title>บริการสุขภาพ (อนุบาล–ประถม) — CRS MIS</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -75,14 +75,14 @@ body { margin:0; padding:16px; font:16px/1.55 "Sarabun",sans-serif; color:var(--
 <body>
 <div class="wrap">
 <header>
-  <h1>บริการสุขภาพระดับอนุบาล</h1>
+  <h1>บริการสุขภาพ (อนุบาล–ประถม)</h1>
   <div class="nav">
     <a href="../dashboard.html">ภาพรวม</a><a href="index.html">ฝ่ายบริหารทั่วไป</a>
     <a href="kg-growth.html">น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)</a>
-    <a href="kg-health.html" aria-current="page">บริการสุขภาพระดับอนุบาล</a>
+    <a href="kg-health.html" aria-current="page">บริการสุขภาพ (อนุบาล–ประถม)</a>
     <a href="#" id="btn-signout">ออกจากระบบ</a>
   </div>
-  <script src="../app-shell.js?v=20261210-2"></script>
+  <script src="../app-shell.js?v=20261210-3"></script>
 </header>
 <main class="academic-content">
   <div class="notes-layout">
@@ -93,7 +93,7 @@ body { margin:0; padding:16px; font:16px/1.55 "Sarabun",sans-serif; color:var(--
       </div>
       <p id="readonly" class="readonly" hidden>คุณดูได้อย่างเดียว · ครูประจำชั้นเป็นผู้บันทึก</p>
     </div>
-    <p id="load-status" class="hint" role="status" aria-atomic="true">กำลังโหลดห้องอนุบาล…</p>
+    <p id="load-status" class="hint" role="status" aria-atomic="true">กำลังโหลดห้อง…</p>
     <button type="button" id="retry-load" class="ghost" hidden>ลองโหลดอีกครั้ง</button>
     <section id="health" class="notes-panel" aria-label="รายการบริการสุขภาพ" hidden></section>
   </div>
@@ -103,7 +103,7 @@ body { margin:0; padding:16px; font:16px/1.55 "Sarabun",sans-serif; color:var(--
 <script type="module">
 import {
   sb, requireAuth, signOut, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, getKgHealthAccess, loadMyHomeroomRooms,
-  getActiveYear, academicYearRange, bangkokNow, toDateStr, thaiShortDateText
+  getActiveYear, academicYearRange, bangkokNow, toDateStr, thaiShortDateText, isPrimaryGrade
 } from "../supabase-client.js?v=20261210-2";
 
 const session = await requireAuth();
@@ -156,18 +156,22 @@ if (session) {
 
   async function roomsFor(year) {
     if (roomLists.has(year)) return roomLists.get(year);
-    let available;
+    let roomRows;
     if (context.access.canViewAll) {
-      const results = await Promise.all(["homeroom_teachers", "student_year_placements"].map(table =>
-        fetchAllRows(() => sb.from(table).select("grade_level,classroom").eq("year", year).like("grade_level", "อ.%"))));
-      available = results.flatMap(rows);
+      const [assigned, placed] = await Promise.all(["homeroom_teachers", "student_year_placements"].map(table =>
+        fetchAllRows(() => sb.from(table).select("grade_level,classroom").eq("year", year))
+      ));
+      roomRows = [...rows(assigned), ...rows(placed)];
     } else {
-      available = [...(context.ownRooms.get(year) || [])].map(key => {
+      roomRows = [...(context.ownRooms.get(year) || [])].map(key => {
         const [grade_level, classroom] = key.split("\u0000");
         return { grade_level, classroom };
-      }).filter(room => room.grade_level.startsWith("อ."));
+      });
     }
-    const choices = new Map(available.map(room => [roomName(room), room]).sort(([a], [b]) => collator.compare(a, b)));
+    const supported = roomRows.filter(({ grade_level }) => grade_level.startsWith("อ.") || isPrimaryGrade(grade_level));
+    supported.sort((a, b) => Number(isPrimaryGrade(a.grade_level)) - Number(isPrimaryGrade(b.grade_level))
+      || collator.compare(a.grade_level, b.grade_level) || collator.compare(a.classroom, b.classroom));
+    const choices = new Map(supported.map(room => [roomName(room), room]));
     roomLists.set(year, choices);
     return choices;
   }
@@ -238,7 +242,7 @@ if (session) {
       if (!choices.has(roomLabel)) {
         $("load-status").textContent = roomLabel
           ? "ห้องนี้ไม่อยู่ในสิทธิ์ของคุณ กรุณาเลือกห้องประจำชั้นหรือติดต่อฝ่ายวิชาการ"
-          : "ยังไม่มีห้องอนุบาลที่คุณเปิดได้ในปีนี้ กรุณาเลือกปีอื่นหรือติดต่อฝ่ายวิชาการ";
+          : "ยังไม่มีห้องอนุบาลหรือประถมที่คุณเปิดได้ในปีนี้ กรุณาเลือกปีอื่นหรือติดต่อฝ่ายวิชาการ";
         return;
       }
       const room = await loadRoom(year, choices.get(roomLabel));
@@ -393,6 +397,7 @@ if (session) {
     const draft = data.draft;
     $("health-count").textContent = "เด็กที่ได้รับ (" + draft.selected.size + " จาก " + room.roster.length + " คน)";
     if ($("save-health")) $("save-health").textContent = draft.busy ? "กำลังบันทึก…" : "บันทึก " + draft.selected.size + " คน";
+    if (!room.grade.startsWith("อ.")) return;
     const otherCounts = new Map();
     for (const row of data.rows.values()) {
       if (row.kind === draft.kind && !draft.owned.has(row.id)) {

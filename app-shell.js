@@ -608,7 +608,7 @@ function syncFinanceKpiTones() {
           label: "งานอนามัย",
           items: [
             ["kg-growth.html", "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)", { kgHealth: "growth" }],
-            ["kg-health.html", "บริการสุขภาพระดับอนุบาล", { kgHealth: "health" }]
+            ["kg-health.html", "บริการสุขภาพ (อนุบาล–ประถม)", { kgHealth: "health" }]
           ]
         },
         {
@@ -635,7 +635,7 @@ function syncFinanceKpiTones() {
           steps: ["เลือกห้องและวันที่", "กรอกค่าวัด", "ตรวจผล"]
         },
         "kg-health.html": {
-          title: "บริการสุขภาพระดับอนุบาล",
+          title: "บริการสุขภาพ (อนุบาล–ประถม)",
           description: "ดูและบันทึกรายการป้องกันโรคและตรวจสุขภาพรายห้อง",
           steps: ["เลือกปีและห้อง", "เปิดหรือเพิ่มรายการ", "ตรวจรายชื่อเด็ก"]
         },
@@ -955,7 +955,7 @@ function syncFinanceKpiTones() {
     }
     if (moduleKey === "general-affairs") {
       const style = document.createElement("style");
-      style.textContent = '.academic-shell .nav a[data-kg-health="growth"] { white-space:normal; max-inline-size:14rem; }';
+      style.textContent = '.academic-shell .nav a[data-kg-health] { white-space:normal; max-inline-size:14rem; }';
       document.head.appendChild(style);
     }
     const sidebar = document.createElement("aside");
@@ -1084,11 +1084,11 @@ function syncFinanceKpiTones() {
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const userId = session.user.id;
-        const key = "crs.ga-health-menu:v2:" + userId;
+        const key = "crs.ga-health-menu:v3:" + userId;
         let cached;
         try { cached = sessionStorage.getItem(key); } catch { /* อ่านสิทธิ์จากฐาน */ }
         const visible = { growth:cached?.[0] === "1", health:cached?.[1] === "1" };
-        if (!["00", "10", "11"].includes(cached)) {
+        if (!["00", "11"].includes(cached)) {
           const { canViewAll } = await getKgHealthAccess(userId);
           visible.growth = visible.health = canViewAll;
           if (!canViewAll) {
@@ -1101,8 +1101,7 @@ function syncFinanceKpiTones() {
             const currentYear = (years.data || []).filter(row => row.start_date && row.start_date <= today)
               .sort((a, b) => b.start_date.localeCompare(a.start_date))[0]?.year;
             const assigned = [...(rooms.get(String(currentYear)) || [])];
-            visible.health = assigned.some(room => room.startsWith("อ."));
-            visible.growth = visible.health || assigned.some(room => room.startsWith("ป."));
+            visible.growth = visible.health = assigned.some(room => room.startsWith("อ.") || room.startsWith("ป."));
           }
           try { sessionStorage.setItem(key, `${Number(visible.growth)}${Number(visible.health)}`); } catch { /* คิวรีใหม่เมื่อเปิดหน้าถัดไป */ }
         }
