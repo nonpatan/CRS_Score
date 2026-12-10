@@ -421,6 +421,13 @@ export async function getKgEntryAccess(userId) {
   return { isAdmin: false, isHead: head, canViewAll: head || departments.includes("วิชาการ") };
 }
 
+export async function getKgHealthAccess(userId) {
+  const profile = await getProfile(userId);
+  if (profile?.role === "admin") return { isAdmin: true, isHead: true, canViewAll: true };
+  const [departments, isHead] = await Promise.all([getMyDepartments(userId), isAcademicHead()]);
+  return { isAdmin: false, isHead, canViewAll: isHead || departments.includes("วิชาการ") || departments.includes("บริหารทั่วไป") };
+}
+
 export const KG_LEVELS = [{ v:3, label:"ดี" }, { v:2, label:"พอใช้" }, { v:1, label:"ควรเสริม" }];
 export const KG_HALF_LABEL = { "กลางปี":"ภาค 1", "ปลายปี":"ภาค 2" };
 export const kgCodeOf = name => (String(name || "").match(/^(\d+(?:\.\d+)+)\s/) || [])[1] || "";
@@ -577,6 +584,41 @@ export async function loadKgGrowthReference() {
     .select("sex,measure,age_months,b2,b3,b4,b5").eq("source", "DOH2543"), ["sex", "measure", "age_months"]);
   if (error) throw error;
   return data;
+}
+
+export const GROWTH_WFH_BANDS = ["ผอม", "ค่อนข้างผอม", "สมส่วน", "ท้วม", "เริ่มอ้วน", "อ้วน"];
+
+export async function loadGrowthWfhReference() {
+  const { data, error } = await fetchAllRows(() => sb.from("growth_wfh_reference")
+    .select("sex,height_cm,b2,b3,b4,b5,b6").eq("source", "DOH2543"), ["sex", "height_cm"]);
+  if (error) throw error;
+  return data;
+}
+
+export function growthWfhBand(wfhRows, { sex, heightCm, weightKg }) {
+  if (!sex) return { band: null, reason: "ไม่มีเพศ" };
+  const hasValue = value => value != null && String(value).trim() !== "" && Number.isFinite(Number(value));
+  if (!hasValue(heightCm) || !hasValue(weightKg)) {
+    return { band: null, reason: "ต้องมีทั้งน้ำหนักและส่วนสูง" };
+  }
+
+  // ส่วนสูงที่บันทึกมีทศนิยมหนึ่งหลัก ปัดครึ่งขึ้นเป็นเซนติเมตรเต็มก่อนค้นแถว
+  const height = Math.round(Math.round(Number(heightCm) * 10) / 10);
+  const references = wfhRows.filter(row => row.sex === sex);
+  const reference = references.find(row => row.height_cm === height);
+  if (!reference) {
+    const heights = references.map(row => row.height_cm);
+    const min = Math.min(...heights), max = Math.max(...heights);
+    if (heights.length && (height < min || height > max)) {
+      return { band: null, reason: `ส่วนสูงนอกช่วงตาราง (${min}–${max} ซม.)` };
+    }
+    return { band: null, reason: "ไม่พบเกณฑ์อ้างอิงสำหรับส่วนสูงและเพศนี้" };
+  }
+
+  const tenths = Math.round(Number(weightKg) * 10);
+  const band = 1 + [reference.b2, reference.b3, reference.b4, reference.b5, reference.b6]
+    .filter(boundary => tenths >= Math.round(Number(boundary) * 10)).length;
+  return { band, label: GROWTH_WFH_BANDS[band - 1] };
 }
 
 export async function loadKgGrowthData(year, studentIds) {

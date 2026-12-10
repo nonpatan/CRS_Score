@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>บริการสุขภาพระดับอนุบาล — CRS MIS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56; --teal-soft:#e1f5ee;
+  --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d; --danger-soft:#fceaea; --amber:#8a5a00; --amber-soft:#fff4df;
+}
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; padding:16px; font:16px/1.55 "Sarabun",sans-serif; color:var(--ink); background:var(--bg); }
+.wrap { max-width:760px; margin:0 auto; }
+.notes-layout { max-width:760px; margin:0 auto; }
+.notes-layout, .notes-panel, .notes-card, .kids { display:grid; gap:12px; min-width:0; }
+.notes-card.card { padding:14px; border:1px solid var(--line); border-radius:16px; background:var(--white); }
+.notes-layout :is(h2,h3,p) { margin:0; overflow-wrap:anywhere; }
+.notes-layout h2 { font-size:17px; }
+.notes-layout h3 { font-size:16px; }
+.field { display:grid; gap:5px; min-width:0; margin:0; }
+.field > label, legend { font-size:14.5px; font-weight:600; }
+.filter-pair, .seg, .actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.notes-layout :is(input[type="text"],input[type="date"],select) {
+  width:100%; min-width:0; min-height:44px; font:inherit; color:var(--ink); background:var(--white);
+  padding:8px 10px; border:1px solid var(--line); border-radius:10px;
+}
+.notes-layout input[readonly] { background:var(--bg); }
+.notes-layout input[aria-invalid="true"] { border-color:var(--danger); }
+.notes-layout button {
+  font:inherit; font-weight:600; color:var(--ink); background:var(--white); min-width:0; min-height:44px;
+  padding:6px 10px; border:1px solid var(--line); border-radius:10px; cursor:pointer; overflow-wrap:anywhere;
+}
+.notes-layout :is(button,select,input):focus-visible { outline:2px solid var(--teal); outline-offset:1px; }
+.notes-layout :is(button:disabled,button[aria-disabled="true"]) { opacity:.6; cursor:default; }
+.notes-layout .primary { background:var(--teal); color:var(--white); border-color:var(--teal); min-height:48px; width:100%; }
+.notes-layout .ghost { background:var(--teal-soft); }
+.amount { color:var(--teal); font-size:14px; font-weight:600; white-space:nowrap; }
+.amount.partial { color:var(--amber); }
+.hint, .empty { color:var(--muted); font-size:14px; }
+.actions button { min-height:48px; }
+.event-list { list-style:none; margin:0; padding:0; }
+.notes-layout .event {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 10px;
+  width:100%; text-align:start; padding:9px 4px; border:0; border-bottom:1px solid var(--line); border-radius:0;
+}
+.event .hint { grid-column:1/-1; font-weight:400; }
+.seg button[aria-pressed="true"] { color:var(--white); background:var(--teal); border-color:var(--teal); }
+.notes-layout fieldset { border:0; padding:0; margin:0; min-width:0; }
+.kids { gap:4px; }
+.kids label { display:flex; align-items:center; gap:10px; min-height:44px; padding:0 6px; overflow-wrap:anywhere; }
+.kids label.off { color:var(--muted); }
+.kids input { flex:0 0 auto; width:22px; height:22px; accent-color:var(--teal); margin:0; }
+.warning, .readonly { padding:8px 10px; border-radius:10px; font-size:14px; }
+.warning { color:var(--amber); background:var(--amber-soft); }
+.readonly { color:var(--danger); background:var(--danger-soft); }
+.toast { position:sticky; bottom:12px; z-index:3; width:fit-content; margin:8px auto 0; border-radius:10px; }
+.toast:not(:empty) { padding:8px 12px; }
+.toast.ok { color:var(--teal); background:var(--teal-soft); }
+.toast.err { color:var(--danger); background:var(--danger-soft); }
+@media (min-width:1024px) {
+  .notes-layout { max-width:none; }
+}
+@media (min-width:1600px) {
+  #health { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+  #add-health, #health-editor, #health > .empty { grid-column:1/-1; }
+}
+</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>บริการสุขภาพระดับอนุบาล</h1>
+  <div class="nav">
+    <a href="../dashboard.html">ภาพรวม</a><a href="index.html">ฝ่ายบริหารทั่วไป</a>
+    <a href="kg-growth.html">น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)</a>
+    <a href="kg-health.html" aria-current="page">บริการสุขภาพระดับอนุบาล</a>
+    <a href="#" id="btn-signout">ออกจากระบบ</a>
+  </div>
+  <script src="../app-shell.js?v=20261210-2"></script>
+</header>
+<main class="academic-content">
+  <div class="notes-layout">
+    <div class="card notes-card" id="filters" hidden>
+      <div class="filter-pair">
+        <div class="field"><label for="year">ปีการศึกษา</label><select id="year"></select></div>
+        <div class="field"><label for="room">ห้อง</label><select id="room"></select></div>
+      </div>
+      <p id="readonly" class="readonly" hidden>คุณดูได้อย่างเดียว · ครูประจำชั้นเป็นผู้บันทึก</p>
+    </div>
+    <p id="load-status" class="hint" role="status" aria-atomic="true">กำลังโหลดห้องอนุบาล…</p>
+    <button type="button" id="retry-load" class="ghost" hidden>ลองโหลดอีกครั้ง</button>
+    <section id="health" class="notes-panel" aria-label="รายการบริการสุขภาพ" hidden></section>
+  </div>
+  <div id="toast" class="toast" role="status" aria-atomic="true"></div>
+</main>
+</div>
+<script type="module">
+import {
+  sb, requireAuth, signOut, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, getKgHealthAccess, loadMyHomeroomRooms,
+  getActiveYear, academicYearRange, bangkokNow, toDateStr, thaiShortDateText
+} from "../supabase-client.js?v=20261210-2";
+
+const session = await requireAuth();
+if (session) {
+  const $ = id => document.getElementById(id);
+  const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+  }[char]));
+  const collator = new Intl.Collator("th", { numeric:true });
+  const today = toDateStr(bangkokNow());
+  const healthKinds = ["การป้องกันโรค", "การตรวจสุขภาพ"];
+  const healthItems = [
+    "วัคซีน MMR", "วัคซีน DTP", "หยอดวัคซีนโปลิโอ", "วัคซีนไข้หวัดใหญ่", "ตรวจฟัน",
+    "เคลือบฟลูออไรด์", "ตรวจสายตา", "ตรวจการได้ยิน", "ตรวจเหา", "ตรวจร่างกายทั่วไป"
+  ];
+  const healthColumns = "id,student_id,kind,item,done_on,updated_at";
+  const roomName = room => room.grade_level + "/" + room.classroom;
+  const roomKey = room => room.grade_level + "\u0000" + room.classroom;
+  const studentName = student => [student.student_no, student.name].filter(Boolean).join(" ");
+  const charLength = text => [...text].length;
+  const roomLists = new Map();
+  const rooms = new Map();
+  let context, route, screen, requestId = 0, pending = 0, toastTimer;
+
+  $("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
+  window.crsHasUnsavedChanges = () => pending > 0 || [...rooms.values()].some(room => room.health?.draft?.dirty);
+  window.addEventListener("beforeunload", event => {
+    if (!window.crsHasUnsavedChanges() || window.crsLeavingConfirmed) return;
+    event.preventDefault();
+    event.returnValue = "";
+  });
+
+  function rows({ data, error }) {
+    if (error) throw error;
+    return data || [];
+  }
+
+  async function loadContext() {
+    const [access, result] = await Promise.all([
+      getKgHealthAccess(session.user.id),
+      sb.from("academic_years").select("year,start_date,term2_start_date").order("year")
+    ]);
+    const years = rows(result);
+    const started = years.filter(row => row.start_date && row.start_date <= today).reverse();
+    if (!started.length) throw new Error("academic year unavailable");
+    const ownRooms = access.isHead ? new Map() : await loadMyHomeroomRooms(session.user.id, { activeOnly:true });
+    $("year").innerHTML = started.map(row => `<option>${escapeHtml(row.year)}</option>`).join("");
+    return { access, years, started, ownRooms };
+  }
+
+  async function roomsFor(year) {
+    if (roomLists.has(year)) return roomLists.get(year);
+    let available;
+    if (context.access.canViewAll) {
+      const results = await Promise.all(["homeroom_teachers", "student_year_placements"].map(table =>
+        fetchAllRows(() => sb.from(table).select("grade_level,classroom").eq("year", year).like("grade_level", "อ.%"))));
+      available = results.flatMap(rows);
+    } else {
+      available = [...(context.ownRooms.get(year) || [])].map(key => {
+        const [grade_level, classroom] = key.split("\u0000");
+        return { grade_level, classroom };
+      }).filter(room => room.grade_level.startsWith("อ."));
+    }
+    const choices = new Map(available.map(room => [roomName(room), room]).sort(([a], [b]) => collator.compare(a, b)));
+    roomLists.set(year, choices);
+    return choices;
+  }
+
+  async function loadRoom(year, room) {
+    const key = year + ":" + roomName(room);
+    if (rooms.has(key)) return rooms.get(key);
+    const { grade_level, classroom } = room;
+    const result = await fetchAllRows(() => sb.from("student_year_placements").select("id,student:student_id(id,name,student_no)")
+      .eq("year", year).eq("grade_level", grade_level).eq("classroom", classroom));
+    const roster = rows(result).map(row => row.student).filter(Boolean).sort((a, b) =>
+      collator.compare(a.student_no || "", b.student_no || "") || collator.compare(a.name, b.name));
+    const loaded = {
+      year, grade:grade_level, roster, ids:roster.map(student => student.id),
+      canEdit:context.access.isHead || Boolean(context.ownRooms.get(year)?.has(roomKey(room)))
+    };
+    if (!rooms.has(key)) rooms.set(key, loaded);
+    return rooms.get(key);
+  }
+
+  async function readHealth(room) {
+    return rows(await fetchAllRowsByIds(ids => sb.from("kg_health").select(healthColumns)
+      .eq("year", room.year).in("student_id", ids), room.ids));
+  }
+
+  async function loadHealth(room) {
+    if (!room.health) {
+      const data = await readHealth(room);
+      room.health ??= { rows:new Map(data.map(row => [row.id, row])), draft:null };
+    }
+    return room.health;
+  }
+
+  function readRoute() {
+    const params = new URLSearchParams(location.search);
+    return { year:params.get("year"), room:params.get("room") };
+  }
+
+  function writeRoute(push) {
+    const url = new URL(location.href);
+    url.searchParams.set("year", route.year);
+    if (route.room) url.searchParams.set("room", route.room);
+    else url.searchParams.delete("room");
+    history[push ? "pushState" : "replaceState"](null, "", url);
+  }
+
+  async function navigate(next = readRoute(), push = false) {
+    const request = ++requestId;
+    screen = null;
+    $("health").hidden = $("retry-load").hidden = $("readonly").hidden = true;
+    $("load-status").textContent = "กำลังโหลดรายการบริการสุขภาพ…";
+    try {
+      context ??= await loadContext();
+      if (request !== requestId) return;
+      const year = (context.started.find(row => row.year === next.year)
+        || context.started.find(row => row.year === getActiveYear()) || context.started[0]).year;
+      $("year").value = year;
+      $("filters").hidden = false;
+      $("room").disabled = true;
+      const choices = await roomsFor(year);
+      if (request !== requestId) return;
+      const roomLabel = next.room || choices.keys().next().value || null;
+      $("room").innerHTML = [...choices.keys()].map(label => `<option>${escapeHtml(label)}</option>`).join("");
+      $("room").value = roomLabel || "";
+      $("room").disabled = choices.size === 0;
+      route = { year, room:roomLabel };
+      writeRoute(push);
+      if (!choices.has(roomLabel)) {
+        $("load-status").textContent = roomLabel
+          ? "ห้องนี้ไม่อยู่ในสิทธิ์ของคุณ กรุณาเลือกห้องประจำชั้นหรือติดต่อฝ่ายวิชาการ"
+          : "ยังไม่มีห้องอนุบาลที่คุณเปิดได้ในปีนี้ กรุณาเลือกปีอื่นหรือติดต่อฝ่ายวิชาการ";
+        return;
+      }
+      const room = await loadRoom(year, choices.get(roomLabel));
+      const data = await loadHealth(room);
+      if (request !== requestId) return;
+      screen = { room, data };
+      $("load-status").textContent = "";
+      $("readonly").hidden = room.canEdit;
+      $("health").hidden = false;
+      renderHealth(screen);
+    } catch (error) {
+      if (request !== requestId) return;
+      $("load-status").textContent = "โหลดข้อมูลไม่สำเร็จ กรุณาลองอีกครั้ง หากยังไม่ได้ให้ติดต่อฝ่ายวิชาการ";
+      $("retry-load").hidden = false;
+      console.warn("โหลดบริการสุขภาพไม่สำเร็จ", error.code || error.name);
+    }
+  }
+
+  $("year").addEventListener("change", () => navigate({ year:$("year").value }, true));
+  $("room").addEventListener("change", () => navigate({ ...route, room:$("room").value }, true));
+  $("retry-load").addEventListener("click", () => navigate());
+  window.addEventListener("popstate", () => navigate());
+
+  const healthKey = ({ kind, item, done_on }) => JSON.stringify([kind, item, done_on]);
+
+  function healthGroups(data) {
+    const groups = new Map();
+    for (const row of data.rows.values()) {
+      const key = healthKey(row);
+      if (!groups.has(key)) groups.set(key, { kind:row.kind, item:row.item, done_on:row.done_on, members:[] });
+      groups.get(key).members.push(row);
+    }
+    return [...groups.values()].sort((a, b) => a.done_on.localeCompare(b.done_on) || collator.compare(a.item, b.item));
+  }
+
+  function renderHealth(view) {
+    const { room, data } = view;
+    const groups = healthGroups(data);
+    $("health").innerHTML = healthKinds.map((kind, i) => {
+      const events = groups.filter(group => group.kind === kind);
+      return `<section class="card notes-card" aria-labelledby="health-kind-${i}"><h2 id="health-kind-${i}" tabindex="-1">${kind}</h2>
+        ${events.length ? `<ul class="event-list">${events.map(group => {
+          const received = group.members.length;
+          const missed = room.roster.length - received;
+          return `<li><button type="button" class="event" data-group="${groups.indexOf(group)}">
+            <span>${escapeHtml(group.item)}</span>
+            <span class="amount ${missed ? "partial" : ""}">${received}/${room.roster.length} คน</span>
+            <span class="hint">${thaiShortDateText(group.done_on)} · ไม่ได้รับ ${missed} คน</span></button></li>`;
+        }).join("")}</ul>` : `<p class="empty">ยังไม่มีรายการ${kind}${room.canEdit && room.roster.length ? " · กดเพิ่มรายการให้ทั้งห้องเพื่อเริ่มบันทึก" : ""}</p>`}</section>`;
+    }).join("") + `
+      ${room.roster.length ? `<button type="button" id="add-health" class="primary" aria-controls="health-editor"
+        aria-expanded="false" ${room.canEdit ? "" : 'aria-disabled="true"'}>+ เพิ่มรายการให้ทั้งห้อง</button>`
+      : '<p class="empty">ยังไม่มีรายชื่อเด็กในห้องนี้ กรุณาเลือกห้องอื่นหรือติดต่อฝ่ายวิชาการ</p>'}
+      <div id="health-editor" hidden></div>`;
+    function open(group) {
+      if (data.draft?.busy || data.draft?.confirming) return;
+      data.draft = {
+        group, kind:group?.kind ?? healthKinds[0], item:group?.item ?? "", done_on:group?.done_on ?? "",
+        selected:new Set(group ? group.members.map(row => row.student_id) : room.ids),
+        owned:new Set(group?.members.map(row => row.id)), removed:new Set(), insertIds:new Map(),
+        dirty:false, busy:false, message:""
+      };
+      renderHealthEditor(view, true);
+    }
+    $("add-health")?.addEventListener("click", () => { if (room.canEdit) open(null); });
+    for (const button of $("health").querySelectorAll("[data-group]")) {
+      button.addEventListener("click", () => open(groups[Number(button.dataset.group)]));
+    }
+    renderHealthEditor(view);
+  }
+
+  function renderHealthEditor(view, focus = false) {
+    const { room, data } = view;
+    const draft = data.draft;
+    const editor = $("health-editor");
+    $("add-health")?.setAttribute("aria-expanded", Boolean(draft && !draft.group));
+    editor.hidden = !draft;
+    if (!draft) return;
+    const range = academicYearRange(room.year, context.years);
+    const max = range.end < today ? range.end : today;
+    const locked = !room.canEdit || draft.busy;
+    editor.innerHTML = `<form id="health-form" class="card notes-card" novalidate aria-busy="${draft.busy}">
+      <h2 tabindex="-1">${draft.group ? "รายการบริการสุขภาพ" : "เพิ่มรายการให้ทั้งห้อง"}</h2>
+      <div class="seg" role="group" aria-label="ประเภท">${healthKinds.map(kind => `<button type="button"
+        data-kind="${kind}" aria-pressed="${kind === draft.kind}" ${draft.group || locked ? 'aria-disabled="true"' : ""}>${kind}</button>`).join("")}</div>
+      <div class="field"><label for="health-item">รายการ</label>
+        <input id="health-item" type="text" list="health-items" value="${escapeHtml(draft.item)}" required ${locked ? "readonly" : ""} aria-describedby="item-error">
+        <datalist id="health-items">${healthItems.map(item => `<option value="${escapeHtml(item)}">`).join("")}</datalist>
+        <p id="item-error" class="hint error" aria-live="polite" hidden></p></div>
+      <div class="field"><label for="health-date">วันที่</label>
+        <input id="health-date" type="date" min="${range.start}" max="${max}" value="${escapeHtml(draft.done_on)}" required ${locked ? "readonly" : ""} aria-describedby="date-error">
+        <p id="date-error" class="hint error" aria-live="polite" hidden></p></div>
+      <fieldset>
+        <legend><span id="health-count" role="status" aria-atomic="true"></span></legend>
+        <div class="kids">${room.roster.map(child => {
+          const selected = draft.selected.has(child.id);
+          return `<label class="${selected ? "" : "off"}"><input type="checkbox" value="${child.id}"
+            ${selected ? "checked" : ""} ${locked ? "disabled" : ""}><span>${escapeHtml(studentName(child))}<span ${selected ? "hidden" : ""}> (ไม่ได้รับ)</span></span></label>`;
+        }).join("")}</div>
+      </fieldset>
+      <p id="health-warning" class="warning" role="status" aria-atomic="true" hidden></p>
+      <p id="health-status" class="hint ${draft.busy ? "" : "error"}" role="status" aria-atomic="true">${escapeHtml(draft.message)}</p>
+      <div class="actions"><button type="button" id="cancel-health" ${draft.busy ? "disabled" : ""}>${room.canEdit ? "ยกเลิก" : "ปิด"}</button>
+        ${room.canEdit ? `<button type="submit" id="save-health" class="primary" ${draft.busy ? "disabled" : ""}></button>` : ""}</div>
+    </form>`;
+    const form = $("health-form");
+    function close() {
+      if (draft.confirming) return;
+      data.draft = null;
+      renderHealth(view);
+      const index = healthGroups(data).findIndex(group => draft.group && healthKey(group) === healthKey(draft.group));
+      ($("health").querySelector(`[data-group="${index}"]`) || $("add-health"))?.focus();
+    }
+    $("cancel-health").addEventListener("click", close);
+    if (!locked) {
+      const changeField = (input, key, errorId) => {
+        draft[key] = input.value;
+        draft.dirty = true;
+        input.removeAttribute("aria-invalid");
+        $(errorId).hidden = true;
+        paintHealthDraft(view);
+      };
+      $("health-item").addEventListener("input", event => changeField(event.target, "item", "item-error"));
+      $("health-date").addEventListener("input", event => changeField(event.target, "done_on", "date-error"));
+      for (const button of form.querySelectorAll("[data-kind]")) {
+        button.addEventListener("click", () => {
+          if (draft.group) return;
+          draft.kind = button.dataset.kind;
+          draft.dirty = true;
+          for (const option of form.querySelectorAll("[data-kind]")) option.setAttribute("aria-pressed", option === button);
+          paintHealthDraft(view);
+        });
+      }
+      form.addEventListener("change", event => {
+        if (event.target.type === "checkbox") void toggleRecipient(view, draft, event.target);
+      });
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        void saveHealth(view, draft);
+      });
+    } else {
+      form.addEventListener("submit", event => event.preventDefault());
+    }
+    paintHealthDraft(view);
+    if (focus) {
+      form.querySelector("h2").focus({ preventScroll:true });
+      form.scrollIntoView({ block:"start" });
+    }
+  }
+
+  function paintHealthDraft({ room, data }) {
+    const draft = data.draft;
+    $("health-count").textContent = "เด็กที่ได้รับ (" + draft.selected.size + " จาก " + room.roster.length + " คน)";
+    if ($("save-health")) $("save-health").textContent = draft.busy ? "กำลังบันทึก…" : "บันทึก " + draft.selected.size + " คน";
+    const otherCounts = new Map();
+    for (const row of data.rows.values()) {
+      if (row.kind === draft.kind && !draft.owned.has(row.id)) {
+        otherCounts.set(row.student_id, (otherCounts.get(row.student_id) || 0) + 1);
+      }
+    }
+    const over = room.roster.filter(child => draft.selected.has(child.id) && (otherCounts.get(child.id) || 0) >= 4);
+    $("health-warning").hidden = over.length === 0;
+    $("health-warning").textContent = over.length
+      ? over.map(child => child.name).join(", ") + " จะมีรายการ" + draft.kind + "เกิน 4 รายการ · สมุดพิมพ์ได้ 4 บรรทัดต่อประเภท"
+      : "";
+  }
+
+  async function toggleRecipient(view, draft, input) {
+    const id = input.value;
+    const selected = input.checked;
+    if (draft.confirming) {
+      input.checked = draft.selected.has(id);
+      return;
+    }
+    const row = !selected && [...view.data.rows.values()].find(row => row.student_id === id && draft.owned.has(row.id));
+    if (row) {
+      input.checked = true;
+      const student = view.room.roster.find(child => child.id === id);
+      draft.confirming = true;
+      let accepted = false;
+      try {
+        accepted = await window.crsAskConfirm({
+          title:"นำเด็กออกจากรายการสุขภาพ",
+          message:`เมื่อบันทึก ระบบจะลบ “${row.item}” วันที่ ${thaiShortDateText(row.done_on)} ของ ${student.name} 1 คน`,
+          okLabel:"นำออก", danger:true
+        });
+      } finally {
+        draft.confirming = false;
+      }
+      if (!accepted || screen !== view || view.data.draft !== draft) return;
+      draft.removed.add(id);
+    }
+    if (selected) draft.removed.delete(id);
+    if (selected) draft.selected.add(id);
+    else draft.selected.delete(id);
+    draft.dirty = true;
+    input.checked = selected;
+    const label = input.closest("label");
+    label.classList.toggle("off", !selected);
+    label.querySelector("span span").hidden = selected;
+    paintHealthDraft(view);
+  }
+
+  function fieldError(id, errorId, message) {
+    const input = $(id);
+    input.setAttribute("aria-invalid", "true");
+    $(errorId).hidden = false;
+    $(errorId).textContent = message;
+    input.focus();
+  }
+
+  function toast(message, ok) {
+    clearTimeout(toastTimer);
+    $("toast").textContent = message;
+    $("toast").className = "toast " + (ok ? "ok" : "err");
+    toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 4000);
+  }
+
+  async function saveHealth(view, draft) {
+    const { room, data } = view;
+    if (!room.canEdit || draft.busy || draft.confirming || data.draft !== draft) return;
+    const target = { kind:draft.kind, item:draft.item.trim(), done_on:draft.done_on };
+    const range = academicYearRange(room.year, context.years);
+    const status = $("health-status");
+    if (!target.item || charLength(target.item) > 120) {
+      fieldError("health-item", "item-error", "กรุณาระบุชื่อรายการไม่เกิน 120 ตัวอักษร");
+      return;
+    }
+    if (!target.done_on || target.done_on < range.start || target.done_on > range.end || target.done_on > today) {
+      fieldError("health-date", "date-error", "กรุณาเลือกวันที่ในปีการศึกษาที่เลือก และไม่เกินวันนี้");
+      return;
+    }
+    if (!draft.group && !draft.selected.size) {
+      status.textContent = "กรุณาเลือกเด็กอย่างน้อย 1 คน";
+      $("health-form").querySelector('input[type="checkbox"]')?.focus();
+      return;
+    }
+
+    draft.busy = true;
+    draft.message = "กำลังบันทึกรายการสุขภาพ…";
+    pending++;
+    renderHealthEditor(view);
+    try {
+      if (draft.reload) {
+        data.rows = new Map((await readHealth(room)).map(row => [row.id, row]));
+        draft.reload = false;
+      }
+      const targetKey = healthKey(target);
+      if (draft.selected.size && [...data.rows.values()].some(row => healthKey(row) === targetKey && !draft.owned.has(row.id))) {
+        draft.message = "มีรายการนี้ในวันเดียวกันแล้ว · เปิดรายการเดิมเพื่อแก้รายชื่อ หรือเปลี่ยนชื่อหรือวันที่";
+        return;
+      }
+      const current = new Map([...data.rows.values()].filter(row => draft.owned.has(row.id)).map(row => [row.student_id, row]));
+      const changes = new Map();
+      const additions = [];
+      const removals = new Map();
+      if ([...current].some(([id]) => !draft.selected.has(id) && !draft.removed.has(id))) {
+        draft.message = "กรุณายืนยันการนำเด็กออกก่อนบันทึก";
+        return;
+      }
+      for (const [id, row] of current) {
+        const destination = !draft.selected.has(id) ? removals : healthKey(row) !== targetKey ? changes : null;
+        if (!destination) continue;
+        const key = healthKey(row);
+        if (!destination.has(key)) destination.set(key, []);
+        destination.get(key).push(row);
+      }
+      for (const id of draft.selected) {
+        if (current.has(id)) continue;
+        if (!draft.insertIds.has(id)) draft.insertIds.set(id, crypto.randomUUID());
+        const rowId = draft.insertIds.get(id);
+        draft.owned.add(rowId);
+        additions.push({ id:rowId, student_id:id, year:room.year, ...target });
+      }
+
+      // แยกเพิ่ม แก้ และลบตามสิทธิ์จริง เก็บผลของแต่ละชุดเพื่อให้ลองใหม่ได้หลังคำขอพลาด
+      for (const group of changes.values()) {
+        await writeBatches(group, batch => matchingHealthRows(sb.from("kg_health").update(target), room.year, batch), data);
+      }
+      await writeBatches(additions, batch => sb.from("kg_health").insert(batch), data);
+      for (const group of removals.values()) {
+        await writeBatches(group, batch => matchingHealthRows(sb.from("kg_health").delete(), room.year, batch), data, true);
+      }
+      data.draft = null;
+      if (screen === view) {
+        renderHealth(view);
+        const index = healthGroups(data).findIndex(group => healthKey(group) === targetKey);
+        ($("health").querySelector(`[data-group="${index}"]`) || $("add-health"))?.focus();
+      }
+      toast("บันทึกแล้ว · เด็กที่ได้รับ " + draft.selected.size + " คน", true);
+    } catch (error) {
+      draft.reload = true;
+      draft.message = "บันทึกไม่ครบ · ตรวจการเชื่อมต่อหรือสิทธิ์ แล้วกดบันทึกอีกครั้ง";
+      if (error.code === "23505") draft.message = "พบรายการซ้ำ · ตรวจชื่อและวันที่ แล้วกดบันทึกอีกครั้ง";
+    } finally {
+      pending--;
+      draft.busy = false;
+      if (screen?.data === data && data.draft === draft) {
+        renderHealth(screen);
+        $("health-status")?.setAttribute("tabindex", "-1");
+        $("health-status")?.focus({ preventScroll:true });
+      } else if (screen?.data === data && screen !== view) renderHealth(screen);
+    }
+  }
+
+  function matchingHealthRows(query, year, batch) {
+    const { kind, item, done_on } = batch[0];
+    return query.match({ year, kind, item, done_on }).in("id", batch.map(row => row.id));
+  }
+
+  async function writeBatches(items, queryFor, data, deleting = false) {
+    for (let offset = 0; offset < items.length; offset += ID_CHUNK) {
+      const batch = items.slice(offset, offset + ID_CHUNK);
+      const written = rows(await queryFor(batch).select(deleting ? "id" : healthColumns));
+      for (const row of written) {
+        if (deleting) data.rows.delete(row.id);
+        else data.rows.set(row.id, row);
+      }
+      if (written.length !== batch.length) throw new Error("health write unavailable");
+    }
+  }
+
+  await navigate();
+}
+</script>
+</body>
+</html>

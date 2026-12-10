@@ -41,6 +41,33 @@ h3 { font-size:1rem; line-height:1.5; }
 .student-head strong { display:block; overflow-wrap:anywhere; }
 .kg-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .kg-content .kg-tabs [aria-selected="true"] { color:var(--teal); background:var(--teal-soft); border-color:var(--teal); font-weight:600; }
+.kg-comment-tools > * + * { margin-top:8px; }
+.kg-comment-domain h3 { color:var(--teal); padding-inline-start:8px; border-inline-start:3px solid var(--teal); }
+.note-field { display:grid; gap:5px; min-width:0; padding:12px 0; }
+.note-field + .note-field { border-top:1px solid var(--line); }
+.note-field label { font-weight:600; }
+.note-field textarea {
+  display:block; resize:vertical; width:100%; min-height:44px; padding:8px 10px; border:1px solid var(--line);
+  border-radius:8px; font:inherit; color:var(--ink); background:var(--white);
+}
+.note-field textarea[readonly] { background:var(--bg); }
+.note-field textarea:focus-visible { outline:2px solid var(--teal); outline-offset:1px; }
+.note-field textarea[aria-invalid="true"] { border-color:var(--danger); }
+.note-field .count { justify-self:end; }
+.note-field .chips { display:flex; flex-wrap:wrap; gap:8px; }
+.note-field .chip { border-radius:999px; font-size:14px; background:var(--bg); }
+.note-field .chip.suggestion { color:var(--teal); background:var(--teal-soft); border-color:var(--teal); }
+.note-field .field-status { font-size:14px; color:var(--muted); }
+.note-field .field-status:empty { display:none; }
+.note-field .field-status.ok { color:var(--teal); }
+.note-field .field-status.err { color:var(--danger); }
+.note-field .retry { justify-self:start; }
+#comment-toasts { position:fixed; z-index:6; inset:auto 16px 16px auto; width:min(480px,calc(100% - 32px));
+  display:grid; gap:8px; pointer-events:none; }
+#comment-toasts > div { display:flex; align-items:center; justify-content:space-between; gap:12px;
+  background:var(--ink); color:var(--white); padding:10px 14px; border-radius:12px; pointer-events:auto; }
+#comment-toasts > .error { background:var(--danger); }
+#comment-toasts button { flex:none; }
 .kg-competencies > h3 { margin:0; padding:7px 10px; background:var(--teal-soft); color:var(--teal); border-radius:8px; }
 .kg-rubric-selected, .kg-rubric-all li { white-space:pre-line; }
 .kg-rubric-selected:not(:empty) { margin-top:8px; padding:8px 10px; background:var(--bg); border-radius:8px; }
@@ -193,7 +220,7 @@ h3 { font-size:1rem; line-height:1.5; }
     <a href="../dashboard.html">ภาพรวม</a><a href="index.html">ฝ่ายวิชาการ</a><a href="entry.html">กรอกคะแนนระดับพื้นฐาน</a>
     <a href="manage.html">จัดการโครงสร้าง</a><a href="#" id="btn-signout">ออกจากระบบ</a>
   </div>
-  <script src="../app-shell.js?v=20261201-1"></script>
+  <script src="../app-shell.js?v=20261210-2"></script>
 </header>
 <main class="academic-content kg-content">
   <div class="card">
@@ -204,6 +231,8 @@ h3 { font-size:1rem; line-height:1.5; }
       <div class="filter-grid">
         <label id="subject-field" class="field subject-field">วิชา <select id="subject"></select></label>
         <label class="field">ภาค <select id="half"><option value="กลางปี">ภาค 1</option><option value="ปลายปี">ภาค 2</option></select></label>
+        <label id="comments-year-field" class="field" hidden>ปีการศึกษา <select id="comments-year"></select></label>
+        <label id="comments-room-field" class="field" hidden>ห้อง <select id="comments-room"></select></label>
         <label id="round-field" class="field">ครั้งที่ <select id="round"></select></label>
       </div>
       <div id="kg-view" role="group" aria-label="มุมมอง" hidden>
@@ -215,6 +244,7 @@ h3 { font-size:1rem; line-height:1.5; }
     </div>
   </div>
   <div id="results" aria-busy="true"></div>
+  <div id="comment-toasts"></div>
 </main>
 </div>
 <script type="module">
@@ -224,7 +254,8 @@ import {
   KG_HALF_LABEL, KG_LEVELS, kgCodeOf, kgIsGrowthState, kgStateTermResult,
   KG_COMPETENCY_LEVELS, KG_COMPETENCY_STAGE, loadCompetencyRubrics,
   KG_GROWTH_FIELDS, kgGrowthTermResult, loadKgGrowthReference, loadKgGrowthData, thaiShortDateText
-} from "../supabase-client.js?v=20261203-1";
+} from "../supabase-client.js?v=20261210-2";
+import { createKgComments } from "./kg-comments-core.js?v=20261210-1";
 
 const session = await requireAuth();
 if (session) {
@@ -236,6 +267,7 @@ if (session) {
   const collator = new Intl.Collator("th", { numeric:true });
   const bySeq = (a, b) => a.seq - b.seq;
   const ownerId = session.user.id;
+  const comments = createKgComments(ownerId);
   const collectionColumns = "id,indicator_id,seq,half";
   const tieColumns = "student_id,scope_key,level";
   const tieConflict = "subject_id,student_id,half,scope,scope_key";
@@ -244,7 +276,7 @@ if (session) {
   let development, competency;
   const growthData = new Map();
   let growthReference;
-  let access, subjects, years, route, model, pendingWrites = 0;
+  let access, subjects, years, route, model, commentView, hasKgHomeroom, pendingWrites = 0;
   let screenRequest = 0;
   const desktop = window.matchMedia("(min-width: 1024px)");
   const roomGrowthData = new Map();
@@ -254,7 +286,7 @@ if (session) {
   const pendingRoundCleanup = new WeakMap();
 
   $("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
-  window.crsHasUnsavedChanges = () => pendingWrites > 0 || tableBusy || hasDraft();
+  window.crsHasUnsavedChanges = () => pendingWrites > 0 || tableBusy || hasDraft() || comments.hasUnsavedChanges();
   window.addEventListener("beforeunload", event => {
     if (!window.crsHasUnsavedChanges() || window.crsLeavingConfirmed) return;
     event.preventDefault();
@@ -274,13 +306,15 @@ if (session) {
         const query = sb.from("subjects").select("id,name,level,grade_level,year,owner_id,curriculum_id").eq("level", "อนุบาล");
         return access.canViewAll ? query : query.eq("owner_id", ownerId);
       }, ["id"]),
-      sb.from("academic_years").select("year,term2_start_date")
+      sb.from("academic_years").select("year,start_date,term2_start_date")
     ]);
     const list = rows(subjectResult).sort((a, b) =>
       collator.compare(b.year, a.year) || collator.compare(a.grade_level, b.grade_level) || collator.compare(a.name, b.name));
     years = rows(yearResult);
+    hasKgHomeroom = !access.canViewAll && !list.length
+      && [...(await comments.getOwnRooms()).values()].some(rooms => [...rooms].some(room => room.startsWith("อ.")));
     subjects = list;
-    window.dispatchEvent(new CustomEvent("crs-kg-entry-access", { detail: access.canViewAll || subjects.length > 0 }));
+    window.dispatchEvent(new CustomEvent("crs-kg-entry-access", { detail: access.canViewAll || Boolean(subjects.length) || hasKgHomeroom }));
   }
 
   function canEdit(subject) {
@@ -433,18 +467,20 @@ if (session) {
     const query = new URLSearchParams(location.search);
     return { subjectId:query.get("subject"), half:query.get("half"), round:Number(query.get("round")),
       studentId:query.get("student"), tab:query.get("tab"), view:query.get("view"),
-      item:query.get("item"), todo:query.get("todo") === "1" };
+      item:query.get("item"), todo:query.get("todo") === "1", year:query.get("year"), room:query.get("room") };
   }
 
   function entryView(next, wide) {
-    if (!wide || next.studentId || next.view === "child") return "child";
+    if (!wide || next.studentId || next.view === "child" || next.tab === "comments") return "child";
     return "table";
   }
 
   function routeUrl(value) {
     const url = new URL(location.href);
     const params = { subject:value.subjectId, half:value.half, round:value.round, student:value.studentId,
-      tab:value.tab === "competency" ? value.tab : null, view:value.view, item:value.item, todo:value.todo ? "1" : null };
+      tab:["competency", "comments"].includes(value.tab) ? value.tab : null,
+      view:value.view, item:value.item, todo:value.todo ? "1" : null,
+      year:value.tab === "comments" ? value.year : null, room:value.tab === "comments" ? value.room : null };
     for (const [key, val] of Object.entries(params)) {
       if (val) url.searchParams.set(key, val);
       else url.searchParams.delete(key);
@@ -457,8 +493,8 @@ if (session) {
   }
 
   function syncViewControls() {
-    $("kg-view").hidden = !desktop.matches;
-    $("round-field").hidden = tableMode;
+    $("kg-view").hidden = !desktop.matches || route?.tab === "comments";
+    $("round-field").hidden = tableMode || route?.tab === "comments";
     $("context").closest("main").classList.toggle("kg-table-mode", tableMode);
     for (const button of $("kg-view").querySelectorAll("[data-kg-view]")) {
       button.setAttribute("aria-pressed", String(button.dataset.kgView === (tableMode ? "table" : "child")));
@@ -470,6 +506,104 @@ if (session) {
     $("round").innerHTML = available.map(n => `<option value="${n}">ครั้งที่ ${n}</option>`).join("") +
       (model && canEdit(model.subject) ? '<option value="new">+ ครั้งใหม่</option>' : "");
     $("round").value = String(route.round);
+  }
+
+  function halfFor(next, year) {
+    const start = years.find(row => String(row.year) === String(year))?.term2_start_date;
+    return Object.hasOwn(KG_HALF_LABEL, next.half) ? next.half
+      : start && toDateStr(bangkokNow()) >= start ? "ปลายปี" : "กลางปี";
+  }
+
+  async function navigateComments(next, subject, request, { push, extra, focus, focusTab }) {
+    const started = years.filter(row => row.start_date && row.start_date <= toDateStr(bangkokNow()))
+      .sort((a, b) => b.start_date.localeCompare(a.start_date));
+    const year = next.year || subject?.year || started.find(row => row.year === getActiveYear())?.year || started[0]?.year;
+    const half = halfFor(next, year);
+    route = { ...next, subjectId:subject?.id, year, half, tab:"comments", view:"child", round:next.round || 1 };
+    writeRoute(route, push, extra);
+    syncViewControls();
+    $("context").hidden = false;
+    $("class-heading").textContent = year ? "ความเห็นครู · ปีการศึกษา " + year : "ความเห็นครู";
+    $("half").value = half;
+    $("readonly").hidden = $("subject-field").hidden = true;
+    $("comments-year-field").hidden = Boolean(next.studentId);
+    $("comments-room-field").hidden = Boolean(next.studentId);
+    $("comments-year").innerHTML = started.map(row => `<option>${escapeHtml(row.year)}</option>`).join("");
+    $("comments-year").value = year;
+    $("comments-room").disabled = true;
+    $("load-status").textContent = "กำลังโหลดความเห็นครู…";
+    $("results").setAttribute("aria-busy", "true");
+    $("results").replaceChildren();
+    if (!year) {
+      $("load-status").textContent = "ยังไม่มีปีการศึกษาที่เปิดให้บันทึกความเห็นครู";
+      return;
+    }
+    const { choices, studentRoom } = await comments.loadRoomChoices(year, access, subject, next.studentId);
+    if (request !== screenRequest) return;
+    const room = next.room || studentRoom || (!next.studentId ? choices[0] : null);
+    $("comments-room").innerHTML = choices.map(label => `<option>${escapeHtml(label)}</option>`).join("");
+    $("comments-room").value = room || "";
+    $("comments-room").disabled = !choices.length;
+    route.room = room;
+    writeRoute(route, false, extra);
+    const validRoom = choices.includes(room) && (!studentRoom || room === studentRoom);
+    const view = validRoom ? await comments.open({ year, label:room, studentId:next.studentId, half, access }) : null;
+    if (request !== screenRequest) return;
+    if (view) view.label = room;
+
+    // ลิงก์จากสมุดหรือบุ๊กมาร์กอาจไม่มีรหัสวิชา ตรวจทะเบียนก่อนเปิดแท็บคะแนน
+    const grade = room?.split("/")[0];
+    const gradeSubjects = subjects.filter(item => item.year === year && item.grade_level === grade);
+    const candidate = subject?.year === year && (!grade || subject.grade_level === grade) ? subject
+      : gradeSubjects.find(supportsCompetency) || gradeSubjects[0];
+    let scoreSubject = null;
+    if (next.studentId && candidate) {
+      const loaded = development?.subject.id === candidate.id ? development : competency?.subject.id === candidate.id ? competency : null;
+      const enrolled = loaded ? loaded.roster.some(student => student.id === next.studentId)
+        : rows(await sb.from("enrollments").select("id").eq("subject_id", candidate.id).eq("student_id", next.studentId).limit(1)).length > 0;
+      if (request !== screenRequest) return;
+      if (enrolled) scoreSubject = candidate;
+    }
+    const student = view?.student || (scoreSubject && [development, competency].find(loaded => loaded?.subject.id === scoreSubject.id)
+      ?.roster.find(child => child.id === next.studentId));
+    commentView = view;
+    $("load-status").textContent = "";
+    if (student) {
+      const index = view?.room.roster.findIndex(child => child.id === student.id) ?? -1;
+      route.subjectId = scoreSubject?.id;
+      writeRoute(route, false, extra);
+      $("results").innerHTML = `${studentHeader(student, scoreSubject, "")}
+        <div id="kg-student-panel" role="tabpanel" aria-labelledby="kg-tab-comments"></div>
+        ${studentActions(index >= 0 && index < view.room.roster.length - 1)}`;
+      if (view?.student) comments.render(view, $("kg-student-panel"));
+      else $("kg-student-panel").innerHTML = '<p class="card empty">ไม่พบห้องประจำชั้นของเด็กคนนี้ในปีที่เลือก</p>';
+      if (focusTab) $("kg-tab-comments").focus();
+      else if (focus) $("student-heading").focus();
+      return;
+    }
+
+    $("comments-year-field").hidden = $("comments-room-field").hidden = false;
+    if (next.studentId) {
+      route.studentId = null;
+      writeRoute(route, false, extra);
+    }
+    const message = next.studentId ? "ไม่พบเด็กคนนี้ในห้องที่เปิดได้ กรุณาเลือกจากรายชื่อด้านล่าง"
+      : next.room && !choices.includes(room) ? "ห้องนี้ไม่อยู่ในสิทธิ์ของคุณ กรุณาเลือกห้องประจำชั้น"
+      : !room ? "ยังไม่มีห้องอนุบาลที่คุณเปิดได้ในปีนี้" : "";
+    $("load-status").textContent = message;
+    if (view) {
+      $("results").innerHTML = `<div class="card"><h2 id="roster-heading" tabindex="-1">ความเห็นครู · ${escapeHtml(room)}</h2>
+        ${view.room.roster.length ? `<ul class="roster-list">${view.room.roster.map(child => `<li>
+          <button class="roster-row" type="button" data-student="${escapeHtml(child.id)}" id="student-${escapeHtml(child.id)}">
+            <span class="roster-name">${escapeHtml(studentLabel(child))}</span>
+            <span class="progress">${comments.count(view, child.id)} / 13 ช่อง</span>
+          </button></li>`).join("")}</ul>` : '<p class="empty">ยังไม่มีรายชื่อเด็กในห้องนี้</p>'}
+        </div>`;
+      if (extra?.rosterStudent) {
+        $("student-" + extra.rosterStudent)?.focus({ preventScroll:true });
+        window.scrollTo(0, extra.rosterScroll || 0);
+      } else if (focus) $("roster-heading")?.focus();
+    }
   }
 
   async function navigate(next = readRoute(), { push = false, extra = history.state, focus = false, focusTab = false,
@@ -487,6 +621,8 @@ if (session) {
       clearDraft();
       suspendedTable = null;
     }
+    comments.leave();
+    commentView = null;
     closeRoundMenu();
     const wasTable = tableMode;
     tableMode = entryView(next, desktop.matches) === "table";
@@ -501,7 +637,13 @@ if (session) {
       if (request !== screenRequest) return;
       const subject = next.subjectId
         ? subjects.find(item => item.id === next.subjectId)
-        : subjects.find(item => item.year === getActiveYear()) || subjects[0];
+        : next.tab === "comments" ? null : subjects.find(item => item.year === getActiveYear()) || subjects[0];
+      const commentsOnly = !next.subjectId && !subject && (access.canViewAll || hasKgHomeroom);
+      if (next.tab === "comments" || commentsOnly) {
+        tableMode = false;
+        await navigateComments(next, subject, request, { push, extra, focus, focusTab });
+        return;
+      }
       if (!subject) {
         $("load-status").textContent = next.subjectId
           ? "ไม่พบวิชาอนุบาลนี้ในสิทธิ์ของคุณ หากต้องการเข้าถึง กรุณาติดต่อฝ่ายวิชาการ"
@@ -511,15 +653,15 @@ if (session) {
         return;
       }
 
-      const start = years.find(row => String(row.year) === String(subject.year))?.term2_start_date;
-      const half = Object.hasOwn(KG_HALF_LABEL, next.half) ? next.half
-        : start && toDateStr(bangkokNow()) >= start ? "ปลายปี" : "กลางปี";
+      const half = halfFor(next, subject.year);
       const round = Number.isInteger(next.round) && next.round > 0 && next.round <= 2147483647 ? next.round : 1;
       const hasCompetency = supportsCompetency(subject);
       const view = tableMode ? "table" : desktop.matches ? "child" : ["table", "child"].includes(next.view) ? next.view : null;
       route = { subjectId:subject.id, half, round, studentId:next.studentId || null, view, item:next.item, todo:next.todo,
         tab:(tableMode || next.studentId) && hasCompetency && next.tab === "competency" ? "competency" : "development" };
       writeRoute(route, push, extra);
+      syncViewControls();
+      $("comments-year-field").hidden = $("comments-room-field").hidden = true;
 
       $("context").hidden = false;
       $("class-heading").textContent = subject.grade_level + " · ปีการศึกษา " + subject.year;
@@ -603,7 +745,7 @@ if (session) {
       }
     } catch {
       if (request !== screenRequest) return;
-      $("load-status").textContent = "โหลดข้อมูล" + (route?.tab === "competency" ? "สมรรถนะ" : "พัฒนาการ") +
+      $("load-status").textContent = "โหลดข้อมูล" + (route?.tab === "comments" ? "ความเห็นครู" : route?.tab === "competency" ? "สมรรถนะ" : "พัฒนาการ") +
         "ไม่สำเร็จ กรุณาตรวจการเชื่อมต่อแล้วลองอีกครั้ง หากยังไม่ได้ให้ติดต่อฝ่ายวิชาการ";
       $("retry-load").hidden = false;
     } finally {
@@ -634,29 +776,48 @@ if (session) {
   }
 
   function paintTabs() {
-    if (!route.studentId || !$("kg-tab-competency")) return;
+    if (!route.studentId) return;
     for (const [kind, loaded, label] of [["development", development, "พัฒนาการ"], ["competency", competency, "สมรรถนะ"]]) {
       const tab = $("kg-tab-" + kind);
+      if (!tab) continue;
       const markup = label + (loaded ? " " + progressFor(loaded, route.studentId, { tab:true }) : "");
       if (tab.innerHTML !== markup) tab.innerHTML = markup;
     }
   }
 
+  function studentTabs(subject) {
+    return [
+      ...(subject ? [["development", "พัฒนาการ"]] : []),
+      ...(subject && supportsCompetency(subject) ? [["competency", "สมรรถนะ"]] : []),
+      ["comments", "ความเห็นครู"]
+    ];
+  }
+
+  function studentHeader(student, subject, progress) {
+    return `<div class="card"><div class="student-head">
+      <div><h2 id="student-heading" tabindex="-1">${escapeHtml(studentLabel(student))}</h2>
+        <p class="progress" id="student-progress" role="status" aria-atomic="true">${progress}</p></div>
+      <button type="button" class="ghost" data-action="back">กลับรายชื่อ</button>
+    </div>
+    <div class="kg-tabs" role="tablist" aria-label="ผลประเมินของเด็ก">
+      ${studentTabs(subject).map(([kind, label]) => `<button type="button" id="kg-tab-${kind}" role="tab"
+        data-tab="${kind}" aria-controls="kg-student-panel" aria-selected="${route.tab === kind}" tabindex="${route.tab === kind ? 0 : -1}">${label}</button>`).join("")}
+    </div></div>`;
+  }
+
+  function studentActions(canGoNext) {
+    return `<div class="card student-actions">
+      <button type="button" class="ghost" data-action="back">กลับรายชื่อ</button>
+      ${canGoNext ? '<button type="button" class="primary" data-action="next">เด็กคนถัดไป</button>' : ""}
+    </div>`;
+  }
+
   function renderStudent(student) {
     const canGoNext = model.roster.at(-1).id !== student.id;
     const isCompetency = model.kind === "competency";
-    const hasTabs = supportsCompetency(model.subject);
     $("results").innerHTML = `
-      <div class="card"><div class="student-head">
-        <div><h2 id="student-heading" tabindex="-1">${escapeHtml(studentLabel(student))}</h2>
-          <p class="progress" id="student-progress" role="status" aria-atomic="true">${progressFor(model, student.id)}</p></div>
-        <button type="button" class="ghost" data-action="back">กลับรายชื่อ</button>
-      </div>
-      ${hasTabs ? `<div class="kg-tabs" role="tablist" aria-label="ผลประเมินของเด็ก">
-        ${[["development", "พัฒนาการ"], ["competency", "สมรรถนะ"]].map(([kind, label]) => `<button type="button" id="kg-tab-${kind}" role="tab"
-          data-tab="${kind}" aria-controls="kg-student-panel" aria-selected="${route.tab === kind}" tabindex="${route.tab === kind ? 0 : -1}">${label}</button>`).join("")}
-      </div>` : ""}</div>
-      <div id="kg-student-panel" ${hasTabs ? `role="tabpanel" aria-labelledby="kg-tab-${route.tab}"` : ""}>
+      ${studentHeader(student, model.subject, progressFor(model, student.id))}
+      <div id="kg-student-panel" role="tabpanel" aria-labelledby="kg-tab-${route.tab}">
       ${isCompetency ? model.standards.map(unit => `<section class="card kg-competencies">
         <h3>${escapeHtml(unit.name)}</h3>${[...unit.groups.values()].flat().map(competencyStateMarkup).join("")}
       </section>`).join("") || '<p class="card empty">ยังไม่มีองค์ประกอบสมรรถนะของวิชานี้ กรุณาติดต่อฝ่ายวิชาการ</p>' :
@@ -666,10 +827,7 @@ if (session) {
           <h4>${escapeHtml([code, model.labels.get(code)].filter(Boolean).join(" ") || "ตัวบ่งชี้")}</h4>
           ${list.map(stateMarkup).join("")}</div>`).join("")}
       </section>`).join("")}</div>
-      <div class="card student-actions">
-        <button type="button" class="ghost" data-action="back">กลับรายชื่อ</button>
-        ${canGoNext ? '<button type="button" class="primary" data-action="next">เด็กคนถัดไป</button>' : ""}
-      </div>`;
+      ${studentActions(canGoNext)}`;
     paintTabs();
     for (const state of model.scorable) paintRow(state);
   }
@@ -1007,7 +1165,7 @@ if (session) {
           ${canManageRounds ? '<button type="button" class="ghost" data-kg-action="add">+ เพิ่มครั้ง</button>' : ""}
         </div></div>
       ${rubric}
-      ${state.growth ? `<p class="growth-note"><a href="kg-growth.html?year=${encodeURIComponent(model.subject.year)}">ไปหน้าน้ำหนัก/ส่วนสูงระดับอนุบาล</a></p>`
+      ${state.growth ? `<p class="growth-note"><a href="../general-affairs/kg-growth.html?year=${encodeURIComponent(model.subject.year)}">ไปหน้าน้ำหนัก/ส่วนสูงระดับอนุบาล</a></p>`
         : editable ? `<p class="kg-keys">
           <span>${isCompetency ? '<kbd>1</kbd>–<kbd>4</kbd>' : '<kbd>3</kbd> ดี · <kbd>2</kbd> พอใช้ · <kbd>1</kbd> ควรเสริม'}</span>
           <span>กดเลขแล้วลงแถว</span><span><kbd>↑</kbd> <kbd>↓</kbd> <kbd>Enter</kbd> เปลี่ยนแถว</span>
@@ -1058,7 +1216,7 @@ if (session) {
       <p class="state-name" id="name-${id}">${escapeHtml(state.name)}</p>
       ${state.growth ? `<div class="growth-results" role="status" aria-atomic="true"><span class="unavailable">กำลังโหลดผลการวัด…</span></div>
         <p class="hint growth-note">ระบบคิดจากการวัดล่าสุดของ${KG_HALF_LABEL[model.half]} แยกตามประเภท
-          <a href="kg-growth.html?year=${encodeURIComponent(model.subject.year)}&amp;student=${encodeURIComponent(route.studentId)}">ไปหน้าน้ำหนัก/ส่วนสูงระดับอนุบาล</a></p>` : `
+          <a href="../general-affairs/kg-growth.html?year=${encodeURIComponent(model.subject.year)}&amp;student=${encodeURIComponent(route.studentId)}">ไปหน้าน้ำหนัก/ส่วนสูงระดับอนุบาล</a></p>` : `
       <div class="state-controls">
         <div class="levels" role="radiogroup" aria-labelledby="name-${id}" aria-describedby="status-${id}">
           ${KG_LEVELS.map(({ v, label }) => `<button type="button" class="level" role="radio" aria-checked="false" aria-label="${v} ${label}"
@@ -1416,7 +1574,7 @@ if (session) {
 
   function repaintAfterWrite(loaded, state, studentId) {
     paintTabs();
-    if (loaded !== model) return;
+    if (loaded !== model || route.tab === "comments") return;
     if (route.studentId === studentId) {
       paintRow(state);
       const progress = $("student-progress");
@@ -1734,7 +1892,15 @@ if (session) {
   }, true);
 
   $("subject").addEventListener("change", () => void navigate({ subjectId:$("subject").value, view:route?.view, todo:route?.todo }, { push:tableMode, extra:{} }));
-  $("half").addEventListener("change", () => void navigate({ ...route, half:$("half").value, round:1 }, { push:tableMode, extra:route.studentId ? history.state : {} }));
+  $("half").addEventListener("change", () => void navigate({ ...route, half:$("half").value, round:1 }, {
+    push:tableMode || route.tab === "comments", extra:route.studentId ? history.state : {}
+  }));
+  $("comments-year").addEventListener("change", () => void navigate({
+    tab:"comments", year:$("comments-year").value
+  }, { push:true, extra:{} }));
+  $("comments-room").addEventListener("change", () => void navigate({
+    ...route, subjectId:null, studentId:null, room:$("comments-room").value
+  }, { push:true, extra:{} }));
   $("round").addEventListener("change", () => {
     if (!model) return;
     const value = $("round").value;
@@ -1742,7 +1908,11 @@ if (session) {
     void navigate({ ...route, round }, { extra:route.studentId ? history.state : {} });
   });
   $("retry-load").addEventListener("click", () => void navigate());
-  window.addEventListener("popstate", () => void navigate(readRoute(), { focus:true, pop:true }));
+  window.addEventListener("popstate", () => {
+    const target = readRoute();
+    const focusTab = Boolean(target.studentId && target.studentId === route?.studentId && target.tab !== route.tab);
+    void navigate(target, { focus:true, focusTab, pop:true });
+  });
   window.addEventListener("pageshow", event => {
     if (event.persisted && tableMode && model?.kind === "development" && model.roomGrowth) {
       const loaded = model;
@@ -1752,7 +1922,7 @@ if (session) {
         if (loaded === model && tableMode) renderTable();
       });
     }
-    if (event.persisted && model?.kind === "development" && route.studentId) {
+    if (event.persisted && route.tab === "development" && model?.kind === "development" && route.studentId) {
       growthData.delete(model.subject.year + ":" + route.studentId);
       void paintGrowth(model.subject, model.half, route.studentId, ++screenRequest);
     }
@@ -1765,7 +1935,7 @@ if (session) {
     const button = event.target.closest("button");
     if (!button || button.getAttribute("aria-disabled") === "true") return;
     if (button.dataset.tab && button.dataset.tab !== route.tab) {
-      void navigate({ ...route, tab:button.dataset.tab }, { focusTab:true });
+      changeStudentTab(button.dataset.tab);
       return;
     }
     if (button.dataset.student) {
@@ -1776,7 +1946,10 @@ if (session) {
     }
     const action = button.dataset.action;
     if (action === "back") {
-      if (history.state?.fromRoster === rosterKey(route)) history.back();
+      if (route.tab === "comments" && history.state?.returnToScores && route.subjectId) {
+        const { rosterScroll, rosterStudent } = history.state;
+        void navigate({ ...route, tab:"development", studentId:null }, { extra:{ rosterScroll, rosterStudent }, focus:true });
+      } else if (history.state?.fromRoster === rosterKey(route)) history.back();
       else {
         const { rosterScroll, rosterStudent } = history.state || {};
         void navigate({ ...route, studentId:null }, { extra:{ rosterScroll, rosterStudent }, focus:true });
@@ -1784,7 +1957,8 @@ if (session) {
       return;
     }
     if (action === "next") {
-      const next = model.roster[model.roster.findIndex(student => student.id === route.studentId) + 1];
+      const roster = route.tab === "comments" ? commentView?.room.roster : model.roster;
+      const next = roster?.[roster.findIndex(student => student.id === route.studentId) + 1];
       if (next) void navigate({ ...route, studentId:next.id }, { focus:true });
       return;
     }
@@ -1803,6 +1977,12 @@ if (session) {
       void save(state, { type:action, level, round:route.round }, button);
     }
   });
+  function changeStudentTab(tab) {
+    const { rosterStudent, rosterScroll, returnToScores } = history.state || {};
+    void navigate({ ...route, tab }, { push:true, focusTab:true,
+      extra:{ rosterStudent, rosterScroll, returnToScores:returnToScores || route.tab !== "comments" } });
+  }
+
   $("results").addEventListener("keydown", event => {
     if (tableMode) {
       handleTableKeys(event);
@@ -1817,9 +1997,10 @@ if (session) {
     const tab = event.target.closest('[role="tab"]');
     if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
       event.preventDefault();
-      const next = event.key === "Home" ? "development" : event.key === "End" ? "competency"
-        : route.tab === "competency" ? "development" : "competency";
-      if (next !== route.tab) void navigate({ ...route, tab:next }, { focusTab:true });
+      const keys = [...tab.parentElement.querySelectorAll("[data-tab]")].map(button => button.dataset.tab);
+      const next = event.key === "Home" ? keys[0] : event.key === "End" ? keys.at(-1)
+        : keys[(keys.indexOf(route.tab) + directions[event.key] + keys.length) % keys.length];
+      if (next !== route.tab) changeStudentTab(next);
       return;
     }
     const button = event.target.closest('[role="radio"]');

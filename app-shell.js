@@ -236,8 +236,6 @@ function syncFinanceKpiTones() {
             ["attendance.html", "เช็คชื่อระดับพื้นฐาน"],
             ["entry.html", "กรอกคะแนนระดับพื้นฐาน"],
             ["kg-entry.html", "กรอกพัฒนาการระดับอนุบาล", { kgEntry: true }],
-            ["kg-growth.html", "น้ำหนัก/ส่วนสูงระดับอนุบาล", { kgEntry: true }],
-            ["kg-notes.html", "ความเห็นครูและสุขภาพระดับอนุบาล", { kgEntry: true }],
             ["grade-edit-requests.html", "คำขอแก้คะแนนหลังอนุมัติผล"],
             ["competency-entry.html", "กรอกสมรรถนะจากกิจกรรม/กิจวัตร"],
             ["theme-works.html", "ส่งผลงานตามธีม"],
@@ -295,16 +293,7 @@ function syncFinanceKpiTones() {
       workflows: {
         "kg-entry.html": {
           title: "กรอกพัฒนาการระดับอนุบาล",
-          steps: ["เลือกภาคและครั้งที่", "เลือกเด็ก", "กรอกพัฒนาการ"]
-        },
-        "kg-growth.html": {
-          title: "น้ำหนัก/ส่วนสูงระดับอนุบาล",
-          description: "เลือกห้องและวันที่วัด ระบบแปลผลและบันทึกเมื่อออกจากช่อง",
-          steps: ["เลือกห้องและวันที่", "กรอกค่าวัด", "ตรวจผล"]
-        },
-        "kg-notes.html": {
-          title: "ความเห็นครูและสุขภาพระดับอนุบาล",
-          steps: ["เลือกห้อง", "เขียนความเห็นหรือบันทึกสุขภาพ"]
+          steps: ["เลือกภาค", "เลือกเด็ก", "กรอกพัฒนาการหรือความเห็นครู"]
         },
         "kg-book.html": {
           title: "พิมพ์สมุดรายงานอนุบาล",
@@ -616,6 +605,13 @@ function syncFinanceKpiTones() {
           ]
         },
         {
+          label: "งานอนามัย",
+          items: [
+            ["kg-growth.html", "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)", { kgHealth: "growth" }],
+            ["kg-health.html", "บริการสุขภาพระดับอนุบาล", { kgHealth: "health" }]
+          ]
+        },
+        {
           label: "กำหนดค่า",
           items: [
             ["homeroom.html", "ครูประจำชั้น"],
@@ -633,6 +629,16 @@ function syncFinanceKpiTones() {
         }
       ],
       workflows: {
+        "kg-growth.html": {
+          title: "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)",
+          description: "เลือกห้องและวันที่วัด ระบบแปลผลและบันทึกเมื่อออกจากช่อง",
+          steps: ["เลือกห้องและวันที่", "กรอกค่าวัด", "ตรวจผล"]
+        },
+        "kg-health.html": {
+          title: "บริการสุขภาพระดับอนุบาล",
+          description: "ดูและบันทึกรายการป้องกันโรคและตรวจสุขภาพรายห้อง",
+          steps: ["เลือกปีและห้อง", "เปิดหรือเพิ่มรายการ", "ตรวจรายชื่อเด็ก"]
+        },
         "home-visit-settings.html": { title:"ขอบเขตเยี่ยมบ้าน", description:"กำหนดกลุ่มนักเรียนที่ต้องเยี่ยมในแต่ละปีการศึกษา", steps:["เลือกปี","กำหนดกลุ่มเป้าหมาย","บันทึกขอบเขต"] },
         "home-visit.html": { title:"บันทึกเยี่ยมบ้าน", description:"เลือกห้องและนักเรียน แล้วบันทึกผลเยี่ยมบ้าน", steps:["เลือกห้อง","เลือกนักเรียน","กรอกและบันทึก"] },
         "home-visit-report.html": { title:"รายงานเยี่ยมบ้าน", description:"ดูความคืบหน้าและผลเยี่ยมบ้านรายปี รายห้อง และรายคน", steps:["เลือกปี","ดูรายห้อง","ดูรายคน"] },
@@ -903,7 +909,8 @@ function syncFinanceKpiTones() {
     const restricted = [...(mod.hrOnly || []), ...(mod.financeOnly || []), ...(mod.reportOnly || []), ...(mod.adminOnly || [])].includes(href)
       ? ' data-restricted="1" hidden'
       : "";
-    const kgAccess = metadata?.kgEntry ? ' data-kg-entry hidden' : metadata?.kgBook ? ' data-kg-book hidden' : "";
+    const kgAccess = metadata?.kgEntry ? ' data-kg-entry hidden'
+      : metadata?.kgBook ? ' data-kg-book hidden' : metadata?.kgHealth ? ` data-kg-health="${metadata.kgHealth}" hidden` : "";
     return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}>${label}</a>`;
   };
 
@@ -946,6 +953,11 @@ function syncFinanceKpiTones() {
       style.textContent = ".shell-sidebar .nav .shell-scoring-group a { white-space:normal; overflow-wrap:anywhere; }";
       document.head.appendChild(style);
     }
+    if (moduleKey === "general-affairs") {
+      const style = document.createElement("style");
+      style.textContent = '.academic-shell .nav a[data-kg-health="growth"] { white-space:normal; max-inline-size:14rem; }';
+      document.head.appendChild(style);
+    }
     const sidebar = document.createElement("aside");
     sidebar.className = "shell-sidebar emerald";
     sidebar.setAttribute("aria-label", mod.label);
@@ -969,7 +981,7 @@ function syncFinanceKpiTones() {
     const bookLink = nav.querySelector("[data-kg-book]");
     if (bookLink) void (async () => {
       try {
-        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261128-4", appRootUrl).href);
+        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         // ผู้มีห้องประจำชั้นอาจไม่ได้เป็นเจ้าของวิชา จึงจำสิทธิ์เมนูสมุดแยกจากหน้ากรอก
@@ -1002,7 +1014,7 @@ function syncFinanceKpiTones() {
     } else if (kgLinks.length) {
       void (async () => {
         try {
-          const { sb, getKgEntryAccess } = await import(new URL("supabase-client.js?v=20261128-4", appRootUrl).href);
+          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
           const { data: { session } } = await sb.auth.getSession();
           if (!session) return;
           const userId = session.user.id;
@@ -1010,19 +1022,15 @@ function syncFinanceKpiTones() {
           const key = "crs.kg-entry-menu:" + userId;
           let cached;
           try { cached = sessionStorage.getItem(key); } catch { /* ใช้คิวรีเมื่ออ่านแคชไม่ได้ */ }
-          const show = visible => {
-            showKgLinks(visible);
-            if (visible && ["kg-growth.html", "kg-notes.html"].includes(current) && !window.matchMedia("(min-width: 1200px)").matches) {
-              kgLinks.find(link => link.classList.contains("active"))?.scrollIntoView({ block:"nearest", inline:"nearest" });
-            }
-          };
           if (cached === "1" || cached === "0") {
-            show(cached === "1");
+            showKgLinks(cached === "1");
             return;
           }
           const { data, error } = await sb.from("subjects").select("id").eq("level", "อนุบาล").eq("owner_id", userId).limit(1);
-          const visible = Boolean(data?.length) || (await getKgEntryAccess(userId)).canViewAll;
-          show(visible);
+          const visible = Boolean(data?.length) || (await getKgEntryAccess(userId)).canViewAll
+            || [...(await loadMyHomeroomRooms(userId, { activeOnly:true })).values()]
+              .some(rooms => [...rooms].some(room => room.startsWith("อ.")));
+          showKgLinks(visible);
           if (!error) {
             try { sessionStorage.setItem(key, visible ? "1" : "0"); } catch { /* คิวรีใหม่เมื่อเปิดหน้าถัดไป */ }
           }
@@ -1051,10 +1059,10 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261128-4", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
-            const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=5", appRootUrl).href);
+            const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=6", appRootUrl).href);
             await gradeQueueCounts();
           } catch { /* ตัวนับขัดข้องยังเปิดเมนูได้ */ }
         };
@@ -1062,6 +1070,49 @@ function syncFinanceKpiTones() {
         document.addEventListener("visibilitychange", () => { if (!document.hidden) void readCount(); });
       }
     }
+  }
+
+  if (moduleKey === "general-affairs") {
+    const healthLinks = [...nav.querySelectorAll("[data-kg-health]")];
+    const healthGroup = healthLinks[0]?.closest(".nav-group");
+    const separator = healthGroup?.previousElementSibling;
+    if (healthGroup) healthGroup.style.display = separator.style.display = "none";
+    if (healthLinks.length) void (async () => {
+      try {
+        const { sb, getKgHealthAccess, loadMyHomeroomRooms, toDateStr, bangkokNow } =
+          await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
+        const { data: { session } } = await sb.auth.getSession();
+        if (!session) return;
+        const userId = session.user.id;
+        const key = "crs.ga-health-menu:v2:" + userId;
+        let cached;
+        try { cached = sessionStorage.getItem(key); } catch { /* อ่านสิทธิ์จากฐาน */ }
+        const visible = { growth:cached?.[0] === "1", health:cached?.[1] === "1" };
+        if (!["00", "10", "11"].includes(cached)) {
+          const { canViewAll } = await getKgHealthAccess(userId);
+          visible.growth = visible.health = canViewAll;
+          if (!canViewAll) {
+            const [years, rooms] = await Promise.all([
+              sb.from("academic_years").select("year,start_date"),
+              loadMyHomeroomRooms(userId, { activeOnly:true })
+            ]);
+            if (years.error) throw years.error;
+            const today = toDateStr(bangkokNow());
+            const currentYear = (years.data || []).filter(row => row.start_date && row.start_date <= today)
+              .sort((a, b) => b.start_date.localeCompare(a.start_date))[0]?.year;
+            const assigned = [...(rooms.get(String(currentYear)) || [])];
+            visible.health = assigned.some(room => room.startsWith("อ."));
+            visible.growth = visible.health || assigned.some(room => room.startsWith("ป."));
+          }
+          try { sessionStorage.setItem(key, `${Number(visible.growth)}${Number(visible.health)}`); } catch { /* คิวรีใหม่เมื่อเปิดหน้าถัดไป */ }
+        }
+        for (const link of healthLinks) link.hidden = !visible[link.dataset.kgHealth];
+        if (visible.growth || visible.health) healthGroup.style.display = separator.style.display = "";
+        if (!window.matchMedia("(min-width: 1200px)").matches) {
+          healthLinks.find(link => link === active && !link.hidden)?.scrollIntoView({ block:"nearest", inline:"nearest" });
+        }
+      } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงเมนูนี้เป็นซ่อน */ }
+    })();
   }
 
   // ให้หน้าเริ่มแสดงอย่างนุ่มนวล โดยข้ามทันทีหากผู้ใช้ตั้งค่าให้ลดการเคลื่อนไหว
