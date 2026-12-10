@@ -62,7 +62,14 @@ h2 {
   margin-bottom:16px
 }
 .hero { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:16px 20px; align-items:center; padding:20px; border-radius:16px; background:var(--teal); color:var(--white); margin-bottom:16px }
-.avatar { width:72px; height:72px; border-radius:50%; background:var(--teal-soft); color:var(--teal); display:grid; place-items:center; font-size:28px; font-weight:600 }
+.student-photo { display:grid; justify-items:center; gap:8px }
+.avatar { width:72px; height:72px; border-radius:50%; overflow:hidden; background:var(--teal-soft); color:var(--teal); display:grid; place-items:center; font-size:28px; font-weight:600 }
+.avatar img { display:block; width:100%; height:100%; object-fit:cover }
+.student-photo button { min-width:44px; padding-inline:10px }
+.student-photo button:focus-visible,.hero #delete-photo:focus-visible { outline-color:var(--white)!important }
+.hero #delete-photo { justify-self:start }
+.hero .photo-progress { grid-column:1/-1; margin:0 }
+.hero .photo-progress:empty,.photo-dialog .photo-progress:empty { position:absolute }
 .hero h2 { font-size:24px; line-height:1.3 }
 .hero .nick { font-size:16px; font-weight:400 }
 .hero-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px }
@@ -281,16 +288,21 @@ button:disabled {
   margin-top:16px
 }
 .modal-actions .danger { margin-right:auto; background:transparent }
+.photo-dialog { max-width:min(340px,calc(100% - 32px)); max-height:calc(100% - 32px); border:1px solid var(--line); color:var(--ink) }
+.photo-dialog::backdrop { background:rgba(20,28,30,.5) }
+.photo-dialog .modal-actions { flex-wrap:wrap }
+.photo-dialog .photo-progress { margin:10px 0 0 }
+.photo-preview { display:block; width:auto; height:auto; max-width:100%; max-height:min(50vh,280px); margin:12px auto 0; border-radius:8px; border:1px solid var(--line) }
 .savebar { position:sticky; bottom:0; z-index:20; display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--white); border:1px solid var(--line); border-radius:12px; box-shadow:0 -6px 20px #0001 }
 .savebar-status { flex:1; min-width:0; color:var(--muted); font-size:14px }
 .savebar-status.dirty { color:var(--amber) }
 .toast {
   position:sticky;
   bottom:12px;
-  display:none;
   padding:10px;
   border-radius:8px
 }
+.toast:not(.ok,.err) { position:absolute; width:1px; height:1px; padding:0; clip-path:inset(50%); overflow:hidden }
 .toast.ok {
   display:block;
   background:var(--teal-soft);
@@ -301,7 +313,7 @@ button:disabled {
   background:var(--danger-soft);
   color:var(--danger)
 }
-.toast.invite-feedback { position:fixed; z-index:70; left:16px; right:16px; width:fit-content; max-width:calc(100% - 32px); margin:0 auto; overflow-wrap:anywhere }
+.toast.invite-feedback,.toast.photo-feedback { position:fixed; z-index:70; left:16px; right:16px; width:fit-content; max-width:calc(100% - 32px); margin:0 auto; overflow-wrap:anywhere }
 [hidden] {
   display:none!important
 }
@@ -343,10 +355,15 @@ button:disabled {
 <div id="state" class="card" role="status">กำลังตรวจสิทธิ์…</div>
 <form id="profile-form" hidden novalidate>
 <div class="hero">
-  <div id="student-avatar" class="avatar" aria-hidden="true"></div>
+  <div class="student-photo">
+    <div id="student-avatar" class="avatar" aria-hidden="true"><span id="student-initials"></span></div>
+    <button type="button" id="choose-photo" class="ghost" hidden>เพิ่มรูป</button>
+  </div>
   <div><h2 id="student-title"></h2><div id="student-meta" class="hero-chips"></div></div>
   <div id="completion-ring" class="ring" role="img" aria-label="กรอกครบแล้ว 0 เปอร์เซ็นต์"><div><strong id="completion-percent">0%</strong><small>กรอกครบ</small></div></div>
   <div id="hero-strip" class="hero-strip"></div>
+  <button type="button" id="delete-photo" class="danger" hidden>ลบรูป</button>
+  <p id="photo-progress" class="photo-progress" role="status"></p>
 </div>
 <nav id="chipnav" class="chipnav" aria-label="หมวดประวัติ"></nav>
 <div class="layout">
@@ -376,10 +393,19 @@ button:disabled {
   </div>
 </div>
 </form>
-<div id="toast" class="toast" role="status" aria-atomic="true">
-</div>
+<div id="toast" class="toast" role="status" aria-atomic="true"></div>
 </main>
 </div>
+<input type="file" id="photo-file" accept="image/*" hidden>
+<dialog id="photo-dialog" class="modal-card photo-dialog" aria-labelledby="photo-dialog-title">
+  <h2 id="photo-dialog-title">ตัวอย่างรูปนักเรียน</h2>
+  <img id="photo-preview" class="photo-preview" width="480" height="600" alt="ตัวอย่างรูปนักเรียนหลังครอป">
+  <p id="photo-upload-progress" class="photo-progress" role="status"></p>
+  <div class="modal-actions">
+    <button type="button" id="cancel-photo" class="ghost" autofocus>ยกเลิก</button>
+    <button type="button" id="use-photo" class="primary">ใช้รูปนี้</button>
+  </div>
+</dialog>
 <div id="guardian-modal" class="modal-overlay">
 <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="guardian-modal-title">
 <h2 id="guardian-modal-title">ผู้ปกครอง</h2>
@@ -419,6 +445,7 @@ import {
   requireAuth,
   signOut,
   checkDepartment,
+  getProfile,
   getSetting,
   PRE_SCHOOL_GRADE,
   isTempStudentNo,
@@ -446,6 +473,7 @@ const id=new URLSearchParams(location.search).get("id"),$=x=>document.getElement
   "'":"&#39;"
 }[c]));
 let student=null,profile=null,guardians=[],sourceNames=new Map(),canEdit=false,isAcademic=false,dirty=false,guardianDirty=false,snapshot="",editingGuardian=null;
+let isAdmin=false,photoBusy=false,photoDraft=null,requestedPhoto=null;
 let guardianAppStatus=null,parentAppUrl="",guardianStatusRequest=0;
 const guardianAppBusy=new Set();
 let studentAppStatus=null,studentStatusRequest=0,studentAppBusy=false;
@@ -616,11 +644,16 @@ function fieldHtml([name,
       "url"].includes(type)?type:"text"}" ${attr} value="${esc(type==="citizen"?formatCitizenId(value):type==="phone"?formatPhone(value):value)}">`;
   return `<div class="field ${type==="check"||full.has(name)?"full":short.has(name)?"short":""}"><label for="${fid}" class="${type==="check"?"check toggle":""}">${type==="check"?input+esc(shownLabel):esc(shownLabel)+(required.has(name)?'<span class="req" aria-hidden="true">*</span>':"")}</label>${type==="check"?"":input}<div class="miss-hint" hidden>ยังไม่ได้กรอก</div><div class="error" id="${fid}-error" aria-live="polite"></div></div>`;
 }
-function toast(text,ok){
+let toastTimer;
+function toast(text,ok,photoFeedback=false){
   const el=$("toast");
+  clearTimeout(toastTimer);
   el.textContent=text;
-  el.className="toast "+(ok?"ok":"err")+($("invite-modal").classList.contains("show")?" invite-feedback":"");
-  setTimeout(()=>el.className="toast",4000);
+  el.className="toast "+(ok?"ok":"err")+(photoFeedback?" photo-feedback":$("invite-modal").classList.contains("show")?" invite-feedback":"");
+  toastTimer=setTimeout(()=>{
+    el.className="toast";
+    el.textContent="";
+  },4000);
 }
 function err(name,msg,group="p"){
   const input=$(group+"-"+name),
@@ -837,7 +870,9 @@ function updateHero(){
   const number=isAcademic?read("student_no","r")||student.student_no:student.student_no;
   $("student-title").textContent=name+(read("nickname")?` (${read("nickname")})`:"");
   const avatar=initials(isAcademic?read("first_name","r"):student.first_name,isAcademic?read("last_name","r"):student.last_name);
-  $("student-avatar").innerHTML=avatar?esc(avatar):personSvg;
+  $("student-initials").innerHTML=avatar?esc(avatar):personSvg;
+  const photo=$("student-avatar").querySelector("img");
+  if(photo)photo.alt=`รูปของ ${student.name}`;
   $("student-meta").innerHTML=[`รหัส ${esc(number)}`,`${esc(student.grade_level)}/${esc(student.classroom)}`,esc(student.status||"กำลังศึกษา"),$("age-note").textContent].filter(Boolean).map(x=>`<span class="hero-chip">${x}</span>`).join("")+(isTempStudentNo(number)?'<span class="hero-chip temp">รหัสชั่วคราว</span>':"");
   const primary=guardians.find(g=>g.is_primary&&g.phone);
   const phone=primary?`<a class="callbtn" href="tel:${esc(normalizePhone(primary.phone))}">โทรผู้ติดต่อหลัก · ${esc(primary.relation)} ${esc(formatPhone(primary.phone))}</a>`:'<span class="alert-pill no-phone">ยังไม่มีเบอร์ผู้ติดต่อหลัก</span>';
@@ -879,6 +914,215 @@ function collect(){
     citizen:isAcademic?read("citizen_id"):null
   };
 }
+const photoLimit=300*1024;
+function studentPhotoCrop(width,height){
+  const cropWidth=Math.min(width,height*4/5);
+  const cropHeight=Math.min(height,width*5/4);
+  return {
+    x:(width-cropWidth)/2,
+    y:(height-cropHeight)/2,
+    width:cropWidth,
+    height:cropHeight
+  };
+}
+async function prepareStudentPhoto(file){
+  let source,objectUrl;
+  try{
+    try{
+      source=await createImageBitmap(file,{imageOrientation:"from-image"});
+    }catch{
+      // Safari บางรุ่นเปิดรูปผ่าน img ได้แม้ createImageBitmap ไม่รองรับ
+      objectUrl=URL.createObjectURL(file);
+      source=new Image();
+      source.src=objectUrl;
+      await source.decode();
+    }
+  }catch{
+    throw new Error("เปิดรูปนี้ไม่ได้ · ลองถ่ายใหม่หรือเลือกไฟล์ JPG/PNG");
+  }finally{
+    if(objectUrl)URL.revokeObjectURL(objectUrl);
+  }
+  const crop=studentPhotoCrop(source.naturalWidth??source.width,source.naturalHeight??source.height);
+  const canvas=document.createElement("canvas");
+  canvas.width=480;
+  canvas.height=600;
+  try{
+    const context=canvas.getContext("2d");
+    // ครอปกลางภาพ 4:5 ให้เต็ม JPEG 480×600
+    context.drawImage(source,crop.x,crop.y,crop.width,crop.height,0,0,480,600);
+  }catch{
+    throw new Error("เตรียมรูปไม่สำเร็จ · ลองเลือกไฟล์ JPG/PNG ใหม่");
+  }finally{
+    source.close?.();
+  }
+  const encode=quality=>new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
+  let photo=await encode(.85);
+  if(photo?.size>photoLimit)photo=await encode(.7);
+  if(photo?.type!=="image/jpeg")throw new Error("เตรียมรูปไม่สำเร็จ · ลองเลือกไฟล์ JPG/PNG ใหม่");
+  if(photo.size>photoLimit)throw new Error("รูปยังใหญ่เกิน 300 KB · ลองเลือกไฟล์รูปที่เล็กลง");
+  return photo;
+}
+function syncPhotoControls(){
+  const hasPhoto=Boolean(profile?.photo_path);
+  const choose=$("choose-photo"),remove=$("delete-photo");
+  choose.hidden=!canEdit;
+  choose.textContent=hasPhoto?"เปลี่ยนรูป":"เพิ่มรูป";
+  remove.hidden=!isAdmin||!hasPhoto;
+  choose.disabled=remove.disabled=photoBusy||$("save").disabled;
+}
+function setPhotoBusy(busy){
+  photoBusy=busy;
+  $("save").disabled=busy;
+  syncPhotoControls();
+}
+function showStudentInitials(){
+  const avatar=$("student-avatar");
+  avatar.querySelector("img")?.remove();
+  avatar.setAttribute("aria-hidden","true");
+  $("student-initials").hidden=false;
+}
+async function refreshStudentPhoto(){
+  const path=profile?.photo_path;
+  const updatedAt=profile?.photo_updated_at;
+  if(requestedPhoto?.path===path&&requestedPhoto?.updatedAt===updatedAt)return;
+  const request={path,updatedAt};
+  requestedPhoto=request;
+  if(!path){
+    showStudentInitials();
+    return;
+  }
+  const fallback=()=>{
+    if(requestedPhoto===request)showStudentInitials();
+  };
+  try{
+    const {data,error}=await sb.storage.from("student-photos").createSignedUrl(path,60*60);
+    if(error||!data?.signedUrl){
+      fallback();
+      return;
+    }
+    if(requestedPhoto!==request)return;
+    const url=new URL(data.signedUrl);
+    if(updatedAt)url.searchParams.set("v",updatedAt);
+    const photo=new Image(72,72);
+    photo.onerror=fallback;
+    photo.onload=()=>{
+      if(requestedPhoto!==request)return;
+      const avatar=$("student-avatar");
+      photo.alt=`รูปของ ${student.name}`;
+      avatar.querySelector("img")?.remove();
+      $("student-initials").hidden=true;
+      avatar.removeAttribute("aria-hidden");
+      avatar.append(photo);
+    };
+    photo.src=url.href;
+  }catch{
+    fallback();
+  }
+}
+async function saveStudentPhotoFields(path){
+  const photoFields={student_id:id,photo_path:path,photo_updated_at:new Date().toISOString()};
+  const {error}=await sb.from("student_profiles").upsert(photoFields,{onConflict:"student_id",defaultToNull:false});
+  if(error)throw error;
+  profile={...profile,...photoFields};
+}
+function studentPhotoWriteError(error,action,storageDone){
+  if(["401","403","42501"].includes(String(error?.status??error?.statusCode??error?.code))){
+    return `ไม่มีสิทธิ์${action}รูปนักเรียนคนนี้ · ติดต่อผู้ดูแลระบบ`;
+  }
+  if(storageDone){
+    return `${action}ไฟล์รูปแล้ว แต่บันทึกประวัติรูปไม่สำเร็จ · ตรวจอินเทอร์เน็ตแล้วกด${action}รูปอีกครั้ง`;
+  }
+  return `${action}รูปไม่สำเร็จ · ตรวจอินเทอร์เน็ตแล้วลองใหม่`;
+}
+const photoDialog=$("photo-dialog");
+$("choose-photo").addEventListener("click",()=>$("photo-file").click());
+$("photo-file").addEventListener("change",async e=>{
+  const file=e.currentTarget.files[0];
+  e.currentTarget.value="";
+  if(!file||!canEdit||photoBusy||$("save").disabled)return;
+  setPhotoBusy(true);
+  $("photo-progress").textContent="กำลังเตรียมรูป…";
+  try{
+    photoDraft=await prepareStudentPhoto(file);
+    $("photo-preview").src=URL.createObjectURL(photoDraft);
+    photoDialog.showModal();
+  }catch(error){
+    toast(error.message,false,true);
+  }finally{
+    $("photo-progress").textContent="";
+    setPhotoBusy(false);
+    if(!photoDialog.open)$("choose-photo").focus();
+  }
+});
+photoDialog.addEventListener("cancel",e=>{
+  if(photoBusy)e.preventDefault();
+});
+photoDialog.addEventListener("close",()=>{
+  const preview=$("photo-preview");
+  URL.revokeObjectURL(preview.src);
+  preview.removeAttribute("src");
+  photoDraft=null;
+  $("choose-photo").focus();
+});
+$("cancel-photo").addEventListener("click",()=>photoDialog.close());
+$("use-photo").addEventListener("click",async ()=>{
+  if(!canEdit||!photoDraft||photoBusy)return;
+  setPhotoBusy(true);
+  photoDialog.setAttribute("closedby","none");
+  $("use-photo").disabled=$("cancel-photo").disabled=true;
+  $("photo-upload-progress").textContent="กำลังอัปโหลด…";
+  let storageDone=false,feedback;
+  try{
+    const path=`${id.toLowerCase()}/photo.jpg`;
+    const {error}=await sb.storage.from("student-photos").upload(path,photoDraft,{
+      upsert:true,contentType:"image/jpeg",cacheControl:"3600"
+    });
+    if(error)throw error;
+    storageDone=true;
+    await saveStudentPhotoFields(path);
+    void refreshStudentPhoto();
+    feedback="บันทึกรูปแล้ว";
+  }catch(error){
+    feedback=studentPhotoWriteError(error,"เปลี่ยน",storageDone);
+  }finally{
+    $("photo-upload-progress").textContent="";
+    $("use-photo").disabled=$("cancel-photo").disabled=false;
+    photoDialog.removeAttribute("closedby");
+    setPhotoBusy(false);
+    photoDialog.close();
+  }
+  toast(feedback,feedback==="บันทึกรูปแล้ว",true);
+});
+$("delete-photo").addEventListener("click",async ()=>{
+  const path=profile?.photo_path;
+  if(!isAdmin||!path||photoBusy||$("save").disabled)return;
+  if(!await window.crsAskConfirm({
+    title:`ลบรูปของ ${student.name}?`,
+    message:"รูปนักเรียน 1 รูปจะถูกลบและกู้คืนไม่ได้",
+    okLabel:"ลบรูป"
+  }))return;
+  if(photoBusy||$("save").disabled||path!==profile?.photo_path)return;
+  setPhotoBusy(true);
+  $("photo-progress").textContent="กำลังลบรูป…";
+  let storageDone=false;
+  try{
+    const {error}=await sb.storage.from("student-photos").remove([path]);
+    if(error)throw error;
+    storageDone=true;
+    // ตัดผลคำขอรูปเดิมที่อาจยังโหลดอยู่หลังลบไฟล์แล้ว
+    requestedPhoto={path,updatedAt:profile.photo_updated_at};
+    showStudentInitials();
+    await saveStudentPhotoFields(null);
+    void refreshStudentPhoto();
+    toast("ลบรูปแล้ว",true,true);
+  }catch(error){
+    toast(studentPhotoWriteError(error,"ลบ",storageDone),false,true);
+  }finally{
+    $("photo-progress").textContent="";
+    setPhotoBusy(false);
+    $(profile?.photo_path?"delete-photo":"choose-photo").focus();
+  }
+});
 async function loadPrivate(){
   const [pr,
     gu]=await Promise.all([sb.from("student_profiles").select("*").eq("student_id",id).maybeSingle(),
@@ -899,6 +1143,8 @@ async function loadPrivate(){
       row.name]));
   }
   renderForm();
+  syncPhotoControls();
+  void refreshStudentPhoto();
 }
 const session=await requireAuth();
 if(session){
@@ -921,7 +1167,12 @@ if(session){
     if(!view.data){
       $("state").textContent="คุณไม่มีสิทธิ์ดูประวัตินักเรียนคนนี้";
     }else{
-      isAcademic=await checkDepartment("วิชาการ");
+      const [academic,userProfile]=await Promise.all([
+        checkDepartment("วิชาการ"),
+        canEdit?getProfile(session.user.id).catch(()=>null):null
+      ]);
+      isAcademic=academic;
+      isAdmin=userProfile?.role==="admin";
       const st=await sb.from("students").select("id,student_no,prefix,first_name,last_name,name,grade_level,classroom,status,student_type").eq("id",id).maybeSingle();
       if(st.error)throw st.error;
       if(!st.data)throw new Error("ไม่พบนักเรียน");
@@ -956,7 +1207,7 @@ window.addEventListener("beforeunload",e=>{
 });
 $("profile-form").addEventListener("submit",async e=>{
   e.preventDefault();
-  if(!canEdit)return;
+  if(!canEdit||photoBusy||$("save").disabled)return;
   const defs=Object.values(fields).flat();
   if(invalid(defs)||isAcademic&&invalid([["citizen_id",
       null,
@@ -999,6 +1250,7 @@ $("profile-form").addEventListener("submit",async e=>{
   if(data.cur_same_as_reg)for(const [name] of fields.address.filter(x=>x[0].startsWith("cur_")&&x[0]!=="cur_same_as_reg"))data[name]=null;
   const btn=$("save");
   btn.disabled=true;
+  syncPhotoControls();
   btn.textContent="กำลังบันทึก…";
   setSaveStatus("loading");
   try{
@@ -1034,6 +1286,7 @@ $("profile-form").addEventListener("submit",async e=>{
     toast(error.code==="23505"?"เลขนี้มีนักเรียนคนอื่นใช้แล้ว":"บันทึกไม่สำเร็จ: "+error.message+" · ลองใหม่",false);
   }finally{
     btn.disabled=false;
+    syncPhotoControls();
     btn.textContent="บันทึกประวัติ";
     setSaveStatus(dirty?"dirty":"saved");
   }
