@@ -233,14 +233,14 @@ function syncFinanceKpiTones() {
         {
           label: "ลงคะแนน",
           items: [
-            ["attendance.html", "เช็คชื่อระดับพื้นฐาน"],
-            ["entry.html", "กรอกคะแนนระดับพื้นฐาน"],
-            ["kg-entry.html", "กรอกพัฒนาการระดับอนุบาล", { kgEntry: true }],
-            ["grade-edit-requests.html", "คำขอแก้คะแนนหลังอนุมัติผล"],
-            ["competency-entry.html", "กรอกสมรรถนะจากกิจกรรม/กิจวัตร"],
-            ["theme-works.html", "ส่งผลงานตามธีม"],
+            ["attendance.html", "เช็คชื่อ"],
+            ["entry.html", "กรอกคะแนน"],
+            ["kg-entry.html", "พัฒนาการอนุบาล", { kgEntry: true }],
+            ["grade-edit-requests.html", "ขอแก้คะแนน"],
+            ["competency-entry.html", "กรอกสมรรถนะ"],
+            ["theme-works.html", "ผลงานตามธีม"],
             ["lesson-plans.html", "แผนการสอนของฉัน"],
-            ["traits.html", "ประเมินคุณลักษณะอันพึงประสงค์"]
+            ["traits.html", "คุณลักษณะฯ"]
           ]
         },
         {
@@ -249,18 +249,18 @@ function syncFinanceKpiTones() {
             ["student-registry.html", "ระเบียนนักเรียน"],
             ["students.html", "รายชื่อนักเรียน"],
             ["rollover.html", "ขึ้นปีใหม่"],
-            ["transfer-results.html", "โอนผลนักเรียนย้ายเข้า"]
+            ["transfer-results.html", "โอนผลย้ายเข้า"]
           ]
         },
         {
           label: "กำหนดค่า",
           items: [
             ["manage.html", "จัดการโครงสร้าง"],
-            ["competency-manage.html", "กำหนดกิจกรรม/กิจวัตร"],
-            ["competency-core.html", "กำหนดสมรรถนะหลัก"],
-            ["academic-settings.html", "ตั้งค่างานวิชาการ"],
+            ["competency-manage.html", "กิจกรรม/กิจวัตร"],
+            ["competency-core.html", "สมรรถนะหลัก"],
+            ["academic-settings.html", "ตั้งค่าวิชาการ"],
             ["timetable-import.html", "นำเข้าตารางสอน"],
-            ["special-results.html", "สุ่มผลนักเรียนพิเศษ"]
+            ["special-results.html", "ผลนักเรียนพิเศษ"]
           ]
         },
         {
@@ -270,10 +270,10 @@ function syncFinanceKpiTones() {
             ["summary.html", "สรุปผลการเรียน"],
             ["warning.html", "เฝ้าระวัง มส."],
             ["remark-report.html", "นักเรียนติด ร."],
-            ["exam-close-report.html", "ยังไม่ปิดคะแนนสอบ"],
+            ["exam-close-report.html", "ค้างปิดคะแนนสอบ"],
             ["retention.html", "เรียนซ้ำชั้น"],
             ["lesson-logs.html", "บันทึกหลังสอน"],
-            ["kg-book.html", "พิมพ์สมุดรายงานอนุบาล", { kgBook: true }]
+            ["kg-book.html", "สมุดรายงานอนุบาล", { kgBook: true }]
           ]
         },
         {
@@ -282,9 +282,9 @@ function syncFinanceKpiTones() {
             ["calendar.html", "ปฏิทินปฏิบัติงาน"],
             ["projects.html", "โครงการ/กิจกรรม"],
             ["okr.html", "OKR ของโรงเรียน"],
-            ["project-approval.html", "อนุมัติโครงการ/กิจกรรม"],
-            ["project-report.html", "รายงานโครงการ/กิจกรรม"],
-            ["makeup-approval.html", "อนุมัติคำขอสอนชด"],
+            ["project-approval.html", "อนุมัติโครงการ"],
+            ["project-report.html", "รายงานโครงการ"],
+            ["makeup-approval.html", "อนุมัติสอนชดเชย"],
             ["timetable-swaps.html", "อนุมัติสลับคาบ"],
             ["lesson-plan-review.html", "ตรวจแผนการสอน"]
           ]
