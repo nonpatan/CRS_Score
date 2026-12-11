@@ -479,8 +479,8 @@ function syncFinanceKpiTones() {
           label: "บันทึก",
           items: [
             ["leave.html", "บันทึกการลา"],
-            ["field-duty.html", "บันทึกออกปฏิบัติหน้าที่"],
-            ["late-permission.html", "บันทึกคำขอเข้าสาย"],
+            ["field-duty.html", "ออกปฏิบัติหน้าที่"],
+            ["late-permission.html", "ขอเข้าสาย"],
             ["coverage.html", "จัดคนแทนประจำวัน"]
           ]
         },
@@ -489,7 +489,7 @@ function syncFinanceKpiTones() {
           items: [
             ["staff.html", "ทะเบียนบุคลากร"],
             ["duty.html", "ตารางเวร"],
-            ["hr-settings.html", "ตั้งค่างานบุคคล"]
+            ["hr-settings.html", "ตั้งค่าบุคคล"]
           ]
         },
         {
@@ -498,7 +498,7 @@ function syncFinanceKpiTones() {
             ["teaching-gap.html", "คาบที่ครูไม่ได้สอน"],
             ["work-summary.html", "สรุปเวลาทำงาน"],
             ["duty-board.html", "ตารางเวรของทุกคน"],
-            ["my-work.html", "ข้อมูลการทำงานของฉัน"]
+            ["my-work.html", "การทำงานของฉัน"]
           ]
         },
         {
@@ -607,8 +607,8 @@ function syncFinanceKpiTones() {
         {
           label: "งานอนามัย",
           items: [
-            ["kg-growth.html", "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)", { kgHealth: "growth" }],
-            ["kg-health.html", "บริการสุขภาพ (อนุบาล–ประถม)", { kgHealth: "health" }]
+            ["kg-growth.html", "น้ำหนัก/ส่วนสูง", { kgHealth: "growth" }],
+            ["kg-health.html", "บริการสุขภาพ", { kgHealth: "health" }]
           ]
         },
         {
@@ -621,8 +621,8 @@ function syncFinanceKpiTones() {
         {
           label: "รายงาน",
           items: [
-            ["homeroom-audit.html", "รายงานการเช็คชื่อประจำชั้น"],
-            ["absence-follow.html", "นักเรียนขาดเรียนติดต่อกัน"],
+            ["homeroom-audit.html", "รายงานเช็คชื่อ"],
+            ["absence-follow.html", "ขาดเรียนติดต่อกัน"],
             ["sdq-report.html", "รายงาน SDQ"],
             ["home-visit-report.html", "รายงานเยี่ยมบ้าน"]
           ]
@@ -691,7 +691,7 @@ function syncFinanceKpiTones() {
             ["savings-remit.html", "รับเงินส่งจากครู"],
             ["transport-remit.html", "รับเงินค่ารถจากครู"],
             ["fee-assign.html", "ตั้งหนี้นักเรียน"],
-            ["fee-payment.html", "รับเงินค่าใช้จ่ายนักเรียน"],
+            ["fee-payment.html", "รับเงินค่าใช้จ่าย"],
             ["special-orders.html", "สั่งพิเศษ"],
             ["scholarship-grant.html", "บันทึกทุนการศึกษา"]
           ]
@@ -712,7 +712,7 @@ function syncFinanceKpiTones() {
           items: [
             ["savings-report.html", "รายงานออมทรัพย์"],
             ["transport-report.html", "รายงานค่ารถ"],
-            ["fee-report.html", "รายงานค่าใช้จ่ายนักเรียน"],
+            ["fee-report.html", "รายงานค่าใช้จ่าย"],
             ["fee-profit.html", "รายงานกำไรสินค้า"],
             ["scholarship-report.html", "รายงานทุนการศึกษา"]
           ]
