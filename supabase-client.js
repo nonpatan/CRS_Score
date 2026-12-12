@@ -8086,6 +8086,99 @@ export async function loadEvalWorkFacts(assignmentId) {
   return data;
 }
 
+// ---------- ผลงานนักเรียน ----------
+export const COMPETITION_LEVELS = ["โรงเรียน", "เขตพื้นที่", "จังหวัด", "ภาค", "ประเทศ", "นานาชาติ"];
+export const COMPETITION_MEDALS = ["ทอง", "เงิน", "ทองแดง", "เข้าร่วม"];
+
+export function competitionResultLabel(row) {
+  const medal = COMPETITION_MEDALS.includes(row.medal)
+    ? (row.medal === "เข้าร่วม" ? row.medal : `เหรียญ${row.medal}`) : "";
+  const rank = Number(row.rank_no);
+  const namedRanks = ["", "ชนะเลิศ", "รองชนะเลิศอันดับ 1", "รองชนะเลิศอันดับ 2"];
+  const rankLabel = Number.isInteger(rank) && rank > 0 ? namedRanks[rank] || `ลำดับที่ ${rank}` : "";
+  return [medal, rankLabel].filter(Boolean).join(" · ");
+}
+
+export function competitionEvidenceUrl(value) {
+  const url = String(value ?? "").trim();
+  if (!/^https?:\/\//i.test(url)) return "";
+  try {
+    return new URL(url).href;
+  } catch {
+    return "";
+  }
+}
+
+export function summarizeCompetitionAwards(rows) {
+  const medals = { ทอง:0, เงิน:0, ทองแดง:0 };
+  const students = new Set();
+  for (const row of rows) {
+    if (Object.hasOwn(medals, row.medal)) medals[row.medal]++;
+    for (const student of row.competition_award_students || []) students.add(student.student_id);
+  }
+  return { count:rows.length, medals, studentCount:students.size };
+}
+
+export function groupCompetitionAwards(rows) {
+  const groups = new Map();
+  for (const row of [...rows].sort((a, b) => b.comp_date.localeCompare(a.comp_date) ||
+    a.activity_name.localeCompare(b.activity_name, "th"))) {
+    const key = JSON.stringify([row.event_name, row.level]);
+    if (!groups.has(key)) groups.set(key, { event:row.event_name, level:row.level, startDate:row.comp_date, rows:[] });
+    const group = groups.get(key);
+    group.startDate = row.comp_date;
+    group.rows.push(row);
+  }
+  return [...groups.values()].sort((a, b) => b.startDate.localeCompare(a.startDate));
+}
+
+export function isMyCompetitionAward(row, userId, staffId) {
+  return Boolean((userId && row.created_by === userId) ||
+    (staffId && row.competition_award_coaches?.some(coach => coach.staff_id === staffId)));
+}
+
+export function filterCompetitionAwards(rows, { mine, status, userId, staffId }) {
+  return rows.filter(row => (!mine || isMyCompetitionAward(row, userId, staffId)) &&
+    (status === "all" || Boolean(row.verified_at) === (status === "verified")));
+}
+
+export function competitionAwardPayload(fields, years) {
+  const keys = ["event_name", "organizer", "level", "comp_date", "activity_name", "learning_area",
+    "medal", "rank_no", "score", "evidence_url", "note", "field_duty_id"];
+  const award = Object.fromEntries(keys.map(key => [key, String(fields[key] ?? "").trim()]));
+  award.year = award.comp_date ? academicYearOf(award.comp_date, years) || "" : "";
+  award.is_representative = Boolean(fields.is_representative);
+  return award;
+}
+
+export function validateCompetitionAward(award, studentIds, coachIds) {
+  const errors = {};
+  if (!award.event_name) errors.event_name = "กรอกชื่องาน";
+  if (!COMPETITION_LEVELS.includes(award.level)) errors.level = "เลือกระดับการแข่งขัน";
+  if (!award.comp_date || !award.year) errors.comp_date = award.comp_date
+    ? "วันที่แข่งอยู่นอกปีการศึกษาที่กำหนด" : "เลือกวันที่แข่ง";
+  if (!award.activity_name) errors.activity_name = "กรอกชื่อรายการแข่งขัน";
+  if ((!award.medal && !award.rank_no) || (award.medal && !COMPETITION_MEDALS.includes(award.medal))) {
+    errors.medal = "เลือกเหรียญหรือกรอกลำดับที่อย่างน้อย 1 อย่าง";
+  }
+  if (award.rank_no && (!/^\d+$/.test(award.rank_no) || Number(award.rank_no) < 1 || Number(award.rank_no) > 2147483647)) {
+    errors.rank_no = "กรอกลำดับที่เป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป";
+  }
+  if (award.score && (!Number.isFinite(Number(award.score)) || Number(award.score) < 0)) {
+    errors.score = "กรอกคะแนนเป็นตัวเลขตั้งแต่ 0 ขึ้นไป";
+  }
+  if (!studentIds.length) errors.students = "เลือกนักเรียนอย่างน้อย 1 คน";
+  if (!coachIds.length) errors.coaches = "เลือกครูผู้ฝึกสอนอย่างน้อย 1 คน";
+  if (!competitionEvidenceUrl(award.evidence_url)) errors.evidence_url = "กรอกลิงก์หลักฐานที่ขึ้นต้นด้วย http:// หรือ https://";
+  return errors;
+}
+
+// ตาราง staff เปิดข้อมูลเต็มให้ฝ่ายบุคคลและเจ้าของแถว รายชื่อครูที่ยังทำงานอ่านผ่านตัวเลือกกลาง
+export async function competitionCoachDirectory(awards, load = listStaffPicker) {
+  if (!awards.some(row => row.competition_award_coaches?.some(coach => !coach.staff?.full_name))) return [];
+  return load();
+}
+
 export function buildEvalWorkFacts(loaded) {
   const raw = loaded || {};
   const from = raw.round?.period_from || "";
@@ -8220,6 +8313,19 @@ export function buildEvalWorkFacts(loaded) {
         const dateText = project.start_date ? `${date(project.start_date)}${project.end_date && project.end_date !== project.start_date ? "–" + date(project.end_date) : ""}` : "ไม่ระบุวันจัด";
         return `${name} — ${project.status || "ไม่ระบุสถานะ"} · ${dateText}${projectTime(project) ? " · " + projectTime(project) : ""}${project.own === false ? ` · ลงโดย ${project.responsible_name || "ครูคนอื่น"}` : ""}`;
       })) } : { na:true }) });
+    if (Array.isArray(raw.competition_awards)) {
+      const awards = raw.competition_awards;
+      const { medals } = summarizeCompetitionAwards(awards);
+      const pending = awards.filter(award => !award.verified).length;
+      const context = Object.entries(medals).filter(([, count]) => count).map(([medal, count]) => `${medal} ${count}`);
+      if (pending) context.push(`ยังไม่ตรวจ ${pending}`);
+      add("academic", { label:"ผลงานนักเรียนที่ฝึกสอน", value:`${awards.length} รายการ`,
+        ...(context.length ? { context:context.join(" · ") } : {}),
+        ...(awards.length ? { details:detail(`ดูรายการ ${awards.length} รายการ`, awards.map(award => ({
+          text:[date(award.comp_date), award.activity_name, competitionResultLabel(award), `นักเรียน ${award.student_count} คน`].filter(Boolean).join(" · "),
+          evidenceUrl:competitionEvidenceUrl(award.evidence_url)
+        }))) } : {}) });
+    }
     // ข้อมูลประกอบเพิ่ม 2026-11-11: สมรรถนะใช้ช่องคะแนนจาก RPC ไม่คำนวณคะแนนประเมินซ้ำ
     if (!dueTerms.length) add("academic", { label:"ประเมินสมรรถนะ", value:"ยังไม่ถึงสิ้นภาคในช่วงรอบ", na:true });
     for (const term of dueTerms) {

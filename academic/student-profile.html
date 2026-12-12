@@ -99,6 +99,9 @@ h2 {
 .sec-head { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); background:var(--teal-soft) }
 .sec-head h3 { font-size:18px; margin:0; flex:1 }
 .sec-body { padding:16px 20px 20px }
+.profile-awards-list { margin:0; padding:0; list-style:none; overflow-wrap:anywhere }
+.profile-awards-list li + li { border-top:1px solid var(--line); margin-top:8px; padding-top:12px }
+.profile-awards-list a { display:inline-flex; align-items:center; min-height:44px; margin-right:8px; color:var(--teal) }
 .section-status {
   font-size:13px;
   font-weight:500;
@@ -349,7 +352,7 @@ button:disabled {
 <header>
 <h1>ประวัตินักเรียน</h1>
 <nav class="nav"><a href="student-registry.html">ระเบียนนักเรียน</a><a href="students.html">รายชื่อนักเรียน</a><a href="#" id="btn-signout">ออกจากระบบ</a>
-</nav><script src="../app-shell.js?v=20261211-2"></script>
+</nav><script src="../app-shell.js?v=20261212-1"></script>
 </header>
 <main class="academic-content">
 <div id="state" class="card" role="status">กำลังตรวจสิทธิ์…</div>
@@ -389,6 +392,10 @@ button:disabled {
     </section>
     <section class="sec" id="s-address" aria-labelledby="h-address"><div class="sec-head"><h3 id="h-address">ที่อยู่</h3><span class="section-status" data-section="address"></span></div><div class="sec-body"><fieldset><legend>ตามทะเบียนบ้าน</legend><div id="reg-fields" class="fields"></div></fieldset><fieldset><legend>ที่อยู่ปัจจุบัน</legend><div id="cur-fields" class="fields"></div></fieldset><fieldset><legend>การเดินทาง</legend><div id="travel-fields" class="fields"></div><a id="map-link" href="#" target="_blank" rel="noopener" hidden>เปิดแผนที่</a></fieldset></div></section>
     <section class="sec" id="s-health" aria-labelledby="h-health"><div class="sec-head"><h3 id="h-health">สุขภาพ</h3><span class="section-status" data-section="health"></span></div><div class="sec-body"><div id="health-fields" class="fields"></div></div></section>
+    <section class="sec" id="s-awards" aria-labelledby="h-awards">
+      <div class="sec-head"><h3 id="h-awards">ผลงาน/รางวัล</h3></div>
+      <div class="sec-body" id="profile-awards" aria-live="polite"><p class="hint">กำลังโหลดผลงาน…</p></div>
+    </section>
     <div id="savebar" class="savebar"><span id="save-status" class="savebar-status" role="status">บันทึกล่าสุดแล้ว</span><button type="submit" id="save" class="primary">บันทึกประวัติ</button></div>
   </div>
 </div>
@@ -449,8 +456,13 @@ import {
   getSetting,
   PRE_SCHOOL_GRADE,
   isTempStudentNo,
-  fetchAllRowsByIds
-} from "../supabase-client.js?v=20261210-2";
+  fetchAllRowsByIds,
+  fetchAllRows,
+  thaiShortDateText,
+  competitionResultLabel,
+  competitionEvidenceUrl,
+  competitionCoachDirectory
+} from "../supabase-client.js?v=20261212-1";
 import {
   STUDENT_PREFIXES,
   normalizeNamePart,
@@ -760,7 +772,8 @@ function renderForm(){
 }
 let sectionObserver=null,navLock=null,navUpdatePending=false;
 function renderSectionNav(){
-  for(const name of ["rail","chipnav"])$(name).innerHTML=REGISTRY_SECTIONS.map(s=>`<a href="#s-${s.key}" data-nav="${s.key}"><span class="nav-num"></span><span class="lbl">${s.label}<small></small></span></a>`).join("")+(name==="rail"?'<div class="rail-foot">ช่องที่มี <span class="req">*</span> นับรวมใน % กรอกครบ</div>':"");
+  const awardLink='<a href="#s-awards" data-nav="awards"><span class="lbl">ผลงาน/รางวัล</span></a>';
+  for(const name of ["rail","chipnav"])$(name).innerHTML=REGISTRY_SECTIONS.map(s=>`<a href="#s-${s.key}" data-nav="${s.key}"><span class="nav-num"></span><span class="lbl">${s.label}<small></small></span></a>`).join("")+awardLink+(name==="rail"?'<div class="rail-foot">ช่องที่มี <span class="req">*</span> นับรวมใน % กรอกครบ</div>':"");
   for(const link of document.querySelectorAll("[data-nav]"))link.addEventListener("click",()=>{
     const key=link.dataset.nav;
     navLock={key,until:performance.now()+700};
@@ -845,7 +858,9 @@ function updateSectionStatus(){
     badge.title=left.length?"ยังขาด: "+left.join(" · "):"";
   }
   for(const link of document.querySelectorAll("[data-nav]")){
-    const left=sections.find(s=>s.key===link.dataset.nav).left;
+    const section=sections.find(s=>s.key===link.dataset.nav);
+    if(!section)continue;
+    const left=section.left;
     link.querySelector(".nav-num").className="nav-num "+(left.length?"todo":"done");
     link.querySelector(".nav-num").textContent=left.length||"✓";
     link.querySelector("small").textContent=left.length?`ยังขาด ${left.length} ข้อ`:"ครบ";
@@ -1146,6 +1161,32 @@ async function loadPrivate(){
   syncPhotoControls();
   void refreshStudentPhoto();
 }
+async function loadStudentAwards(){
+  const box=$("profile-awards");
+  try{
+    const {data,error}=await fetchAllRows(() => sb.from("competition_award_students").select(
+      "award_id,competition_awards(comp_date,event_name,level,activity_name,medal,rank_no,evidence_url,verified_at,"+
+      "competition_award_coaches(staff_id,staff(full_name)))"
+    ).eq("student_id",student.id),"award_id");
+    if(error)throw error;
+    const awards=data.map(link=>link.competition_awards).filter(Boolean).sort((a,b)=>
+      b.comp_date.localeCompare(a.comp_date)||a.activity_name.localeCompare(b.activity_name,"th"));
+    const people=await competitionCoachDirectory(awards).catch(()=>[]);
+    const names=new Map(people.map(person=>[person.id,person.full_name]));
+    box.innerHTML=awards.length?`<ul class="profile-awards-list">${awards.map(award=>{
+      const coaches=award.competition_award_coaches.map(coach=>coach.staff?.full_name||names.get(coach.staff_id)||"ไม่พบชื่อครู");
+      const evidence=competitionEvidenceUrl(award.evidence_url);
+      return `<li><strong>${esc(award.activity_name)}</strong>
+        <div>${esc(thaiShortDateText(award.comp_date))} · ${esc(award.event_name)} (${esc(award.level)}) · ${esc(competitionResultLabel(award))}</div>
+        ${coaches.length?`<div class="hint">ครูผู้ฝึกสอน · ${esc(coaches.join(" · "))}</div>`:""}
+        ${evidence?`<a href="${esc(evidence)}" target="_blank" rel="noopener" aria-label="หลักฐาน (เปิดแท็บใหม่)">หลักฐาน ↗</a>`:""}
+        ${award.verified_at?"":'<span class="badge">ยังไม่ตรวจ</span>'}</li>`;
+    }).join("")}</ul>`:'<p class="hint">ยังไม่มีผลงานในระบบ</p>';
+  }catch{
+    box.innerHTML='<p class="hint">โหลดผลงานไม่สำเร็จ กรุณาลองเปิดประวัติใหม่</p>';
+  }
+}
+
 const session=await requireAuth();
 if(session){
   $("btn-signout").addEventListener("click",e=>{
@@ -1177,6 +1218,7 @@ if(session){
       if(st.error)throw st.error;
       if(!st.data)throw new Error("ไม่พบนักเรียน");
       student=st.data;
+      void loadStudentAwards();
       await loadPrivate();
       $("state").hidden=canEdit;
       if(!canEdit)$("state").textContent="ดูได้อย่างเดียว";

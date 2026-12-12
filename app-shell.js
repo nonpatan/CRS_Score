@@ -281,6 +281,7 @@ function syncFinanceKpiTones() {
           items: [
             ["calendar.html", "ปฏิทินปฏิบัติงาน"],
             ["projects.html", "โครงการ/กิจกรรม"],
+            ["awards.html", "ผลงานนักเรียน"],
             ["okr.html", "OKR ของโรงเรียน"],
             ["project-approval.html", "อนุมัติโครงการ"],
             ["project-report.html", "รายงานโครงการ"],
@@ -308,6 +309,10 @@ function syncFinanceKpiTones() {
           title: "จัดการโครงการและกิจกรรม",
           description: "กรองรายการ ตรวจงบและ OKR แล้วบันทึกรายละเอียดโครงการ",
           steps: ["เลือกปี", "ตรวจภาพรวม", "บันทึก"]
+        },
+        "awards.html": {
+          title: "บันทึกผลการแข่งขันของนักเรียน",
+          steps: ["เลือกปี", "ดูผลงาน", "บันทึกผล"]
         },
         "okr.html": {
           title: "OKR ของโรงเรียน",

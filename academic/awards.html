@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>บันทึกผลการแข่งขันของนักเรียน — CRS MIS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56; --teal-soft:#e1f5ee;
+    --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d; --danger-soft:#fceaea; --amber:#8a5a00; --amber-soft:#fff4df;
+    --dialog-backdrop:rgb(31 42 46 / 55%);
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; font:16px/1.6 Sarabun,sans-serif; color:var(--ink); background:var(--bg); }
+  .wrap { max-width:760px; margin:0 auto; }
+  h1 { margin:4px 0; font-size:23px; }
+  h2 { margin:0; font-size:20px; }
+  h3 { margin:0; font-size:18px; }
+  .card { margin-bottom:16px; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--white); }
+  .toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .filters { display:grid; grid-template-columns:minmax(0,190px) 1fr; align-items:end; gap:12px; }
+  .filters .primary { justify-self:end; width:auto; }
+  .filters .toolbar { grid-column:1 / -1; }
+  .filters .toolbar + .toolbar { padding-top:8px; border-top:1px solid var(--line); }
+  button, .award-link { min-height:44px; padding:8px 12px; border:1px solid transparent; border-radius:8px; font:inherit; font-weight:600; }
+  button { cursor:pointer; }
+  button.primary { color:var(--white); background:var(--teal); }
+  button.ghost { color:var(--teal); background:var(--teal-soft); }
+  button.danger { color:var(--danger); background:var(--danger-soft); }
+  button:disabled { opacity:.6; cursor:default; }
+  button[aria-pressed="true"] { border-color:var(--teal); box-shadow:inset 0 -2px var(--teal); }
+  :where(button,a,input,select,textarea):focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  .award-link { display:inline-flex; align-items:center; color:var(--teal); padding-inline:0; }
+  .summary, .score { font-variant-numeric:tabular-nums; }
+  .summary { margin:0 0 12px; font-weight:600; }
+  .hint, .meta, .empty { color:var(--muted); font-size:14px; }
+  .empty { margin:0; }
+  .meta { margin:3px 0; }
+  .group-head { border-left:3px solid var(--line); padding-left:12px; margin-bottom:12px; }
+  .award-row { padding-block:12px; border-top:1px solid var(--line); overflow-wrap:anywhere; min-width:0; }
+  .award-row:last-child { padding-bottom:0; }
+  .award-row h3 { font-size:16px; }
+  .award-row .toolbar { margin-top:4px; }
+  .badge { display:inline-block; padding:2px 8px; border-radius:8px; background:var(--bg); font-size:14px; font-weight:600; }
+  .badge.verified { background:var(--teal-soft); color:var(--teal); }
+  .badge.pending { background:var(--amber-soft); color:var(--amber); }
+  dialog { width:min(680px, calc(100% - 24px)); max-height:calc(100% - 24px); padding:20px; border:1px solid var(--line);
+    border-radius:12px; color:var(--ink); background:var(--white); overscroll-behavior:contain; }
+  dialog::backdrop { background:var(--dialog-backdrop); }
+  dialog h2 { margin-bottom:6px; }
+  dialog fieldset { margin:0; padding:0; border:0; min-width:0; }
+  dialog legend, label { display:block; font-weight:600; margin-bottom:4px; }
+  .field { min-width:0; margin-bottom:14px; }
+  .row2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; }
+  input:not([type="checkbox"]), select, textarea { width:100%; min-height:44px; border:1px solid var(--line); border-radius:8px;
+    padding:9px 12px; color:var(--ink); background:var(--white); font:inherit; }
+  textarea { resize:vertical; }
+  label.check { display:flex; align-items:center; gap:8px; min-height:44px; }
+  .required, .field-error, .error { color:var(--danger); }
+  .field-error, .field .hint, #form-error { margin:4px 0 0; }
+  .field-error { font-size:14px; }
+  #form-feedback { color:var(--teal); font-weight:600; margin:0 0 8px; }
+  #form-feedback:empty { display:none; }
+  [aria-invalid="true"] { border-color:var(--danger) !important; }
+  .picker-results { max-height:225px; overflow:auto; margin-block:6px; }
+  .picker-results button { display:block; width:100%; margin-bottom:4px; text-align:left; white-space:normal; }
+  .picks { margin-top:6px; }
+  .picks button { overflow-wrap:anywhere; max-width:100%; }
+  .readonly { padding:10px 12px; color:var(--danger); background:var(--danger-soft); border-radius:8px; }
+  .toast { position:sticky; bottom:12px; z-index:2; padding:10px 12px; border-radius:8px; background:var(--teal-soft); color:var(--teal); }
+  .toast.err { background:var(--danger-soft); color:var(--danger); }
+  [hidden] { display:none !important; }
+  @media(max-width:600px) {
+    .row2 { grid-template-columns:1fr; }
+    .filters { grid-template-columns:1fr; }
+    .filters .primary { justify-self:start; }
+    dialog { padding:16px; }
+  }
+  @media(min-width:1600px) {
+    .award-rows { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 16px; }
+  }
+</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>บันทึกผลการแข่งขันของนักเรียน</h1>
+    <nav class="nav" aria-label="เมนูฝ่ายวิชาการ"><a href="#" id="btn-signout">ออกจากระบบ</a></nav>
+    <script src="../app-shell.js?v=20261212-1"></script>
+  </header>
+  <main class="academic-content">
+    <section class="card filters" aria-label="กรองผลงานนักเรียน">
+      <div><label for="award-year">ปีการศึกษา</label><select id="award-year" disabled></select></div>
+      <button class="primary" type="button" id="add-award" disabled>บันทึกผลงาน</button>
+      <div class="toolbar" role="group" aria-label="ขอบเขตรายการ">
+        <button class="ghost" type="button" data-scope="mine" aria-pressed="true">ของฉัน</button>
+        <button class="ghost" type="button" data-scope="school" aria-pressed="false">ทั้งโรงเรียน</button>
+      </div>
+      <div class="toolbar" role="group" aria-label="สถานะการตรวจ">
+        <button class="ghost" type="button" data-status="all" aria-pressed="true">ทั้งหมด</button>
+        <button class="ghost" type="button" data-status="pending" aria-pressed="false">ยังไม่ตรวจ</button>
+        <button class="ghost" type="button" data-status="verified" aria-pressed="false">ตรวจแล้ว</button>
+      </div>
+    </section>
+    <p class="summary" id="award-summary" role="status"></p>
+    <div id="award-list"></div>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </main>
+</div>
+<dialog id="award-dialog" aria-labelledby="form-title">
+  <form id="award-form" novalidate>
+    <h2 id="form-title" tabindex="-1">บันทึกผลงาน</h2>
+    <p id="form-feedback" role="status"></p>
+    <p id="form-error" class="error" role="alert" tabindex="-1" hidden></p>
+    <p id="readonly-note" class="readonly" hidden>ฝ่ายวิชาการตรวจแล้ว แก้ไม่ได้ ติดต่อฝ่ายวิชาการถ้าต้องแก้</p>
+    <p id="required-note" class="hint">ช่องที่มี * ต้องกรอก</p>
+    <fieldset id="award-fields">
+      <div class="row2">
+        <div class="field"><label for="event_name">งาน <span class="required" aria-hidden="true">*</span></label>
+          <input type="text" id="event_name" name="event_name" list="award-events" placeholder="ศิลปหัตถกรรมนักเรียน ครั้งที่ 74" required><datalist id="award-events"></datalist></div>
+        <div class="field"><label for="organizer">ผู้จัด</label><input type="text" id="organizer" name="organizer"></div>
+        <div class="field"><label for="level">ระดับ <span class="required" aria-hidden="true">*</span></label><select id="level" name="level" required></select></div>
+        <div class="field"><label for="comp_date">วันที่แข่ง <span class="required" aria-hidden="true">*</span></label>
+          <input type="date" id="comp_date" name="comp_date" aria-describedby="date-note" required><p class="hint" id="date-note"></p></div>
+        <div class="field"><label for="activity_name">รายการแข่งขัน <span class="required" aria-hidden="true">*</span></label>
+          <input type="text" id="activity_name" name="activity_name" placeholder="การแข่งขันคิดเลขเร็ว ม.1–ม.3" required></div>
+        <div class="field"><label for="learning_area">กลุ่มสาระ</label><select id="learning_area" name="learning_area"></select></div>
+      </div>
+      <fieldset aria-describedby="result-note">
+        <legend>ผล <span class="required" aria-hidden="true">*</span></legend>
+        <p class="hint" id="result-note">เลือกเหรียญหรือกรอกลำดับที่อย่างน้อย 1 อย่าง</p>
+        <div class="row2">
+          <div class="field"><label for="medal">ระดับเหรียญ</label><select id="medal" name="medal" aria-describedby="result-note"></select></div>
+          <div class="field"><label for="rank_no">ลำดับที่</label><input type="number" id="rank_no" name="rank_no" min="1" step="1" aria-describedby="rank-preview">
+            <p class="hint" id="rank-preview" role="status" hidden></p></div>
+          <div class="field"><label for="score">คะแนน</label><input type="number" id="score" name="score" min="0" step="any"></div>
+          <div class="field"><label class="check"><input type="checkbox" name="is_representative" id="is_representative"> ได้เป็นตัวแทนไปแข่งระดับถัดไป</label></div>
+        </div>
+      </fieldset>
+      <div class="row2">
+        <div class="field"><label for="students">นักเรียน <span class="required" aria-hidden="true">*</span></label>
+          <input type="search" id="students" aria-required="true" autocomplete="off" placeholder="ค้นด้วยชื่อหรือเลขประจำตัว" aria-describedby="students-note">
+          <p class="hint" id="students-note" role="status"></p><div class="picker-results" id="students-results"></div><div class="toolbar picks" id="students-picks"></div></div>
+        <div class="field"><label for="coaches">ครูผู้ฝึกสอน <span class="required" aria-hidden="true">*</span></label>
+          <input type="search" id="coaches" aria-required="true" autocomplete="off" placeholder="ค้นชื่อครู" aria-describedby="coaches-note">
+          <p class="hint" id="coaches-note" role="status"></p><div class="picker-results" id="coaches-results"></div><div class="toolbar picks" id="coaches-picks"></div></div>
+      </div>
+      <div class="field"><label for="evidence_url">ลิงก์หลักฐาน <span class="required" aria-hidden="true">*</span></label>
+        <input type="url" id="evidence_url" name="evidence_url" aria-describedby="evidence-note" required>
+        <p class="hint" id="evidence-note">ลิงก์ประกาศผลหรือเกียรติบัตรใน Google Drive</p></div>
+      <div class="field" id="field-duty-field" hidden><label for="field_duty_id">ผูกกับบันทึกออกปฏิบัติหน้าที่</label>
+        <select id="field_duty_id"></select><p class="hint" id="field-duty-text" hidden></p></div>
+      <div class="field"><label for="note">หมายเหตุ</label><textarea id="note" name="note" rows="3"></textarea></div>
+    </fieldset>
+    <div class="toolbar">
+      <button class="primary" id="save-award" type="submit">บันทึก</button>
+      <button class="ghost" id="save-next" type="submit" value="next">บันทึกแล้วกรอกรายการถัดไป</button>
+      <button class="ghost" id="close-form" type="button">ยกเลิก</button>
+    </div>
+  </form>
+</dialog>
+<script type="module">
+import {
+  sb, requireAuth, signOut, getProfile, checkDepartment, myStaffId, getAcademicYears, academicYearOf, bangkokNow, toDateStr,
+  thaiShortDateText, bindDatePickOnly, DATE_PICK_ONLY_NOTE, addDaysStr, getStaffFieldDuties, getStudentPlacements,
+  attendanceRoomLabel, listStaffPicker, fetchAllRows, COMPETITION_LEVELS, COMPETITION_MEDALS,
+  competitionResultLabel, competitionEvidenceUrl, groupCompetitionAwards, summarizeCompetitionAwards,
+  isMyCompetitionAward, filterCompetitionAwards, competitionAwardPayload, validateCompetitionAward, competitionCoachDirectory
+} from "../supabase-client.js?v=20261212-1";
+
+const session = await requireAuth();
+if (session) {
+  const el = id => document.getElementById(id);
+  el("btn-signout").addEventListener("click", event => { event.preventDefault(); signOut(); });
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+  })[char]);
+  const options = (items, placeholder) => '<option value="">' + esc(placeholder) + '</option>' +
+    items.map(({ value, label = value }) => '<option value="' + esc(value) + '">' + esc(label) + '</option>').join("");
+  const list = el("award-list");
+  const dialog = el("award-dialog");
+  const form = el("award-form");
+  const yearSelect = el("award-year");
+  const userId = session.user.id;
+  const today = toDateStr(bangkokNow());
+  let years = [], staffId = null, isAdmin = false, canVerify = false, rows = null, coachesById = new Map();
+  let scope = "mine", status = "all", loadVersion = 0, toastTimer, loadingCoaches, draft = null, busy = false, opener;
+  const rosters = new Map();
+  const areas = ["ภาษาไทย", "คณิตศาสตร์", "วิทยาศาสตร์และเทคโนโลยี", "สังคมศึกษา ศาสนา และวัฒนธรรม", "สุขศึกษาและพลศึกษา",
+    "ศิลปะ", "การงานอาชีพ", "ภาษาต่างประเทศ", "การศึกษาปฐมวัย", "กิจกรรมพัฒนาผู้เรียน", "อิสลามศึกษา", "อื่น ๆ"];
+
+  function toast(message, error = false) {
+    const box = el("toast");
+    clearTimeout(toastTimer);
+    box.hidden = false;
+    box.classList.toggle("err", error);
+    box.textContent = message;
+    toastTimer = setTimeout(() => { box.hidden = true; }, 5000);
+  }
+
+  function coachList() {
+    loadingCoaches ||= listStaffPicker().then(people => {
+      coachesById = new Map(people.map(person => [person.id, person.full_name]));
+      return people;
+    }).catch(error => { loadingCoaches = null; throw error; });
+    return loadingCoaches;
+  }
+
+  function studentLabel(link) {
+    const student = link.students;
+    if (!student) return "ไม่พบชื่อนักเรียน";
+    const room = student.student_year_placements?.[0] || student;
+    return student.name + " (" + attendanceRoomLabel(room.grade_level, room.classroom) + ")";
+  }
+
+  const coachLabel = link => link.staff?.full_name || coachesById.get(link.staff_id) || "ไม่พบชื่อครู";
+  const canEdit = row => canVerify || (!row.verified_at && isMyCompetitionAward(row, userId, staffId));
+
+  function renderRow(row) {
+    const students = row.competition_award_students.map(studentLabel).join(" · ");
+    const coaches = row.competition_award_coaches.map(coachLabel).join(" · ");
+    const evidenceUrl = competitionEvidenceUrl(row.evidence_url);
+    return `<article class="award-row">
+      <h3>${esc(row.activity_name)}</h3>
+      <div class="toolbar"><span class="badge">${esc(competitionResultLabel(row))}</span>
+        ${row.score != null ? `<span class="score">คะแนน ${esc(row.score)}</span>` : ""}
+        <span class="badge ${row.verified_at ? "verified" : "pending"}">${row.verified_at ? "ตรวจแล้ว" : "ยังไม่ตรวจ"}</span></div>
+      <p class="meta">${esc(thaiShortDateText(row.comp_date))}${row.is_representative ? " · ตัวแทนไประดับถัดไป" : ""}</p>
+      <p class="meta">นักเรียน · ${esc(students || "—")}</p><p class="meta">ครูผู้ฝึกสอน · ${esc(coaches || "—")}</p>
+      <div class="toolbar" data-row="${esc(row.id)}">
+        ${evidenceUrl ? `<a class="award-link" href="${esc(evidenceUrl)}" target="_blank" rel="noopener" aria-label="หลักฐาน (เปิดแท็บใหม่)">หลักฐาน ↗</a>` : ""}
+        <button type="button" class="ghost" data-action="open">${canEdit(row) ? "แก้ไข" : "ดูรายละเอียด"}</button>
+        ${canVerify ? `<button type="button" class="ghost" data-action="verify">${row.verified_at ? "ยกเลิกการตรวจ" : "ตรวจแล้ว"}</button>` : ""}
+        ${isAdmin ? '<button type="button" class="danger" data-action="delete">ลบ</button>' : ""}</div>
+    </article>`;
+  }
+
+  function renderList() {
+    for (const button of document.querySelectorAll("[data-scope]")) button.setAttribute("aria-pressed", button.dataset.scope === scope);
+    for (const button of document.querySelectorAll("[data-status]")) button.setAttribute("aria-pressed", button.dataset.status === status);
+    if (!rows) return;
+    const filtered = filterCompetitionAwards(rows, { mine:scope === "mine", status, userId, staffId });
+    const { count, medals, studentCount } = summarizeCompetitionAwards(filtered);
+    el("award-summary").textContent = `${count} รายการ · ทอง ${medals.ทอง} · เงิน ${medals.เงิน} · ทองแดง ${medals.ทองแดง} · นักเรียน ${studentCount} คน`;
+    list.innerHTML = count ? groupCompetitionAwards(filtered).map(group => `<section class="card">
+      <div class="group-head"><h2>${esc(group.event)}</h2><p class="meta">ระดับ${esc(group.level)} · ${esc(thaiShortDateText(group.startDate))}</p></div>
+      <div class="award-rows">${group.rows.map(renderRow).join("")}</div></section>`).join("") :
+      `<div class="card"><p class="empty">${rows.length ? "ไม่พบผลงานตามตัวกรอง" : "ยังไม่มีผลงานในปีการศึกษานี้"}</p>
+      <button type="button" class="ghost" data-action="add">บันทึกผลงาน</button></div>`;
+  }
+
+  async function loadYear() {
+    const year = yearSelect.value;
+    const version = ++loadVersion;
+    rows = null;
+    el("award-summary").textContent = "กำลังโหลดผลงาน…";
+    list.replaceChildren();
+    try {
+      const { data, error } = await fetchAllRows(() => sb.from("competition_awards").select(
+        "*,competition_award_students(student_id,students(name,grade_level,classroom,student_year_placements(year,grade_level,classroom)))," +
+        "competition_award_coaches(staff_id,staff(full_name)),staff_field_duties(start_date,title)"
+      ).eq("year", year).eq("competition_award_students.students.student_year_placements.year", year));
+      if (error) throw error;
+      if (version !== loadVersion) return;
+      await competitionCoachDirectory(data, coachList).catch(() => {});
+      if (version !== loadVersion) return;
+      rows = data;
+      renderList();
+    } catch {
+      if (version !== loadVersion) return;
+      el("award-summary").textContent = "โหลดผลงานไม่สำเร็จ";
+      list.innerHTML = '<button type="button" class="ghost" data-action="retry">ลองใหม่</button>';
+    }
+  }
+
+  function roster(year) {
+    if (!year) return Promise.resolve([]);
+    if (!rosters.has(year)) rosters.set(year, getStudentPlacements(year).then(({ data, error }) => {
+      if (error) throw error;
+      return data.filter(row => row.student).map(row => ({
+        id:row.student_id,
+        label:row.student.name + " (" + attendanceRoomLabel(row.grade_level, row.classroom) + ")",
+        search:row.student.name + " " + row.student.student_no
+      }));
+    }).catch(error => { rosters.delete(year); throw error; }));
+    return rosters.get(year);
+  }
+
+  function renderPicker(kind) {
+    const picker = draft[kind];
+    const input = el(kind);
+    const query = input.value.trim().toLocaleLowerCase("th");
+    const result = el(kind + "-results");
+    const choices = query && !draft.readOnly ? picker.items.filter(item =>
+      !picker.picked.has(item.id) && item.search.toLocaleLowerCase("th").includes(query)) : [];
+    result.innerHTML = choices.slice(0, 20).map(item => `<button type="button" class="ghost" data-picker="${kind}" data-pick="${esc(item.id)}">${esc(item.label)}</button>`).join("");
+    el(kind + "-note").textContent = picker.message || (query && !choices.length ? "ไม่พบชื่อที่ค้นหา" :
+      choices.length > 20 ? "แสดง 20 ชื่อแรก · พิมพ์เพิ่มเพื่อจำกัดผลค้นหา" : "");
+    el(kind + "-picks").innerHTML = [...picker.picked].map(([id, label]) => draft.readOnly
+      ? `<span class="badge">${esc(label)}</span>`
+      : `<button type="button" class="ghost" data-picker="${kind}" data-remove="${esc(id)}" aria-label="เอา ${esc(label)} ออก">${esc(label)} ×</button>`
+    ).join("");
+  }
+
+  async function loadRoster() {
+    const current = draft;
+    const year = el("comp_date").value ? academicYearOf(el("comp_date").value, years) : yearSelect.value;
+    current.students.items = [];
+    current.students.message = "กำลังโหลดรายชื่อนักเรียน…";
+    renderPicker("students");
+    const version = ++current.rosterVersion;
+    try {
+      const items = await roster(year);
+      if (draft !== current || version !== current.rosterVersion) return;
+      current.students.items = items;
+      for (const item of items) if (current.students.picked.has(item.id)) current.students.picked.set(item.id, item.label);
+      current.students.message = year ? "" : "เลือกวันที่แข่งในปีการศึกษาที่กำหนด";
+    } catch {
+      if (draft !== current || version !== current.rosterVersion) return;
+      current.students.message = "โหลดรายชื่อนักเรียนไม่สำเร็จ ลองเปิดฟอร์มใหม่";
+    }
+    renderPicker("students");
+  }
+
+  async function loadCoaches() {
+    const current = draft;
+    current.coaches.message = "กำลังโหลดรายชื่อครู…";
+    renderPicker("coaches");
+    try {
+      const people = await coachList();
+      if (draft !== current) return;
+      current.coaches.items = people.map(person => ({ id:person.id, label:person.full_name, search:person.full_name }));
+      for (const person of people) if (current.coaches.picked.has(person.id)) current.coaches.picked.set(person.id, person.full_name);
+      current.coaches.message = "";
+    } catch {
+      if (draft !== current) return;
+      current.coaches.message = "โหลดรายชื่อครูไม่สำเร็จ ลองเปิดฟอร์มใหม่";
+    }
+    renderPicker("coaches");
+  }
+
+  async function loadDuties() {
+    const current = draft;
+    const date = el("comp_date").value;
+    const field = el("field-duty-field");
+    const select = el("field_duty_id");
+    const hint = el("field-duty-text");
+    const version = ++current.dutyVersion;
+    field.hidden = !current.fieldDutyId;
+    hint.hidden = true;
+    select.hidden = false;
+    select.disabled = true;
+    select.innerHTML = options(current.fieldDutyId ? [{ value:current.fieldDutyId, label:"บันทึกที่ผูกไว้เดิม" }] : [], "ไม่ผูก");
+    select.value = current.fieldDutyId;
+    if (current.readOnly || (current.row && current.row.created_by !== userId)) {
+      select.hidden = true;
+      hint.hidden = !current.fieldDutyId;
+      const duty = current.row?.staff_field_duties;
+      hint.textContent = duty ? thaiShortDateText(duty.start_date) + " · " + duty.title : "ผูกกับบันทึกออกปฏิบัติหน้าที่ไว้แล้ว";
+      return;
+    }
+    if (!staffId || !date) return;
+    try {
+      const duties = await getStaffFieldDuties({ staffId, from:addDaysStr(date, -7), to:addDaysStr(date, 7) });
+      if (draft !== current || version !== current.dutyVersion) return;
+      if (!duties.length && !current.fieldDutyId) return;
+      const items = duties.map(duty => ({ value:duty.id, label:thaiShortDateText(duty.start_date) + " · " + duty.title }));
+      if (current.fieldDutyId && !items.some(item => item.value === current.fieldDutyId)) {
+        items.unshift({ value:current.fieldDutyId, label:"บันทึกที่ผูกไว้เดิม" });
+      }
+      select.innerHTML = options(items, "ไม่ผูก");
+      select.value = current.fieldDutyId;
+      select.disabled = false;
+      field.hidden = false;
+    } catch {
+      if (draft !== current || version !== current.dutyVersion) return;
+      field.hidden = false;
+      hint.hidden = false;
+      hint.textContent = "โหลดบันทึกออกปฏิบัติหน้าที่ไม่สำเร็จ";
+    }
+  }
+
+  function rankPreview() {
+    const preview = el("rank-preview");
+    const label = competitionResultLabel({ rank_no:el("rank_no").value });
+    preview.hidden = !label;
+    preview.textContent = label ? "= " + label : "";
+  }
+
+  function resetErrors() {
+    el("form-error").hidden = true;
+    for (const message of form.querySelectorAll(".field-error")) {
+      const input = el(message.dataset.field);
+      input.removeAttribute("aria-invalid");
+      const descriptions = input.getAttribute("aria-describedby").split(" ").filter(id => id !== message.id);
+      if (descriptions.length) input.setAttribute("aria-describedby", descriptions.join(" "));
+      else input.removeAttribute("aria-describedby");
+      message.remove();
+    }
+  }
+
+  function setFields() {
+    resetErrors();
+    form.reset();
+    const row = draft.row;
+    const values = row || draft.carry || { comp_date:academicYearOf(today, years) === yearSelect.value ? today : "" };
+    for (const control of form.elements) {
+      if (!control.name) continue;
+      if (control.type === "checkbox") control.checked = Boolean(values[control.name]);
+      else control.value = values[control.name] ?? "";
+    }
+    rankPreview();
+    el("form-title").textContent = draft.readOnly ? "รายละเอียดผลงาน" : row ? "แก้ไขผลงาน" : "บันทึกผลงาน";
+    el("readonly-note").hidden = !(draft.readOnly && row.verified_at);
+    el("required-note").hidden = draft.readOnly;
+    el("award-fields").disabled = draft.readOnly;
+    el("save-award").hidden = el("save-next").hidden = draft.readOnly;
+    el("close-form").textContent = draft.readOnly ? "ปิด" : "ยกเลิก";
+    el("award-events").innerHTML = [...new Set((rows || []).map(item => item.event_name))].map(name => `<option value="${esc(name)}"></option>`).join("");
+    renderPicker("students");
+    renderPicker("coaches");
+    if (!draft.readOnly) {
+      void loadRoster();
+      void loadCoaches();
+    }
+    void loadDuties();
+  }
+
+  function makeDraft(row, carry = null, retainedCoaches = null) {
+    return {
+      row, carry, readOnly:Boolean(row && !canEdit(row)), rosterVersion:0, dutyVersion:0, fieldDutyId:row?.field_duty_id || "",
+      students:{ items:[], picked:new Map((row?.competition_award_students || []).map(link => [link.student_id, studentLabel(link)])), message:"" },
+      coaches:{ items:[], picked:retainedCoaches || new Map(row
+        ? row.competition_award_coaches.map(link => [link.staff_id, coachLabel(link)])
+        : staffId ? [[staffId, coachesById.get(staffId) || "ตัวฉัน"]] : []), message:"" }
+    };
+  }
+
+  function openForm(row = null, trigger = document.activeElement) {
+    if (dialog.open || busy) return;
+    opener = trigger;
+    draft = makeDraft(row);
+    setFields();
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    el(draft.readOnly ? "form-title" : "event_name").focus();
+  }
+
+  function formError(message, focus = el("form-error")) {
+    const box = el("form-error");
+    box.textContent = message;
+    box.hidden = false;
+    focus.focus();
+  }
+
+  function showFieldErrors(errors) {
+    for (const [id, message] of Object.entries(errors)) {
+      const input = el(id);
+      const errorId = id + "-error";
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", [input.getAttribute("aria-describedby"), errorId].filter(Boolean).join(" "));
+      input.insertAdjacentHTML("afterend", `<p class="field-error" id="${errorId}" data-field="${id}">${esc(message)}</p>`);
+    }
+    formError("กรุณาตรวจช่องที่มีข้อความแจ้งเตือน", el(Object.keys(errors)[0]));
+  }
+
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || !draft || draft.readOnly) return;
+    resetErrors();
+    el("form-feedback").textContent = "";
+    const fields = Object.fromEntries(new FormData(form));
+    fields.field_duty_id = draft.fieldDutyId;
+    const award = competitionAwardPayload(fields, years);
+    const studentIds = [...draft.students.picked.keys()];
+    const coachIds = [...draft.coaches.picked.keys()];
+    const errors = validateCompetitionAward(award, studentIds, coachIds);
+    if (el("rank_no").validity.badInput) errors.rank_no = "กรอกลำดับที่เป็นจำนวนเต็มตั้งแต่ 1 ขึ้นไป";
+    if (el("score").validity.badInput) errors.score = "กรอกคะแนนเป็นตัวเลขตั้งแต่ 0 ขึ้นไป";
+    if (Object.keys(errors).length) return showFieldErrors(errors);
+    const next = event.submitter?.value === "next";
+    busy = true;
+    el("award-fields").disabled = true;
+    for (const id of ["save-award", "save-next", "close-form"]) el(id).disabled = true;
+    el("save-award").textContent = "กำลังบันทึก…";
+    try {
+      const { error } = await sb.rpc("save_competition_award", {
+        p_id:draft.row?.id || null, p_award:award, p_student_ids:studentIds, p_coach_ids:coachIds
+      });
+      if (error) throw error;
+      const message = "บันทึกผลงานแล้ว";
+      if (next) {
+        const { event_name, organizer, level, comp_date, evidence_url } = award;
+        draft = makeDraft(null, { event_name, organizer, level, comp_date, evidence_url }, draft.coaches.picked);
+        setFields();
+        el("activity_name").focus();
+        // toast ด้านนอกอยู่ใต้ modal จึงประกาศผลในฟอร์มที่ยังเปิดอยู่ด้วย
+        el("form-title").textContent = "บันทึกผลงานถัดไป";
+        el("form-feedback").textContent = message;
+      } else {
+        dialog.close();
+        toast(message);
+      }
+      yearSelect.value = award.year;
+      void loadYear();
+    } catch (error) {
+      formError(error.message || "บันทึกผลงานไม่สำเร็จ");
+    } finally {
+      busy = false;
+      el("award-fields").disabled = false;
+      for (const id of ["save-award", "save-next", "close-form"]) el(id).disabled = false;
+      el("save-award").textContent = "บันทึก";
+    }
+  });
+
+  form.addEventListener("click", event => {
+    const button = event.target.closest("[data-picker]");
+    if (!button || !draft || draft.readOnly) return;
+    const kind = button.dataset.picker;
+    const picker = draft[kind];
+    if (button.dataset.remove) picker.picked.delete(button.dataset.remove);
+    else {
+      const item = picker.items.find(item => item.id === button.dataset.pick);
+      if (item) picker.picked.set(item.id, item.label);
+      el(kind).value = "";
+    }
+    renderPicker(kind);
+    el(kind).focus();
+  });
+
+  dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+  dialog.addEventListener("close", () => {
+    draft = null;
+    el("form-feedback").textContent = "";
+    (opener?.isConnected ? opener : el("add-award")).focus();
+  });
+  el("close-form").addEventListener("click", () => dialog.close());
+  el("add-award").addEventListener("click", event => openForm(null, event.currentTarget));
+  el("date-note").textContent = DATE_PICK_ONLY_NOTE;
+  bindDatePickOnly(el("comp_date"));
+  el("comp_date").addEventListener("input", () => { void loadRoster(); void loadDuties(); });
+  el("rank_no").addEventListener("input", rankPreview);
+  el("field_duty_id").addEventListener("change", event => { draft.fieldDutyId = event.target.value; });
+  for (const kind of ["students", "coaches"]) el(kind).addEventListener("input", () => renderPicker(kind));
+  el("level").innerHTML = options(COMPETITION_LEVELS.map(value => ({ value })), "เลือกระดับ");
+  el("medal").innerHTML = options(COMPETITION_MEDALS.map(value => ({ value })), "— ไม่มีเหรียญ —");
+  el("learning_area").innerHTML = options(areas.map(value => ({ value })), "— ไม่ระบุ —");
+  yearSelect.addEventListener("change", loadYear);
+  for (const button of document.querySelectorAll("[data-scope], [data-status]")) button.addEventListener("click", () => {
+    if (button.dataset.scope) scope = button.dataset.scope;
+    else status = button.dataset.status;
+    renderList();
+  });
+
+  async function changeAward(row, action, trigger) {
+    if (busy || (action === "delete" ? !isAdmin : !canVerify)) return;
+    busy = trigger.disabled = true;
+    try {
+      let query;
+      if (action === "delete") {
+        const { studentCount } = summarizeCompetitionAwards([row]);
+        if (!await window.crsAskConfirm({
+          title:"ลบผลงานนักเรียน", message:`ลบ “${row.activity_name}” พร้อมรายชื่อนักเรียน ${studentCount} คน และครูผู้ฝึกสอน ${row.competition_award_coaches.length} คนที่ผูกกับรายการนี้`,
+          okLabel:"ลบผลงาน", requireText:row.activity_name, danger:true
+        })) return;
+        query = sb.from("competition_awards").delete().eq("updated_at", row.updated_at);
+      } else {
+        query = sb.from("competition_awards").update({
+          verified_at:row.verified_at ? null : new Date().toISOString(), verified_by:row.verified_at ? null : userId
+        });
+        query = row.verified_at ? query.eq("verified_at", row.verified_at) : query.is("verified_at", null);
+      }
+      const { data, error } = await query.eq("id", row.id).select("id,verified_at,verified_by,updated_at").maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error("รายการอาจถูกแก้ไขแล้วหรือคุณไม่มีสิทธิ์ กรุณาเปิดหน้าใหม่");
+      if (rows) {
+        rows = action === "delete" ? rows.filter(item => item.id !== row.id) :
+          rows.map(item => item.id === row.id ? { ...item, ...data } : item);
+        renderList();
+      }
+      toast(action === "delete" ? "ลบผลงานแล้ว" : data.verified_at ? "ตรวจผลงานแล้ว" : "ยกเลิกการตรวจแล้ว");
+      if (!trigger.isConnected) (list.querySelector(`[data-row="${CSS.escape(row.id)}"] [data-action="${action}"]`) ||
+        document.querySelector('[data-status][aria-pressed="true"]')).focus();
+    } catch (error) {
+      toast(error.message || "ทำรายการไม่สำเร็จ", true);
+    } finally {
+      busy = trigger.disabled = false;
+      if (trigger.isConnected) trigger.focus();
+    }
+  }
+
+  list.addEventListener("click", event => {
+    const button = event.target.closest("[data-action]");
+    if (!button) return;
+    const action = button.dataset.action;
+    if (action === "retry") return void loadYear();
+    if (action === "add") return openForm(null, button);
+    const row = rows?.find(item => item.id === button.closest("[data-row]")?.dataset.row);
+    if (!row) return;
+    if (action === "open") openForm(row, button);
+    else void changeAward(row, action, button);
+  });
+
+  el("award-summary").textContent = "กำลังโหลดข้อมูล…";
+  try {
+    const [calendar, profile, ownsStaff, academic] = await Promise.all([
+      getAcademicYears(), getProfile(userId), myStaffId(), checkDepartment("วิชาการ")
+    ]);
+    years = calendar.filter(year => year.start_date);
+    if (!years.length) throw new Error("ยังไม่ได้กำหนดปีการศึกษา");
+    staffId = ownsStaff;
+    isAdmin = profile?.role === "admin";
+    canVerify = isAdmin || academic;
+    const params = new URLSearchParams(location.search);
+    scope = params.get("scope") === "mine" || !canVerify ? "mine" : "school";
+    status = params.get("status") === "all" || !canVerify ? "all" : "pending";
+    renderList();
+    yearSelect.innerHTML = [...years].reverse().map(({ year }) => `<option value="${esc(year)}">${esc(year)}</option>`).join("");
+    yearSelect.value = academicYearOf(today, years) || yearSelect.options[0].value;
+    yearSelect.disabled = el("add-award").disabled = false;
+    await loadYear();
+  } catch (error) {
+    el("award-summary").textContent = error.message || "เปิดหน้าผลงานไม่สำเร็จ";
+  }
+}
+</script>
+</body>
+</html>

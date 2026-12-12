@@ -44,6 +44,9 @@
   label { display:block; font-weight:500; margin-bottom:6px; font-size:15px; }
   .field { margin-bottom:14px; } .field:last-child { margin-bottom:0; }
   .field-note { color:var(--muted); font-size:13px; margin-top:4px; }
+  #my-awards-card .section { margin-top:0; }
+  #my-awards-summary { font-variant-numeric:tabular-nums; margin-bottom:4px; }
+  #my-awards-card a { display:inline-flex; align-items:center; min-height:44px; color:var(--teal); }
   .section { font-size:12px; font-weight:600; color:var(--muted);
                    text-transform:uppercase; letter-spacing:.03em; margin:4px 0 10px; }
   .banner { padding:11px 13px; border-radius:10px; font-size:14px; margin-bottom:14px; }
@@ -244,7 +247,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261211-2"></script>
+    <script src="../app-shell.js?v=20261212-1"></script>
   </header>
   <main class="academic-content">
 
@@ -354,6 +357,12 @@
       <div id="my-project-list"><div class="field-note">กำลังโหลด…</div></div>
     </div>
 
+    <section class="card" id="my-awards-card" aria-labelledby="my-awards-title">
+      <h2 class="section" id="my-awards-title">ผลงานนักเรียนที่ฉันฝึกสอน</h2>
+      <p id="my-awards-summary" class="field-note" role="status">กำลังโหลด…</p>
+      <a href="../academic/awards.html?scope=mine&amp;status=all">ดูทั้งหมด</a>
+    </section>
+
     </div>
     <div class="card" id="my-stats-card">
       <div class="section">สถิติการทำงาน</div>
@@ -399,7 +408,8 @@ import { sb, requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess,
          getSetting, getDailyAttendanceCutoff, loadMyHomeroomAuditData, buildHomeroomAudit, CHECK_TIMING_LABEL,
          getStaffFieldDuties, getTrainingReports, createTrainingReport, updateTrainingReport,
          loadMyProjects, projectApprovalBadge, loadMyTeachingGap, ackMakeupRejection,
-         bangkokNow, toDateStr, computeDayStatus, timePeriodFor } from "../supabase-client.js?v=20261210-2";
+         bangkokNow, toDateStr, computeDayStatus, timePeriodFor, fetchAllRows,
+         summarizeCompetitionAwards } from "../supabase-client.js?v=20261212-1";
 import { pdfFileError, driveFileId, readPdfBase64, driveRequest, trashDriveFiles, driveUploadUrl, DRIVE_UPLOAD_ERROR } from "../shared/drive-upload.js?v=20261120-1";
 
 const session = await requireAuth();
@@ -1564,6 +1574,25 @@ if (session) {
       }
     }
 
+    async function renderMyAwards() {
+      const box = el("my-awards-summary");
+      const year = academicYearOf(today, years);
+      if (!year) {
+        box.textContent = "ยังไม่ได้กำหนดปีการศึกษาที่ครอบคลุมวันนี้";
+        return;
+      }
+      try {
+        const { data, error } = await fetchAllRows(() => sb.from("competition_award_coaches")
+          .select("award_id,competition_awards!inner(medal)").eq("staff_id", me.id)
+          .eq("competition_awards.year", year), "award_id");
+        if (error) throw error;
+        const { count, medals } = summarizeCompetitionAwards(data.map(link => link.competition_awards));
+        box.textContent = `${count} รายการ · ทอง ${medals.ทอง} เงิน ${medals.เงิน} ทองแดง ${medals.ทองแดง}`;
+      } catch {
+        box.textContent = "โหลดผลงานนักเรียนไม่สำเร็จ";
+      }
+    }
+
     async function renderMyProjects(loadProjects = loadMyProjects) {
       const box = el("my-project-list");
       try {
@@ -2035,6 +2064,7 @@ if (session) {
     }
 
     el("month").addEventListener("change", renderMonth);
+    void renderMyAwards();
     await renderMyCoverage();
     await loadMyTeachingGapReport();
     await renderMyHomeroomAudit();
