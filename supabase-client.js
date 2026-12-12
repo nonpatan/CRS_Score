@@ -8119,14 +8119,18 @@ export function summarizeCompetitionAwards(rows) {
   return { count:rows.length, medals, studentCount:students.size };
 }
 
-export function groupCompetitionAwards(rows) {
+export function groupCompetitionAwards(rows, events) {
   const groups = new Map();
   for (const row of [...rows].sort((a, b) => b.comp_date.localeCompare(a.comp_date) ||
     a.activity_name.localeCompare(b.activity_name, "th"))) {
-    const key = JSON.stringify([row.event_name, row.level]);
-    if (!groups.has(key)) groups.set(key, { event:row.event_name, level:row.level, startDate:row.comp_date, rows:[] });
+    const key = row.event_id;
+    const event = events.get(key);
+    if (!groups.has(key)) groups.set(key, {
+      event:event?.name ?? row.event_name, level:event?.level ?? row.level,
+      startDate:event?.start_date ?? row.comp_date, endDate:event?.end_date ?? row.comp_date, rows:[]
+    });
     const group = groups.get(key);
-    group.startDate = row.comp_date;
+    if (!event) group.startDate = row.comp_date;
     group.rows.push(row);
   }
   return [...groups.values()].sort((a, b) => b.startDate.localeCompare(a.startDate));
@@ -8142,21 +8146,62 @@ export function filterCompetitionAwards(rows, { mine, status, userId, staffId })
     (status === "all" || Boolean(row.verified_at) === (status === "verified")));
 }
 
-export function competitionAwardPayload(fields, years) {
-  const keys = ["event_name", "organizer", "level", "comp_date", "activity_name", "learning_area",
+export function competitionAwardStatusCounts(scopedRows) {
+  const verified = scopedRows.filter(row => row.verified_at).length;
+  return { all:scopedRows.length, pending:scopedRows.length - verified, verified };
+}
+
+export function competitionEventPayload(fields, years) {
+  const keys = ["name", "organizer", "level", "start_date", "end_date", "results_url", "note"];
+  const event = Object.fromEntries(keys.map(key => [key, String(fields[key] ?? "").trim()]));
+  event.year = thaiDateParts(event.start_date) ? academicYearOf(event.start_date, years) || "" : "";
+  for (const key of ["organizer", "results_url", "note"]) event[key] ||= null;
+  return event;
+}
+
+export function validateCompetitionEvent(event) {
+  const errors = {};
+  if (!event.name) errors.name = "กรอกชื่องาน";
+  if (!COMPETITION_LEVELS.includes(event.level)) errors.level = "เลือกระดับการแข่งขัน";
+  if (!thaiDateParts(event.start_date)) errors.start_date = "เลือกวันเริ่มงาน";
+  else if (!event.year) errors.start_date = "วันเริ่มงานอยู่นอกปีการศึกษาที่กำหนด";
+  if (!thaiDateParts(event.end_date)) errors.end_date = "เลือกวันจบงาน";
+  else if (event.end_date < event.start_date) errors.end_date = "วันจบงานต้องตรงกับหรือหลังวันเริ่มงาน";
+  if (event.results_url && !competitionEvidenceUrl(event.results_url)) {
+    errors.results_url = "กรอกลิงก์ประกาศผลที่ขึ้นต้นด้วย http:// หรือ https://";
+  }
+  return errors;
+}
+
+export function competitionEventRangeText({ start_date, end_date }) {
+  const start = thaiDateParts(start_date);
+  const end = thaiDateParts(end_date);
+  if (!start || !end || start_date === end_date) return thaiShortDateText(start_date);
+  const endText = thaiShortDateText(end_date);
+  if (start.year === end.year) {
+    return (start.month === end.month ? start.day : `${start.day} ${THAI_SHORT_MONTHS[start.month]}`) + "–" + endText;
+  }
+  return thaiShortDateText(start_date) + "–" + endText;
+}
+
+export function competitionAwardPayload(fields, events) {
+  const keys = ["comp_date", "activity_name", "learning_area",
     "medal", "rank_no", "score", "evidence_url", "note", "field_duty_id"];
   const award = Object.fromEntries(keys.map(key => [key, String(fields[key] ?? "").trim()]));
-  award.year = award.comp_date ? academicYearOf(award.comp_date, years) || "" : "";
+  const eventId = String(fields.event_id ?? "").trim();
+  award.event_id = events.has(eventId) ? eventId : "";
   award.is_representative = Boolean(fields.is_representative);
   return award;
 }
 
-export function validateCompetitionAward(award, studentIds, coachIds) {
+export function validateCompetitionAward(award, studentIds, coachIds, events) {
   const errors = {};
-  if (!award.event_name) errors.event_name = "กรอกชื่องาน";
-  if (!COMPETITION_LEVELS.includes(award.level)) errors.level = "เลือกระดับการแข่งขัน";
-  if (!award.comp_date || !award.year) errors.comp_date = award.comp_date
-    ? "วันที่แข่งอยู่นอกปีการศึกษาที่กำหนด" : "เลือกวันที่แข่ง";
+  const event = events.get(award.event_id);
+  if (!event) errors.event_id = "เลือกงานแข่งขัน";
+  if (!thaiDateParts(award.comp_date)) errors.comp_date = "เลือกวันที่แข่ง";
+  else if (event && (award.comp_date < event.start_date || award.comp_date > event.end_date)) {
+    errors.comp_date = `วันแข่งต้องอยู่ระหว่าง ${thaiShortDateText(event.start_date)} ถึง ${thaiShortDateText(event.end_date)}`;
+  }
   if (!award.activity_name) errors.activity_name = "กรอกชื่อรายการแข่งขัน";
   if ((!award.medal && !award.rank_no) || (award.medal && !COMPETITION_MEDALS.includes(award.medal))) {
     errors.medal = "เลือกเหรียญหรือกรอกลำดับที่อย่างน้อย 1 อย่าง";
