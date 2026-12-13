@@ -288,7 +288,7 @@ async function drawStamp(pageSize, box, rows, { image = null, centered = false, 
   let height, lines, lineHeight, imageHeight;
   for (;;) {
     lineHeight = size * 1.55;
-    imageHeight = image ? Math.min(27 * base, size * 2.4) : 0;
+    imageHeight = image ? Math.min(54 * base, size * 4.8) : 0;
     lines = rows.flatMap(row => {
       if (row.image) return [{ image:true }];
       ctx.font = `${row.bold ? 600 : 400} ${size}px Sarabun, sans-serif`;
@@ -312,7 +312,7 @@ async function drawStamp(pageSize, box, rows, { image = null, centered = false, 
   for (const line of lines) {
     if (line.image) {
       if (image) {
-        const ratio = Math.min(textWidth * .55 / image.naturalWidth, imageHeight / image.naturalHeight);
+        const ratio = Math.min(textWidth * .80 / image.naturalWidth, imageHeight / image.naturalHeight);
         const w = image.naturalWidth * ratio, h = image.naturalHeight * ratio;
         ctx.drawImage(image, (width - w) / 2, y + (imageHeight - h) / 2, w, h);
       }
