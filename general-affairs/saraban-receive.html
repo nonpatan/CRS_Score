@@ -92,6 +92,10 @@ dialog h2 + p { margin:8px 0 14px; }
 .skip-link { position:absolute; transform:translateY(-250%); z-index:100; background:var(--white); }
 .skip-link:focus { transform:none; }
 #receive-fields { width:100%; }
+#next-number-heading strong { color:var(--teal); font-size:1.5rem; white-space:nowrap; }
+#set-start,#retry-next-number { margin-top:8px; }
+#start-dialog .warn { margin:8px 0 14px; }
+#save-start { width:auto; }
 #placement .pdf-controls { margin-top:10px; }
 #placement .pdf-paper { cursor:crosshair; }
 #placement .pdf-overlays > .placement-marker {
@@ -121,6 +125,15 @@ summary { cursor:pointer; align-content:center; }
       <fieldset id="receive-fields" disabled>
         <div class="split">
           <div class="stack">
+            <section class="card" aria-labelledby="next-number-heading">
+              <div role="status" aria-atomic="true">
+                <h2 id="next-number-heading" tabindex="-1">เลขรับฉบับถัดไป <strong id="next-number-value"></strong></h2>
+                <p id="next-number-note" class="hint">กำลังโหลดเลขรับฉบับถัดไป…</p>
+                <p id="next-number-audit" class="meta" hidden></p>
+              </div>
+              <button class="ghost" id="set-start" type="button" aria-haspopup="dialog" hidden>ตั้งเลขเริ่มต้น</button>
+              <button class="ghost" id="retry-next-number" type="button" hidden>ลองโหลดเลขรับอีกครั้ง</button>
+            </section>
             <section class="card" id="file-card" aria-labelledby="file-heading">
               <h2 id="file-heading">ไฟล์หนังสือ</h2>
               <div id="file-pick" class="field">
@@ -191,6 +204,25 @@ summary { cursor:pointer; align-content:center; }
       <button class="ghost" id="retry-queue" type="button" hidden>ลองโหลดรายการอีกครั้ง</button>
       <div id="waiting-list"></div>
     </section>
+    <dialog id="start-dialog" class="overlay modal" aria-labelledby="start-title">
+      <form novalidate>
+        <h2 id="start-title">ตั้งเลขรับเริ่มต้น</h2>
+        <div class="field">
+          <label for="start-number">เลขรับฉบับแรกในระบบ</label>
+          <input id="start-number" type="text" inputmode="numeric" required autofocus aria-describedby="start-help start-error">
+          <p id="start-help" class="hint"></p>
+          <p id="start-error" class="error" role="alert" hidden></p>
+        </div>
+        <div role="status" aria-atomic="true">
+          <p id="start-preview" hidden>ฉบับแรกที่ลงรับในระบบจะได้เลข <strong id="start-preview-number"></strong></p>
+        </div>
+        <p class="warn">ลงรับฉบับแรกแล้วเปลี่ยนไม่ได้</p>
+        <div class="actions">
+          <button id="dismiss-start" type="button" class="ghost">กลับ</button>
+          <button id="save-start" type="submit" class="primary">ยืนยันตั้งเลข</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="cancel-dialog" class="overlay modal" aria-labelledby="cancel-title">
   <form novalidate>
     <h2 id="cancel-title">ยกเลิกหนังสือรับ</h2>
@@ -235,6 +267,12 @@ if (session) {
     const progress = el("save-status");
     const saveError = el("save-error");
     const queue = el("waiting-list");
+    const setStart = el("set-start");
+    const retryNumber = el("retry-next-number");
+    const startDialog = el("start-dialog");
+    const startInput = el("start-number");
+    const saveStart = el("save-start");
+    const dismissStart = el("dismiss-start");
     const viewer = pdfViewer(el("placement"));
     const toast = makeToast(el("toast"));
     const editable = ["doc_no", "doc_date", "from_text", "to_text", "subject", "speed", "due_date", "defect_note", "remark"];
@@ -246,8 +284,106 @@ if (session) {
     let reading = 0;
     let busy = false;
     let rows = [];
+    let nextNumber = null, nextNumberRequest = 0, startYear;
     const saveLabel = () => editing ? "บันทึกรายละเอียด" : "ลงรับ · ออกเลขรับ · ส่งถึง ผอ.";
     const showSaveError = (message = "") => { saveError.textContent = message; saveError.hidden = !message; };
+    const startError = "ใส่เลขรับเริ่มต้นเป็นจำนวนเต็ม 1 ถึง 999999";
+
+    async function loadNextNumber() {
+      const current = ++nextNumberRequest;
+      const note = el("next-number-note");
+      const value = el("next-number-value");
+      const audit = el("next-number-audit");
+      retryNumber.disabled = true;
+      if (!nextNumber) note.textContent = "กำลังโหลดเลขรับฉบับถัดไป…";
+      try {
+        const [row] = valueOf(await sb.rpc("saraban_next_no"));
+        if (current !== nextNumberRequest) return;
+        if (!row) throw new Error("ไม่พบเลขรับฉบับถัดไป");
+        nextNumber = row;
+        value.textContent = `${row.next_no}/${row.reg_year}`;
+        note.textContent = row.can_set
+          ? "ยังไม่ได้ลงรับในระบบปีนี้ · ถ้าสมุดทะเบียนลงรับไปแล้ว ให้ตั้งเลขต่อจากสมุด"
+          : "";
+        const setter = `ตั้งโดย ${row.set_by_name} · ${thaiDateTime(row.set_at)}`;
+        audit.textContent = row.can_set ? setter : `ปีนี้เริ่มที่ ${row.start_no} (${setter})`;
+        audit.hidden = row.start_no == null;
+        setStart.hidden = !row.can_set;
+        retryNumber.hidden = true;
+      } catch {
+        if (current !== nextNumberRequest) return;
+        nextNumber = null;
+        value.textContent = "";
+        note.textContent = "โหลดเลขรับฉบับถัดไปไม่ได้";
+        audit.hidden = setStart.hidden = true;
+        retryNumber.hidden = false;
+      } finally {
+        if (current === nextNumberRequest) retryNumber.disabled = false;
+      }
+    }
+
+    function enteredStart() {
+      const text = startInput.value.trim();
+      const number = Number(text);
+      return /^\d+$/.test(text) && number >= 1 && number <= 999999 ? number : null;
+    }
+    function updateStartPreview() {
+      const number = enteredStart();
+      el("start-preview-number").textContent = number === null ? "" : `${number}/${startYear}`;
+      el("start-preview").hidden = number === null;
+    }
+    setStart.addEventListener("click", () => {
+      if (busy || !nextNumber?.can_set) return;
+      startYear = nextNumber.reg_year;
+      startInput.value = nextNumber.start_no ?? "";
+      el("start-help").textContent = `ดูเลขสุดท้ายในสมุดทะเบียนรับปี ${startYear} แล้วใส่เลขถัดไป`;
+      fieldError(startInput, "start-error");
+      updateStartPreview();
+      startDialog.showModal();
+    });
+    retryNumber.addEventListener("click", () => {
+      el("next-number-heading").focus();
+      void loadNextNumber();
+    });
+    dismissStart.addEventListener("click", () => startDialog.close());
+    startDialog.addEventListener("cancel", event => { if (saveStart.disabled) event.preventDefault(); });
+    startDialog.addEventListener("close", () => {
+      (setStart.hidden ? el("next-number-heading") : setStart).focus();
+    });
+    startInput.addEventListener("input", () => {
+      fieldError(startInput, "start-error");
+      updateStartPreview();
+    });
+    startInput.addEventListener("blur", () => {
+      if (startDialog.open && startInput.value && enteredStart() === null) fieldError(startInput, "start-error", startError);
+    });
+    startDialog.querySelector("form").addEventListener("submit", async event => {
+      event.preventDefault();
+      if (saveStart.disabled) return;
+      const number = enteredStart();
+      if (number === null) {
+        fieldError(startInput, "start-error", startError);
+        startInput.focus();
+        return;
+      }
+      fieldError(startInput, "start-error");
+      startInput.readOnly = saveStart.disabled = dismissStart.disabled = true;
+      saveStart.textContent = "กำลังบันทึก…";
+      try {
+        const [row] = valueOf(await sb.rpc("saraban_set_start", { p_start:number }));
+        nextNumber = { ...nextNumber, ...row, start_no:row.next_no };
+        startDialog.close();
+        toast(`ตั้งเลขรับเริ่มต้นแล้ว ฉบับถัดไป ${row.next_no}/${row.reg_year}`);
+        void loadNextNumber();
+      } catch (error) {
+        fieldError(startInput, "start-error", userError(error, "ตั้งเลขรับเริ่มต้นไม่ได้ ลองยืนยันอีกครั้ง"));
+        startInput.focus();
+        if (error.code === "55000") void loadNextNumber();
+      } finally {
+        startInput.readOnly = saveStart.disabled = dismissStart.disabled = false;
+        saveStart.textContent = "ยืนยันตั้งเลข";
+      }
+    });
 
     function selectSpeed(next) {
       speed = next;
@@ -428,6 +564,8 @@ if (session) {
             return sb.rpc("saraban_receive", params);
           });
           message = `ลงรับแล้ว เลขรับ ${regLabel(result)} · แจ้ง ผอ. แล้ว`;
+          setStart.hidden = true;
+          void loadNextNumber();
         }
         try { localStorage.setItem(fromKey, payload.from_text); } catch { /* บันทึกในฐานแล้ว */ }
         resetForm();
@@ -476,6 +614,7 @@ if (session) {
     resetForm();
     gate.hidden = true;
     form.hidden = fields.disabled = el("waiting-section").hidden = false;
+    void loadNextNumber();
     await loadQueue();
     const params = new URLSearchParams(location.search);
     const id = params.get("id");
