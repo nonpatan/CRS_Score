@@ -598,8 +598,18 @@ function syncFinanceKpiTones() {
       moduleHome: ["index.html", "ภาพรวมบริหารทั่วไป"],
       // รายงานนี้มีข้อมูลการทำงานรายครู — ซ่อนไว้ก่อน แล้วให้หน้าเว็บเปิดเฉพาะ
       // admin / ฝ่ายบริหารทั่วไป / ฝ่ายบุคลากรผ่าน applyRestrictedMenuAccess()
-      reportOnly: ["homeroom-audit.html", "absence-follow.html", "special-order.html", "sdq-report.html", "home-visit-report.html", "home-visit-settings.html"],
+      reportOnly: ["homeroom-audit.html", "absence-follow.html", "special-order.html", "sdq-report.html", "home-visit-report.html", "home-visit-settings.html",
+        "saraban-receive.html", "saraban-order.html", "saraban-register.html"],
       groups: [
+        {
+          label: "สารบรรณ",
+          saraban: true,
+          items: [
+            ["saraban-receive.html", "ลงรับหนังสือ"],
+            ["saraban-order.html", "หนังสือรอสั่งการ"],
+            ["saraban-register.html", "ทะเบียนหนังสือรับ"]
+          ]
+        },
         {
           label: "บันทึก",
           items: [
@@ -634,6 +644,10 @@ function syncFinanceKpiTones() {
         }
       ],
       workflows: {
+        "saraban-receive.html": { title:"ลงรับหนังสือ", card:"#file-card", description:"เลือก PDF กรอกรายละเอียด และวางตำแหน่งเกษียนก่อนส่งถึง ผอ.", steps:["เลือกไฟล์","กรอกรายละเอียด","ลงรับ"] },
+        "saraban-order.html": { title:"หนังสือรอสั่งการ", card:"#waiting-card", description:"เปิดหนังสือ ตรวจตัวอย่างเกษียน แล้วบันทึกคำสั่ง", steps:["เลือกหนังสือ","เขียนเกษียน","ยืนยัน"] },
+        "saraban-view.html": { title:"ดูหนังสือ", card:"#receipt-card", description:"เปิดหนังสือและติดตามการรับทราบหรือรายงานผล", steps:["เปิดหนังสือ","ดูความคืบหน้า"] },
+        "saraban-register.html": { title:"ทะเบียนหนังสือรับ", card:"#register-filters", description:"ค้นหนังสือตามช่วงวันที่ และพิมพ์ทะเบียนที่แสดง", steps:["เลือกช่วงวันที่","ค้นหรือพิมพ์"] },
         "kg-growth.html": {
           title: "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)",
           description: "เลือกห้องและวันที่วัด ระบบแปลผลและบันทึกเมื่อออกจากช่อง",
@@ -928,7 +942,8 @@ function syncFinanceKpiTones() {
     const isCurrent = group.items.some(([href]) => href === current);
     const scoringGroup = moduleKey === "academic" && group.label === "ลงคะแนน" ? " shell-scoring-group" : "";
     const links = group.items.map(([href, label, metadata]) => buildLink(href, label, "", metadata)).join("");
-    return `<span class="shell-nav-sep" aria-hidden="true"></span><div class="nav-group${isCurrent ? " current" : ""}${scoringGroup}"><span class="nav-group-label">${group.label}</span><div class="nav-group-links">${links}</div></div>`;
+    const saraban = group.saraban ? " data-saraban-menu" : "";
+    return `<span class="shell-nav-sep" aria-hidden="true"${saraban}></span><div class="nav-group${isCurrent ? " current" : ""}${scoringGroup}"${saraban}><span class="nav-group-label">${group.label}</span><div class="nav-group-links">${links}</div></div>`;
   }).join("") + `<div class="shell-side-foot"><a href="#" id="btn-signout" class="crs-signout">${signoutIcon}${signoutLabel}</a></div>`;
 
   // แบรนด์ไม่ใช้ heading และ crumb ไม่ใช้ p เพื่อคง selector ของหน้าเดิม
@@ -1078,6 +1093,25 @@ function syncFinanceKpiTones() {
   }
 
   if (moduleKey === "general-affairs") {
+    const sarabanGroup = nav.querySelector(".nav-group[data-saraban-menu]");
+    const sarabanStyle = document.createElement("style");
+    sarabanStyle.textContent = '.nav-group[data-saraban-menu]:not(:has(a:not([hidden]))), .shell-nav-sep[data-saraban-menu]:not(:has(+ .nav-group a:not([hidden]))) { display:none !important; }';
+    document.head.appendChild(sarabanStyle);
+    if (!pageName.startsWith("saraban-") && sarabanGroup) {
+      // หน้าอื่นของฝ่ายเปิดกลุ่มสารบรรณให้ธุรการเท่านั้น แม้ฝ่ายบุคคลดูรายงานเดิมได้
+      const accessStyle = document.createElement("style");
+      accessStyle.textContent = ".nav [data-saraban-menu] { display:none !important; }";
+      document.head.appendChild(accessStyle);
+      void (async () => {
+        try {
+          const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
+          const { data:{ session } } = await sb.auth.getSession();
+          if (!session) return;
+          const { data } = await sb.rpc("saraban_is_clerk");
+          if (data === true) accessStyle.remove();
+        } catch { /* เมนูส่วนอื่นยังเปิดได้ตามสิทธิ์เดิม */ }
+      })();
+    }
     const healthLinks = [...nav.querySelectorAll("[data-kg-health]")];
     const healthGroup = healthLinks[0]?.closest(".nav-group");
     const separator = healthGroup?.previousElementSibling;

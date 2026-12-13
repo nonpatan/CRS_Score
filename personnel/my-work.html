@@ -47,6 +47,18 @@
   #my-awards-card .section { margin-top:0; }
   #my-awards-summary { font-variant-numeric:tabular-nums; margin-bottom:4px; }
   #my-awards-card a { display:inline-flex; align-items:center; min-height:44px; color:var(--teal); }
+  #saraban { scroll-margin-block-start:70px; }
+  #my-saraban-list { display:grid; gap:8px; }
+  .saraban-task { display:grid; gap:4px; min-height:44px; min-width:0; padding:10px 12px; border:1px solid var(--line);
+    border-radius:8px; color:var(--ink); text-decoration:none; overflow-wrap:anywhere; }
+  .saraban-task:is(:focus-visible,:hover) { outline:2px solid var(--teal); outline-offset:1px; }
+  .saraban-task .field-note { margin-top:0; }
+  .saraban-tags { display:flex; flex-wrap:wrap; gap:8px; }
+  .saraban-tag { padding:2px 8px; border-radius:999px; font-size:13px; color:var(--ink); background:var(--bg); }
+  .saraban-tag.waiting,.saraban-tag.soon,.saraban-tag.urgent { color:var(--amber); background:var(--amber-soft); }
+  .saraban-tag.late,.saraban-tag.urgent-most { color:var(--danger); background:var(--danger-soft); }
+  .saraban-tag.done { color:var(--teal); background:var(--teal-soft); }
+  @media (min-width:1600px) { #my-saraban-list { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   .section { font-size:12px; font-weight:600; color:var(--muted);
                    text-transform:uppercase; letter-spacing:.03em; margin:4px 0 10px; }
   .banner { padding:11px 13px; border-radius:10px; font-size:14px; margin-bottom:14px; }
@@ -247,7 +259,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261212-1"></script>
+    <script src="../app-shell.js?v=20261213-1"></script>
   </header>
   <main class="academic-content">
 
@@ -357,6 +369,12 @@
       <div id="my-project-list"><div class="field-note">กำลังโหลด…</div></div>
     </div>
 
+    <section class="card" id="my-saraban-card" aria-labelledby="saraban">
+      <h2 class="section" id="saraban">หนังสือที่ได้รับมอบ</h2>
+      <p id="my-saraban-status" class="field-note" role="status" aria-atomic="true">กำลังโหลด…</p>
+      <div id="my-saraban-list"></div>
+    </section>
+
     <section class="card" id="my-awards-card" aria-labelledby="my-awards-title">
       <h2 class="section" id="my-awards-title">ผลงานนักเรียนที่ฉันฝึกสอน</h2>
       <p id="my-awards-summary" class="field-note" role="status">กำลังโหลด…</p>
@@ -411,6 +429,9 @@ import { sb, requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess,
          bangkokNow, toDateStr, computeDayStatus, timePeriodFor, fetchAllRows,
          summarizeCompetitionAwards } from "../supabase-client.js?v=20261212-2";
 import { pdfFileError, driveFileId, readPdfBase64, driveRequest, trashDriveFiles, driveUploadUrl, DRIVE_UPLOAD_ERROR } from "../shared/drive-upload.js?v=20261120-1";
+import { assignmentText as sarabanAssignmentText, dayBoundary, dueState as sarabanDueState, dueText as sarabanDueText,
+  offsetDay, regLabel as sarabanRegLabel, thaiDate as sarabanThaiDate, valueOf as sarabanValue,
+  viewHref as sarabanViewHref } from "../general-affairs/saraban-core.js?v=20261213-1";
 
 const session = await requireAuth();
 if (session) {
@@ -489,6 +510,7 @@ if (session) {
 
     // Presentation registry only: renderers report their existing results, never fetch here.
     const overviewSections = [
+      { id:"my-saraban-list", card:"my-saraban-card", label:"หนังสือที่ได้รับมอบ" },
       { id:"my-coverage-list", card:"my-coverage-card", label:"งานที่ต้องไปแทน" },
       { id:"my-teaching-gap-list", card:"my-teaching-gap-card", label:"สอนชด" },
       { id:"my-makeup-requests", card:"my-teaching-gap-card", label:"คำขอสอนชด" },
@@ -542,6 +564,7 @@ if (session) {
         const button = event.target.closest("[data-overview-todo]");
         const todo = todos[Number(button?.dataset.overviewTodo)];
         if (!button || !todo) return;
+        if (todo.href) { window.location.assign(todo.href); return; }
         const card = el(todo.card);
         card.hidden = false;
         const box = el(todo.section);
@@ -2063,8 +2086,56 @@ if (session) {
       </div>`;
     }
 
+    async function renderMySaraban() {
+      const box = el("my-saraban-list");
+      const status = el("my-saraban-status");
+      status.textContent = "กำลังโหลดหนังสือที่ได้รับมอบ…";
+      try {
+        const rows = sarabanValue(await fetchAllRows(() => sb.from("saraban_assignees")
+          .select("receipt_id,acknowledged_at,reported_at,saraban_receipts!inner(id,subject,status,reg_no,reg_year,due_date,speed,saraban_orders(director_name,ordered_at))")
+          .eq("staff_id",me.id).in("saraban_receipts.status",["assigned","closed"])
+          .or(`reported_at.is.null,reported_at.gte.${dayBoundary(offsetDay(today,-29))}`), "receipt_id"));
+        const tasks = rows.filter(row => row.reported_at || row.saraban_receipts.status === "assigned").map(row => ({
+          row, receipt:row.saraban_receipts, order:row.saraban_receipts.saraban_orders,
+          due:sarabanDueState(row.saraban_receipts.due_date,today,row.reported_at),
+          href:`../general-affairs/${sarabanViewHref(row.receipt_id)}`
+        })).sort((a,b) => {
+          if (a.row.reported_at && b.row.reported_at) return Date.parse(b.row.reported_at) - Date.parse(a.row.reported_at);
+          if (Boolean(a.row.reported_at) !== Boolean(b.row.reported_at)) return a.row.reported_at ? 1 : -1;
+          if ((a.due === "late") !== (b.due === "late")) return a.due === "late" ? -1 : 1;
+          return (a.receipt.due_date || "9999").localeCompare(b.receipt.due_date || "9999")
+            || Date.parse(b.order?.ordered_at) - Date.parse(a.order?.ordered_at);
+        });
+        const todos = tasks.filter(task => !task.row.reported_at).map(({ row, receipt, href }) => ({
+          title:receipt.subject, detail:(row.acknowledged_at ? "รอรายงานผล" : "รอรับทราบ")
+            + (receipt.due_date ? ` · ภายใน ${sarabanThaiDate(receipt.due_date)}` : ""),
+          action:"เปิด", href, card:"my-saraban-card", section:"my-saraban-list"
+        }));
+        status.textContent = tasks.length ? `หนังสือที่ได้รับมอบ ${tasks.length} ฉบับ · ค้าง ${todos.length} ฉบับ` : "";
+        box.innerHTML = tasks.map(({ row, receipt, order, href, due }) => {
+          const speed = receipt.speed === "ด่วนที่สุด" ? "urgent-most" : receipt.speed === "ปกติ" ? "" : "urgent";
+          return `<a class="saraban-task" href="${href}">
+            <span class="saraban-tags"><span class="saraban-tag ${row.reported_at ? "done" : row.acknowledged_at ? "" : "waiting"}">${sarabanAssignmentText(row)}</span>
+              <span class="saraban-tag ${speed}">${escapeHtml(receipt.speed)}</span>
+              ${due ? `<span class="saraban-tag ${due}">${sarabanDueText(receipt.due_date,today)}</span>` : ""}</span>
+            <b>${escapeHtml(receipt.subject)}</b>
+            <span class="field-note">รับ ${sarabanRegLabel(receipt)}${order?.director_name ? ` · มอบโดย ผอ. ${escapeHtml(order.director_name)}` : ""}
+              ${receipt.due_date ? ` · ภายใน ${sarabanThaiDate(receipt.due_date)}` : ""}</span>
+          </a>`;
+        }).join("") || '<div class="muted-empty">ไม่มีรายการ</div>';
+        setSection("my-saraban-list", { todos });
+        if (location.hash === "#saraban" && tasks.length) el("saraban").scrollIntoView({block:"start"});
+      } catch {
+        box.textContent = "";
+        status.textContent = "โหลดหนังสือที่ได้รับมอบไม่ได้ กรุณาโหลดหน้าใหม่";
+        setSection("my-saraban-list");
+      }
+    }
+
     el("month").addEventListener("change", renderMonth);
     void renderMyAwards();
+    void renderMySaraban();
+    window.addEventListener("pageshow", event => { if (event.persisted) void renderMySaraban(); });
     await renderMyCoverage();
     await loadMyTeachingGapReport();
     await renderMyHomeroomAudit();
