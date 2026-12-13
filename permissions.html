@@ -78,9 +78,9 @@
 
 <div class="wrap">
 <header>
-  <h1>จัดการสิทธิ์ผู้ใช้</h1><p>จัดการสิทธิ์รายฝ่ายและกำหนดผู้ทำงานสารบรรณ</p>
+  <h1>จัดการสิทธิ์ผู้ใช้</h1><p>จัดการสิทธิ์รายฝ่ายและกำหนดงานเฉพาะรายคน</p>
   <div class="nav"><a href="dashboard.html">ภาพรวม</a><a href="academic/index.html">ฝ่ายวิชาการ</a><a href="finance/index.html">ฝ่ายการเงิน</a><a href="personnel/index.html">ฝ่ายบุคคล</a><a href="general-affairs/index.html">บริหารทั่วไป</a><a href="permissions.html" data-restricted hidden>จัดการสิทธิ์ผู้ใช้</a><a href="handover.html" data-restricted hidden>ส่งมอบงานครู</a><a href="profile.html">ข้อมูลส่วนตัว</a></div>
-  <script src="app-shell.js?v=20261213-1"></script>
+  <script src="app-shell.js?v=20261214-1"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="note" style="display:none"><div id="gate-msg">กำลังตรวจสอบสิทธิ์…</div></div>
@@ -117,6 +117,20 @@
         </div>
       </form>
     </section>
+    <section class="card" id="manager-card" aria-labelledby="manager-title">
+      <h2 id="manager-title" tabindex="-1">งานเฉพาะ · ผู้จัดการ (อนุมัติขอซื้อ)</h2>
+      <p class="hint">อนุมัติใบขอซื้อของครูทุกคนและบันทึกการซื้อ · admin ไม่ได้สิทธิ์นี้อัตโนมัติ</p>
+      <p id="manager-status" class="empty" role="status">กำลังโหลดรายชื่อผู้จัดการ…</p>
+      <button type="button" class="ghost" id="manager-retry" hidden>โหลดรายการใหม่</button>
+      <ul id="manager-list" class="approval-list" aria-label="ผู้จัดการ" hidden></ul>
+      <form id="manager-form" hidden>
+        <label for="manager-user">บัญชีครู</label>
+        <div class="clerk-picker">
+          <select id="manager-user" required></select>
+          <button type="submit" class="ghost" id="manager-add" disabled>เพิ่ม</button>
+        </div>
+      </form>
+    </section>
   </div>
   <div id="toast" class="toast" role="status"></div>
 </main></div>
@@ -132,14 +146,7 @@
   const elQ = document.getElementById("q");
   const elCount = document.getElementById("count");
   const elToast = document.getElementById("toast");
-  const elClerkCard = document.getElementById("clerk-card");
-  const elClerkTitle = document.getElementById("clerk-title");
-  const elClerkStatus = document.getElementById("clerk-status");
-  const elClerkRetry = document.getElementById("clerk-retry");
-  const elClerkList = document.getElementById("clerk-list");
-  const elClerkForm = document.getElementById("clerk-form");
-  const elClerkUser = document.getElementById("clerk-user");
-  const elClerkAdd = document.getElementById("clerk-add");
+
 
   let toastTimer = null;
   function toast(msg, isError) {
@@ -166,9 +173,6 @@
   const saving = new Set();
   const savedUntil = new Map();
   const approving = new Set();
-  const CLERK_DUTY = "สารบรรณ";
-  let clerkGrants = null;
-  let clerkSaving = false;
   const isStaff = user => ["admin", "teacher"].includes(user.role);
   const isDeparted = (userId, role) => role !== "admin" && departedUserIds.has(userId);
   function esc(value) {
@@ -278,7 +282,7 @@
       const { error } = await sb.rpc("approve_staff_account", { p_user_id: userId });
       if (error) throw error;
       user.role = "teacher";
-      if (clerkGrants && !clerkSaving) renderClerkOptions();
+      dutyCards.forEach(card => card.refreshOptions());
       approved = true;
       toast("อนุมัติแล้ว — ให้สิทธิ์ฝ่ายต่อได้ในตารางด้านล่าง");
     } catch (e) {
@@ -349,124 +353,148 @@
   elQ.addEventListener("input", render);
   document.getElementById("btn-signout").addEventListener("click", ev => { ev.preventDefault(); signOut(); });
 
-  const clerkGrantDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeZone: "Asia/Bangkok" });
-  const clerkName = (userId, user) => user?.name || staffNames.get(userId) || "(ยังไม่ตั้งชื่อ)";
+  const grantDate = new Intl.DateTimeFormat("th-TH", { dateStyle:"medium", timeZone:"Asia/Bangkok" });
+  const dutyName = (userId, user) => user?.name || staffNames.get(userId) || "(ยังไม่ตั้งชื่อ)";
 
-  function renderClerkOptions() {
-    const selected = elClerkUser.value;
-    const assigned = new Set(clerkGrants.map(row => row.user_id));
-    const candidates = users.filter(user => user.role === "teacher" && !isDeparted(user.id, user.role) && !assigned.has(user.id));
-    const placeholder = candidates.length ? "เลือกบัญชีครู" : "ไม่มีบัญชีครูให้เลือก";
-    elClerkUser.replaceChildren(new Option(placeholder, ""), ...candidates.map(user =>
-      new Option([clerkName(user.id, user), user.email].filter(Boolean).join(" · "), user.id)));
-    if (candidates.some(user => user.id === selected)) elClerkUser.value = selected;
-    elClerkUser.disabled = candidates.length === 0;
-    elClerkAdd.disabled = !elClerkUser.value;
-  }
+  function setupDutyCard({ prefix, duty, assigneeLabel, emptyText, revokeImpact, lastHolder }) {
+    const field = name => document.getElementById(prefix + "-" + name);
+    const card = field("card"), title = field("title"), status = field("status");
+    const retryButton = field("retry"), holderList = field("list"), form = field("form");
+    const picker = field("user"), addButton = field("add");
+    let dutyGrants = null;
+    let savingDuty = false;
 
-  async function loadClerkGrants() {
-    elClerkRetry.hidden = true;
-    elClerkStatus.hidden = false;
-    elClerkStatus.textContent = "กำลังโหลดรายชื่อผู้ทำงานสารบรรณ…";
-    try {
-      const { data, error } = await fetchAllRows(() => sb.from("user_duties")
-        .select("user_id,granted_at").eq("duty", CLERK_DUTY), "user_id");
-      if (error) throw error;
-      clerkGrants = data;
-    } catch (e) {
-      clerkGrants = null;
-      elClerkList.replaceChildren();
-      elClerkList.hidden = elClerkForm.hidden = true;
-      elClerkStatus.textContent = e.code === "42501" ? "เฉพาะผู้ดูแลระบบ" : "โหลดรายชื่อผู้ทำงานสารบรรณไม่สำเร็จ";
-      elClerkRetry.hidden = false;
-      return;
+    function renderOptions() {
+      const selected = picker.value;
+      const assigned = new Set(dutyGrants.map(row => row.user_id));
+      const candidates = users.filter(user => user.role === "teacher" && !isDeparted(user.id, user.role) && !assigned.has(user.id));
+      const placeholder = candidates.length ? "เลือกบัญชีครู" : "ไม่มีบัญชีครูให้เลือก";
+      picker.replaceChildren(new Option(placeholder, ""), ...candidates.map(user =>
+        new Option([dutyName(user.id, user), user.email].filter(Boolean).join(" · "), user.id)));
+      if (candidates.some(user => user.id === selected)) picker.value = selected;
+      picker.disabled = candidates.length === 0;
+      addButton.disabled = !picker.value;
     }
 
-    elClerkList.innerHTML = clerkGrants.map(row => {
-      const user = users.find(u => u.id === row.user_id);
-      const name = clerkName(row.user_id, user);
-      const date = clerkGrantDate.format(new Date(row.granted_at));
-      const badge = isDeparted(row.user_id, user?.role) ? DEPARTED_BADGE : "";
-      return `<li class="approval-row"><div class="approval-who"><b class="user-name">${esc(name)}${badge}</b>` +
-        `<span class="user-mail">${esc(user?.email || "")}</span><span class="meta">ให้สิทธิ์ ${esc(date)}</span></div>` +
-        `<button type="button" class="danger" data-revoke="${esc(row.user_id)}" aria-label="ถอนสิทธิ์สารบรรณของ ${esc(user?.email || name)}">ถอน</button></li>`;
-    }).join("");
-    const hasClerks = clerkGrants.length > 0;
-    elClerkList.hidden = !hasClerks;
-    elClerkStatus.textContent = hasClerks ? "" : "ยังไม่มีผู้ทำงานสารบรรณ — มีแค่ admin ที่ลงรับหนังสือได้";
-    elClerkStatus.hidden = hasClerks;
-    elClerkForm.hidden = false;
-    renderClerkOptions();
-  }
-
-  function restoreClerkFocus(userId, revoked) {
-    if (document.activeElement !== document.body && !elClerkCard.contains(document.activeElement)) return;
-    const buttons = [...elClerkList.querySelectorAll("button[data-revoke]")];
-    const rowButton = buttons.find(b => b.dataset.revoke === userId) || buttons[0];
-    const picker = !elClerkForm.hidden && !elClerkUser.disabled && elClerkUser;
-    const retry = !elClerkRetry.hidden && elClerkRetry;
-    ((revoked && rowButton) || picker || rowButton || retry || elClerkTitle).focus();
-  }
-
-  async function changeClerkGrant(userId, revokeButton) {
-    if (!clerkGrants || clerkSaving) return;
-    const user = users.find(u => u.id === userId);
-    const hasGrant = clerkGrants.some(row => row.user_id === userId);
-    if (revokeButton ? !hasGrant : (hasGrant || user?.role !== "teacher" || isDeparted(userId, user.role))) return;
-
-    // ล็อกตั้งแต่เปิดกล่องยืนยัน แล้วเปิดให้ทำรายการถัดไปเมื่อโหลดรายชื่อล่าสุดแล้ว
-    clerkSaving = true;
-    let submitted = false;
-    try {
-      if (revokeButton) {
-        const lastClerkWarning = clerkGrants.length === 1 ? "\nจะไม่มีใครลงรับหนังสือได้ (นอกจาก admin)" : "";
-        if (!await window.crsAskConfirm({
-          title: "ถอนสิทธิ์สารบรรณ",
-          message: `${clerkName(userId, user)} จะลงรับหนังสือและเปิดทะเบียนไม่ได้อีก${lastClerkWarning}`,
-          okLabel: "ถอนสิทธิ์",
-          danger: true
-        })) return;
+    async function load() {
+      retryButton.hidden = true;
+      status.hidden = false;
+      status.textContent = `กำลังโหลดรายชื่อ${assigneeLabel}…`;
+      try {
+        const { data, error } = await fetchAllRows(() => sb.from("user_duties")
+          .select("user_id,granted_at").eq("duty", duty), "user_id");
+        if (error) throw error;
+        dutyGrants = data;
+      } catch (e) {
+        dutyGrants = null;
+        holderList.replaceChildren();
+        holderList.hidden = form.hidden = true;
+        status.textContent = e.code === "42501" ? "เฉพาะผู้ดูแลระบบ" : `โหลดรายชื่อ${assigneeLabel}ไม่สำเร็จ`;
+        retryButton.hidden = false;
+        return;
       }
 
-      submitted = true;
-      elClerkUser.disabled = true;
-      elClerkAdd.disabled = true;
-      elClerkList.querySelectorAll("button").forEach(button => { button.disabled = true; });
-      (revokeButton || elClerkAdd).textContent = "กำลังบันทึก…";
-      const table = sb.from("user_duties");
-      const { error } = await (revokeButton
-        ? table.delete().eq("user_id", userId).eq("duty", CLERK_DUTY)
-        : table.insert({ user_id: userId, duty: CLERK_DUTY }));
-      if (error) throw error;
-      toast(revokeButton ? "ถอนสิทธิ์สารบรรณแล้ว" : "เพิ่มสิทธิ์สารบรรณแล้ว");
-    } catch (e) {
-      if (revokeButton || e.code !== "23505") {
-        const action = revokeButton ? "ถอน" : "เพิ่ม";
-        toast(e.code === "42501" ? "เฉพาะผู้ดูแลระบบ" : `${action}สิทธิ์สารบรรณไม่สำเร็จ`, true);
-      }
-    } finally {
-      if (submitted) {
-        await loadClerkGrants();
-        elClerkAdd.textContent = "เพิ่ม";
-        restoreClerkFocus(userId, Boolean(revokeButton));
-      }
-      clerkSaving = false;
+      holderList.innerHTML = dutyGrants.map(row => {
+        const user = users.find(u => u.id === row.user_id);
+        const name = dutyName(row.user_id, user);
+        const date = grantDate.format(new Date(row.granted_at));
+        const badge = isDeparted(row.user_id, user?.role) ? DEPARTED_BADGE : "";
+        return `<li class="approval-row"><div class="approval-who"><b class="user-name">${esc(name)}${badge}</b>` +
+          `<span class="user-mail">${esc(user?.email || "")}</span><span class="meta">ให้สิทธิ์ ${esc(date)}</span></div>` +
+          `<button type="button" class="danger" data-revoke="${esc(row.user_id)}" aria-label="ถอนสิทธิ์${duty}ของ ${esc(user?.email || name)}">ถอน</button></li>`;
+      }).join("");
+      const hasAssignees = dutyGrants.length > 0;
+      holderList.hidden = !hasAssignees;
+      status.textContent = hasAssignees ? "" : emptyText;
+      status.hidden = hasAssignees;
+      form.hidden = false;
+      renderOptions();
     }
+
+    function restoreFocus(userId, revoked) {
+      if (document.activeElement !== document.body && !card.contains(document.activeElement)) return;
+      const buttons = [...holderList.querySelectorAll("button[data-revoke]")];
+      const rowButton = buttons.find(b => b.dataset.revoke === userId) || buttons[0];
+      const availablePicker = !form.hidden && !picker.disabled && picker;
+      const retry = !retryButton.hidden && retryButton;
+      ((revoked && rowButton) || availablePicker || rowButton || retry || title).focus();
+    }
+
+    async function changeGrant(userId, revokeButton) {
+      if (!dutyGrants || savingDuty) return;
+      const user = users.find(u => u.id === userId);
+      const hasGrant = dutyGrants.some(row => row.user_id === userId);
+      if (revokeButton ? !hasGrant : (hasGrant || user?.role !== "teacher" || isDeparted(userId, user.role))) return;
+
+      // ล็อกตั้งแต่เปิดกล่องยืนยัน แล้วเปิดให้ทำรายการถัดไปเมื่อโหลดรายชื่อล่าสุดแล้ว
+      savingDuty = true;
+      let submitted = false;
+      try {
+        if (revokeButton) {
+          const lastWarning = dutyGrants.length === 1 ? "\n" + lastHolder : "";
+          if (!await window.crsAskConfirm({
+            title: `ถอนสิทธิ์${duty}`,
+            message: `${dutyName(userId, user)} ${revokeImpact}${lastWarning}`,
+            okLabel: "ถอนสิทธิ์",
+            danger: true
+          })) return;
+        }
+
+        submitted = true;
+        picker.disabled = true;
+        addButton.disabled = true;
+        holderList.querySelectorAll("button").forEach(button => { button.disabled = true; });
+        (revokeButton || addButton).textContent = "กำลังบันทึก…";
+        const table = sb.from("user_duties");
+        const { error } = await (revokeButton
+          ? table.delete().eq("user_id", userId).eq("duty", duty)
+          : table.insert({ user_id: userId, duty: duty }));
+        if (error) throw error;
+        toast(revokeButton ? `ถอนสิทธิ์${duty}แล้ว` : `เพิ่มสิทธิ์${duty}แล้ว`);
+      } catch (e) {
+        if (revokeButton || e.code !== "23505") {
+          const action = revokeButton ? "ถอน" : "เพิ่ม";
+          toast(e.code === "42501" ? "เฉพาะผู้ดูแลระบบ" : `${action}สิทธิ์${duty}ไม่สำเร็จ`, true);
+        }
+      } finally {
+        if (submitted) {
+          await load();
+          addButton.textContent = "เพิ่ม";
+          restoreFocus(userId, Boolean(revokeButton));
+        }
+        savingDuty = false;
+      }
+    }
+
+    picker.addEventListener("change", () => { addButton.disabled = !picker.value; });
+    form.addEventListener("submit", ev => {
+      ev.preventDefault();
+      changeGrant(picker.value, null);
+    });
+    holderList.addEventListener("click", ev => {
+      const button = ev.target.closest("button[data-revoke]");
+      if (button) changeGrant(button.dataset.revoke, button);
+    });
+    retryButton.addEventListener("click", async () => {
+      await load();
+      restoreFocus();
+    });
+
+    return { load, refreshOptions() { if (dutyGrants && !savingDuty) renderOptions(); } };
   }
 
-  elClerkUser.addEventListener("change", () => { elClerkAdd.disabled = !elClerkUser.value; });
-  elClerkForm.addEventListener("submit", ev => {
-    ev.preventDefault();
-    changeClerkGrant(elClerkUser.value, null);
-  });
-  elClerkList.addEventListener("click", ev => {
-    const button = ev.target.closest("button[data-revoke]");
-    if (button) changeClerkGrant(button.dataset.revoke, button);
-  });
-  elClerkRetry.addEventListener("click", async () => {
-    await loadClerkGrants();
-    restoreClerkFocus();
-  });
+  const dutyCards = [
+    setupDutyCard({
+      prefix:"clerk", duty:"สารบรรณ", assigneeLabel:"ผู้ทำงานสารบรรณ",
+      emptyText:"ยังไม่มีผู้ทำงานสารบรรณ — มีแค่ admin ที่ลงรับหนังสือได้",
+      revokeImpact:"จะลงรับหนังสือและเปิดทะเบียนไม่ได้อีก", lastHolder:"จะไม่มีใครลงรับหนังสือได้ (นอกจาก admin)"
+    }),
+    setupDutyCard({
+      prefix:"manager", duty:"ผู้จัดการ", assigneeLabel:"ผู้จัดการ",
+      emptyText:"ยังไม่มีผู้จัดการ — ใบขอซื้อจะค้างที่รออนุมัติ",
+      revokeImpact:"จะอนุมัติใบขอซื้อและบันทึกการซื้อไม่ได้อีก", lastHolder:"ใบขอซื้อจะค้างที่รออนุมัติ"
+    })
+  ];
 
   async function loadDepartedUserIds() {
     // ถ้าโหลดสถานะไม่ได้ ให้แสดงบัญชีตามเดิมและจัดการสิทธิ์ต่อได้
@@ -514,7 +542,7 @@
 
     elMain.style.display = "";
     render();
-    await loadClerkGrants();
+    await Promise.all(dutyCards.map(card => card.load()));
   })();
 </script>
 </body>

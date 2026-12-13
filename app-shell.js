@@ -82,6 +82,7 @@ function syncFinanceKpiTones() {
     title = "ยืนยันการทำรายการ",
     message = "",
     requireText = null,
+    reasonLabel = null,
     checkbox = null,
     okLabel = "ยืนยัน",
     cancelLabel = "ยกเลิก",
@@ -153,8 +154,10 @@ function syncFinanceKpiTones() {
 
       titleEl.textContent = title;
       messageEl.textContent = message;
-      field.hidden = required == null;
-      label.textContent = required == null ? "" : `พิมพ์ “${required}” เพื่อยืนยัน`;
+      field.hidden = required == null && !reasonLabel;
+      label.textContent = reasonLabel || (required == null ? "" : `พิมพ์ “${required}” เพื่อยืนยัน`);
+      if (reasonLabel) input.maxLength = 500;
+      else input.removeAttribute("maxlength");
       input.value = "";
       if (check) {
         check.parentElement.hidden = !checkbox;
@@ -166,9 +169,10 @@ function syncFinanceKpiTones() {
       // ⚠ ห้ามใช้ชื่อคลาส "danger" ตรง ๆ — app-shell.css มีกฎ `button.danger,.danger{...!important}`
       // ที่จะทับปุ่มนี้ให้กลายเป็นพื้นอ่อน ทำให้ปุ่มยืนยันการลบไม่เด่นกว่าปุ่มยกเลิก
       ok.classList.toggle("crs-confirm-danger", Boolean(danger));
-      ok.disabled = required != null;
-
-      const syncButton = () => { ok.disabled = required != null && input.value !== required; };
+      const syncButton = () => {
+        ok.disabled = reasonLabel ? !input.value.trim() : required != null && input.value !== required;
+      };
+      syncButton();
       const finish = result => {
         overlay.classList.remove("show");
         overlay.removeEventListener("click", onOutsideClick);
@@ -177,12 +181,17 @@ function syncFinanceKpiTones() {
         cancel.onclick = null;
         ok.onclick = null;
         if (previousFocus && typeof previousFocus.focus === "function") previousFocus.focus();
-        resolve(result && checkbox ? { checked:check.checked } : result);
+        resolve(result && reasonLabel ? { reason:input.value.trim() }
+          : result && checkbox ? { checked:check.checked } : result);
       };
       const onOutsideClick = event => { if (event.target === overlay) finish(false); };
       const onKeyDown = event => {
         if (event.key === "Escape") finish(false);
-        if (event.key === "Enter" && !ok.disabled && (!checkbox || event.target !== check)) finish(true);
+        if (event.key === "Enter" && !ok.disabled && (!checkbox || event.target !== check)
+            && (!reasonLabel || event.target === input)) {
+          if (reasonLabel) event.preventDefault();
+          finish(true);
+        }
       };
 
       cancel.onclick = () => finish(false);
@@ -191,7 +200,7 @@ function syncFinanceKpiTones() {
       overlay.addEventListener("click", onOutsideClick);
       document.addEventListener("keydown", onKeyDown);
       overlay.classList.add("show");
-      setTimeout(() => (required == null ? cancel : input).focus(), 0);
+      setTimeout(() => (field.hidden ? cancel : input).focus(), 0);
     });
   };
 
@@ -700,7 +709,8 @@ function syncFinanceKpiTones() {
           items: [
             ["savings-entry.html", "รับฝากออมทรัพย์"],
             ["savings-withdraw.html", "แจ้งเบิกออมทรัพย์"],
-            ["transport-entry.html", "รับเงินค่ารถ"]
+            ["transport-entry.html", "รับเงินค่ารถ"],
+            ["purchase-request.html", "ขอซื้อของ"]
           ]
         },
         {
@@ -712,7 +722,8 @@ function syncFinanceKpiTones() {
             ["fee-assign.html", "ตั้งหนี้นักเรียน"],
             ["fee-payment.html", "รับเงินค่าใช้จ่าย"],
             ["special-orders.html", "สั่งพิเศษ"],
-            ["scholarship-grant.html", "บันทึกทุนการศึกษา"]
+            ["scholarship-grant.html", "บันทึกทุนการศึกษา"],
+            ["purchase-approve.html", "อนุมัติและจัดซื้อ", { purchaseApproval:true }]
           ]
         },
         {
@@ -738,6 +749,8 @@ function syncFinanceKpiTones() {
         }
       ],
       workflows: {
+        "purchase-request.html": { title:"ขอซื้อของ", card:"#my-requests", description:"แจ้งของที่ต้องการและติดตามใบขอซื้อ", steps:["ระบุรายการ","ส่งให้ผู้จัดการ","รับของ"] },
+        "purchase-approve.html": { title:"อนุมัติและจัดซื้อ", card:"#purchase-queue", description:"พิจารณาใบขอซื้อและบันทึกการจัดซื้อ", steps:["พิจารณา","จัดซื้อ","บันทึกยอด"] },
         "savings-entry.html": {
           title: "รับฝากออมทรัพย์",
           description: "เลือกห้อง ตรวจการเช็คชื่อ และบันทึกยอดฝากของนักเรียนที่มาโรงเรียนวันนี้",
@@ -930,7 +943,8 @@ function syncFinanceKpiTones() {
       : "";
     const kgAccess = metadata?.kgEntry ? ' data-kg-entry hidden'
       : metadata?.kgBook ? ' data-kg-book hidden' : metadata?.kgHealth ? ` data-kg-health="${metadata.kgHealth}" hidden` : "";
-    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}>${label}</a>`;
+    const purchaseAccess = metadata?.purchaseApproval ? ' data-purchase-approval hidden' : "";
+    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${purchaseAccess}>${label}</a>`;
   };
 
   const dashboardLink = `<a href="${dashboardUrl}" class="dashboard-link">${dashboardIcon}ภาพรวม</a>`;
@@ -1089,6 +1103,31 @@ function syncFinanceKpiTones() {
         void readCount();
         document.addEventListener("visibilitychange", () => { if (!document.hidden) void readCount(); });
       }
+    }
+  }
+
+  if (moduleKey === "finance") {
+    const approvalLink = nav.querySelector("[data-purchase-approval]");
+    const group = approvalLink?.closest(".nav-group");
+    if (group) {
+      const separator = group.previousElementSibling;
+      const updateGroup = () => {
+        const isEmpty = !group.querySelector("a:not([hidden])");
+        group.style.display = separator.style.display = isEmpty ? "none" : "";
+      };
+      updateGroup();
+      // หน้าเดิมจัดการ data-restricted เอง ส่วนลิงก์ขอซื้อเปิดได้ด้วยสิทธิ์ผู้จัดการด้วย
+      new MutationObserver(updateGroup).observe(group, { childList:true, subtree:true, attributes:true, attributeFilter:["hidden"] });
+      void (async () => {
+        try {
+          const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
+          const { data:{ session } } = await sb.auth.getSession();
+          if (!session) return;
+          const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261214-1", appRootUrl).href);
+          const { finance, manager } = await getPurchaseAccess();
+          approvalLink.hidden = !finance && !manager;
+        } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์นี้เป็นซ่อน */ }
+      })();
     }
   }
 

@@ -386,7 +386,7 @@
     <nav class="bottom-nav" aria-label="เมนูด้านล่าง"></nav>
   </div>
 </div>
-<script src="app-shell.js?v=20261213-1"></script>
+<script src="app-shell.js?v=20261214-1"></script>
 <script>
   (() => {
     const menu = window.crsShellMenu;
@@ -458,6 +458,7 @@ import { lessonPlanAlertRows } from "./academic/lesson-plans.js?v=12";
     bangkokNow, toDateStr, formatMoney, evalThaiDateStr, thaiShortDateText, fetchAllRows
   } from "./supabase-client.js?v=20261212-2";
 import { gradeQueueCounts, watchGradeRequests } from "./academic/grade-lock.js?v=6";
+import { isPurchaseManager } from "./finance/purchase-core.js?v=20261214-1";
 import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sarabanValue } from "./general-affairs/saraban-core.js?v=20261213-2";
 
   document.querySelectorAll("[data-dashboard-signout]").forEach(button => {
@@ -630,9 +631,39 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
     } catch { return []; }
   }
 
+  async function loadPurchaseAlerts(myStaffId) {
+    const teacherPage = "finance/purchase-request.html";
+    const managerPage = "finance/purchase-approve.html";
+    const own = async () => {
+      if (!myStaffId) return [];
+      const { data, error } = await fetchAllRows(() => sb.from("purchase_requests").select("id,status")
+        .eq("requester_staff_id", myStaffId).in("status", ["returned","bought"]));
+      if (error) throw error;
+      return [
+        ["returned", n => `ใบขอซื้อถูกส่งกลับให้แก้ ${n} ใบ`],
+        ["bought", n => `ของที่ขอซื้อแล้ว รอกดรับ ${n} ใบ`]
+      ].flatMap(([status, label]) => {
+        const n = data.filter(row => row.status === status).length;
+        return n ? [{ kind:"ขอซื้อ", text:label(n), href:teacherPage, linkLabel:"ดูใบขอซื้อ" }] : [];
+      });
+    };
+    const manager = async () => {
+      if (!await isPurchaseManager()) return [];
+      return (await Promise.all([
+        ["waiting", n => `ใบขอซื้อรออนุมัติ ${n} ใบ`, managerPage, "ไปอนุมัติ"],
+        ["approved", n => `รอซื้อ ${n} ใบ`, managerPage + "?tab=buy", "ไปจัดซื้อ"]
+      ].map(async ([status, label, href, linkLabel]) => {
+        const { count, error } = await sb.from("purchase_requests").select("id", { count:"exact", head:true }).eq("status", status);
+        return !error && count > 0 ? [{ kind:"ขอซื้อ", text:label(count), href, linkLabel }] : [];
+      }))).flat();
+    };
+    const groups = await Promise.allSettled([manager(), own()]);
+    return groups.flatMap(group => group.value || []);
+  }
+
   function renderMyAlerts(alertsResult, dailyResult, today, pendingApprovals, approver,
     pendingMakeups = 0, makeupApproverFlag = false, dutyMonths = [], swapAlertsResult = null, lessonPlanAlertsResult = null,
-    evalRows = [], gradeCounts = null, sarabanRows = [], sarabanStatus = null) {
+    evalRows = [], gradeCounts = null, sarabanRows = [], sarabanStatus = null, purchaseRows = []) {
     try {
       const loaded = resultValue(alertsResult) || {};
       let daily = null;
@@ -669,7 +700,7 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
       if (gradeCounts?.mine_open > 0) rows.push({kind:"คำขอแก้คะแนน",text:`ได้รับอนุมัติให้แก้ ${gradeCounts.mine_open} รายการ`,
         href:"academic/grade-edit-requests.html?tab=mine",linkLabel:"ดูคำขอ"});
       if (Array.isArray(evalRows)) rows.unshift(...evalRows);
-      rows.unshift(...sarabanRows);
+      rows.unshift(...purchaseRows, ...sarabanRows);
       const announcement = sarabanRows.map(row => row.text).join(" · ");
       if (sarabanStatus && sarabanStatus.textContent !== announcement) sarabanStatus.textContent = announcement;
       if (!rows.length) {
@@ -1079,6 +1110,8 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
     const sarabanStatus = document.getElementById("my-alerts-saraban-status");
     const sarabanAlerts = () => loadSarabanAlerts(sarabanRoles, me?.id, session.user.id, today);
     const initialSarabanAlerts = sarabanAlerts();
+    const purchaseAlerts = () => loadPurchaseAlerts(me?.id);
+    const initialPurchaseAlerts = purchaseAlerts();
     // ⛔ ห้ามเรียก setActiveYear() ที่นี่ — ปีของหน้านี้มาจาก "วันนี้" ไม่ใช่ปีที่ผู้ใช้เลือก
     // ถ้าเขียนทับ localStorage ฝ่ายวิชาการที่กำลังดูปีเก่าจะโดนดีดกลับปีปัจจุบันทุกครั้งที่
     // แวะหน้าแรก (17 หน้าอ่านค่านี้ และทุกหน้าตั้งค่าเริ่มต้นของตัวเองได้อยู่แล้ว)
@@ -1089,7 +1122,7 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
       renderStudentMetric(noYear);
       renderRoomsMetric(noYear);
       renderDeadlinePanels(noYear, noYear, today, resolveCalendarLeadDays(null));
-      renderMyAlerts({value:{}}, null, today, 0, false, 0, false, [], null, null, [], null, await initialSarabanAlerts, sarabanStatus);
+      renderMyAlerts({value:{}}, null, today, 0, false, 0, false, [], null, null, [], null, await initialSarabanAlerts, sarabanStatus, await initialPurchaseAlerts);
       return;
     }
 
@@ -1140,6 +1173,7 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
     ]);
     let currentGradeCounts = initialGradeCounts;
     let currentSarabanRows = await initialSarabanAlerts;
+    let currentPurchaseRows = await initialPurchaseAlerts;
     evalAckRows = [...(evalAckResult || []), ...evalCommentResult];
     // 🔑 พังแล้วถือว่าไม่ใช่ผู้อนุมัติ ไม่ใช่โยน error ให้หน้าแรกล่มทั้งหน้า
     isApprover = approverResult?.value === true;
@@ -1179,7 +1213,7 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
       pendingApprovals = 0;
     }
     let renderCurrentMyAlerts = () => renderMyAlerts(myAlertsResult, dailyResult, today, pendingApprovals, isApprover,
-      pendingMakeups, makeupApprover, dutyMonths, swapAlertsResult, lessonPlanAlertsResult, evalAckRows, currentGradeCounts, currentSarabanRows, sarabanStatus);
+      pendingMakeups, makeupApprover, dutyMonths, swapAlertsResult, lessonPlanAlertsResult, evalAckRows, currentGradeCounts, currentSarabanRows, sarabanStatus, currentPurchaseRows);
     renderCurrentMyAlerts();
     watchGradeRequests("dashboard-grade-edit-requests", async () => {
       try {
@@ -1232,7 +1266,7 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
     if (me || isApprover || makeupApprover || swapHead) {
       // ดึงใหม่เฉพาะส่วนที่ event นั้นเปลี่ยน (ลด request) — ส่วนที่ไม่ได้ดึงใช้ผลล่าสุดตอน render
       // กลับมาที่แท็บ = ดึงครบทุกส่วน แต่ไม่เกิน 1 ครั้งต่อ 5 นาที (ผู้ใช้เคาะ 2026-10-27)
-      const ALL_PARTS = ["projects", "alerts", "duty", "makeups", "tswaps", "lplans", "saraban"];
+      const ALL_PARTS = ["projects", "alerts", "duty", "makeups", "tswaps", "lplans", "saraban", "purchase"];
       const TAB_RETURN_MIN_MS = 5 * 60 * 1000;
       let lastFullSyncAt = Date.now();
       let lastAlertsResult = me ? myAlertsResult : { value:{} };
@@ -1242,13 +1276,13 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
       let syncPending = false;
       renderCurrentMyAlerts = () => renderMyAlerts(
         lastAlertsResult, dailyResult, today, pendingApprovals, isApprover,
-        pendingMakeups, makeupApprover, lastDutyMonths, lastSwapResult, lastLessonPlanResult, evalAckRows, currentGradeCounts, currentSarabanRows, sarabanStatus
+        pendingMakeups, makeupApprover, lastDutyMonths, lastSwapResult, lastLessonPlanResult, evalAckRows, currentGradeCounts, currentSarabanRows, sarabanStatus, currentPurchaseRows
       );
       async function syncDashboardAlerts(parts) {
         if (syncPending) return;
         syncPending = true;
         try {
-          const [freshProjectsResult, freshAlertsResult, freshDutyMonths, freshSwapResult, freshLessonPlanResult, freshSarabanRows] = await Promise.all([
+          const [freshProjectsResult, freshAlertsResult, freshDutyMonths, freshSwapResult, freshLessonPlanResult, freshSarabanRows, freshPurchaseRows] = await Promise.all([
             isApprover && parts.has("projects") ? capture(loadAcademicProjects(year, { details:false })) : Promise.resolve(null),
             me && parts.has("alerts")
               ? capture(loadMyDashboardAlerts({ staffId:me.id, userId:session.user.id, year, today }))
@@ -1256,9 +1290,11 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
             parts.has("duty") ? loadDutyMonthReminders(today).catch(() => []) : Promise.resolve(null),
             parts.has("tswaps") ? capture(sb.rpc('my_timetable_swap_alerts')) : Promise.resolve(null),
             me && parts.has("lplans") ? capture(sb.rpc('my_lesson_plan_alerts')) : Promise.resolve(null),
-            parts.has("saraban") ? sarabanAlerts() : Promise.resolve(null)
+            parts.has("saraban") ? sarabanAlerts() : Promise.resolve(null),
+            parts.has("purchase") ? purchaseAlerts() : Promise.resolve(null)
           ]);
           if (freshSarabanRows) currentSarabanRows = freshSarabanRows;
+          if (freshPurchaseRows) currentPurchaseRows = freshPurchaseRows;
           if (freshAlertsResult) lastAlertsResult = freshAlertsResult;
           if (freshDutyMonths) lastDutyMonths = freshDutyMonths;
           if (freshSwapResult?.value && !freshSwapResult.value.error) lastSwapResult = freshSwapResult;
@@ -1341,7 +1377,7 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
           evalAckRows = [...(evalAckResult || []), ...buildEvalCommentAlerts(evalCommentEntries, session.user.id)];
           renderCurrentMyAlerts();
         }
-        void syncDashboardAlerts(new Set(["alerts","saraban"]));
+        void syncDashboardAlerts(new Set(["alerts","saraban","purchase"]));
       });
       window.addEventListener("pagehide", () => { sb.removeChannel(alertsChannel); });
     }
