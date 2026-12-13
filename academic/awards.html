@@ -84,6 +84,27 @@
   .picks { margin-top:6px; }
   .picks button { overflow-wrap:anywhere; max-width:100%; }
   .readonly { padding:10px 12px; color:var(--danger); background:var(--danger-soft); border-radius:8px; }
+  .certificate-list { padding:0; margin:0 0 12px; list-style:none; }
+  .certificate-list li { padding:8px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+  .certificate-list .toolbar { min-height:32px; }
+  #award-certificates { margin:16px 0; }
+  #certificate-dialog { width:min(820px, calc(100% - 24px)); }
+  #certificate-preview { width:min(1100px, calc(100% - 24px)); }
+  .certificate-pages { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; margin:12px 0; }
+  .certificate-page { min-width:0; padding:8px; border:1px solid var(--line); border-radius:8px; }
+  .certificate-page label { margin-top:8px; }
+  .certificate-thumb { display:block; width:100%; padding:0; overflow:hidden; border-color:var(--line);
+    background:var(--bg); color:var(--teal); }
+  .certificate-thumb canvas, #certificate-preview canvas { display:block; width:100%; height:auto; }
+  #certificate-preview-page { margin-top:12px; overflow:auto; }
+  #certificate-preview canvas { min-width:600px; }
+  #certificate-preview-help { display:none; }
+  @media(max-width:680px) {
+    #certificate-preview-help { display:block; }
+  }
+  @media(min-width:740px) {
+    .certificate-pages { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
   .toast { position:sticky; bottom:12px; z-index:2; padding:10px 12px; border-radius:8px; background:var(--teal-soft); color:var(--teal); }
   .toast.err { background:var(--danger-soft); color:var(--danger); }
   [hidden] { display:none !important; }
@@ -93,6 +114,8 @@
     .status-chips { gap:6px; }
     .status-chips button { padding-inline:9px; }
     dialog { padding:16px; }
+    #certificate-dialog { width:calc(100% - 16px); padding:12px; }
+    .certificate-page { padding:0; border:0; }
   }
   @media(min-width:1600px) {
     .award-rows { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 16px; }
@@ -188,11 +211,18 @@
       </div>
       <div class="field"><label for="evidence_url">ลิงก์หลักฐาน <span class="required" aria-hidden="true">*</span></label>
         <input type="url" id="evidence_url" name="evidence_url" aria-describedby="evidence-note" required>
-        <p class="hint" id="evidence-note">ลิงก์ประกาศผลหรือเกียรติบัตรใน Google Drive</p></div>
+        <p class="hint" id="evidence-note">ลิงก์ประกาศผล (เกียรติบัตรรายคนแนบได้หลังบันทึก)</p></div>
       <div class="field" id="field-duty-field" hidden><label for="field_duty_id">ผูกกับบันทึกออกปฏิบัติหน้าที่</label>
         <select id="field_duty_id"></select><p class="hint" id="field-duty-text" hidden></p></div>
       <div class="field"><label for="note">หมายเหตุ</label><textarea id="note" name="note" rows="3"></textarea></div>
     </fieldset>
+    <section id="award-certificates" aria-labelledby="award-certificate-heading" hidden>
+      <h3 id="award-certificate-heading" tabindex="-1">เกียรติบัตรรายคน</h3>
+      <p id="award-certificate-feedback" role="status"></p>
+      <p id="award-certificate-error" class="error" role="alert" tabindex="-1" hidden></p>
+      <ul id="award-certificate-list" class="certificate-list"></ul>
+      <button class="ghost" id="attach-certificate" type="button">แนบเกียรติบัตร (PDF)</button>
+    </section>
     <div class="toolbar">
       <button class="primary" id="save-award" type="submit">บันทึก</button>
       <button class="ghost" id="save-next" type="submit" value="next">บันทึกแล้วกรอกรายการถัดไป</button>
@@ -200,6 +230,38 @@
     </div>
   </form>
 </dialog>
+<dialog id="certificate-dialog" aria-labelledby="certificate-title">
+  <form id="certificate-form">
+    <h2 id="certificate-title" tabindex="-1">แนบเกียรติบัตร (PDF)</h2>
+    <p>ดูชื่อบนใบให้ตรงกับชื่อที่เลือก ใบจะส่งถึงผู้ปกครองของเด็กคนนั้น</p>
+    <div class="field">
+      <label for="certificate-file">ไฟล์ PDF รวม</label>
+      <input type="file" id="certificate-file" accept=".pdf,application/pdf" aria-describedby="certificate-file-status certificate-file-error">
+      <p class="hint" id="certificate-file-status" role="status"></p>
+      <p class="error" id="certificate-file-error" role="alert" hidden></p>
+    </div>
+    <div id="certificate-pages" class="certificate-pages"></div>
+    <p class="error" id="certificate-selection-error" role="alert" hidden></p>
+    <p id="certificate-progress" role="status"></p>
+    <p id="certificate-upload-error" class="error" tabindex="-1" role="alert" hidden></p>
+    <div class="toolbar">
+      <button class="primary" id="save-certificates" type="submit" disabled>ยืนยันชื่อและแนบ</button>
+      <button class="primary" id="retry-certificates" type="button" hidden>ลองใหม่เฉพาะใบที่พลาด</button>
+      <button class="ghost" id="close-certificate-dialog" type="button">ปิด</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="certificate-preview" aria-labelledby="certificate-preview-title">
+  <div class="toolbar">
+    <h2 id="certificate-preview-title"></h2>
+    <button class="ghost" id="close-certificate-preview" type="button">ปิดภาพขยาย</button>
+  </div>
+  <p id="certificate-preview-status" role="status"></p>
+  <p class="hint" id="certificate-preview-help">เลื่อนภาพเพื่ออ่านรายละเอียด</p>
+  <div id="certificate-preview-page" role="region" aria-label="ภาพขยายเกียรติบัตร" tabindex="0"></div>
+</dialog>
+
 <dialog id="event-dialog" aria-labelledby="event-form-title">
   <form id="event-form" novalidate>
     <h2 id="event-form-title">เพิ่มงานแข่งขัน</h2>
@@ -237,6 +299,11 @@ import {
   isMyCompetitionAward, filterCompetitionAwards, competitionAwardStatusCounts, competitionAwardPayload,
   validateCompetitionAward, competitionCoachDirectory, competitionEventPayload, validateCompetitionEvent, competitionEventRangeText
 } from "../supabase-client.js?v=20261212-2";
+import {
+  awardCertificateUrl, attachCertificate, certificateRenderTask, copyCertificatePage, defaultCertificateMatches,
+  detachCertificate, duplicateCertificateMatches, loadCertificateLibraries, removeAwardCertificateFiles,
+  removeCertificateFiles, renderCertificatePage
+} from "./award-certificates.js?v=20261213-1";
 
 const session = await requireAuth();
 if (session) {
@@ -253,6 +320,10 @@ if (session) {
   const eventList = el("event-list");
   const eventDialog = el("event-dialog");
   const eventForm = el("event-form");
+  const certificateDialog = el("certificate-dialog");
+  const certificateFile = el("certificate-file");
+  const certificatePages = el("certificate-pages");
+  const certificatePreview = el("certificate-preview");
   const eventColumns = "id,year,name,organizer,level,start_date,end_date,results_url,note,updated_at";
   const yearSelect = el("award-year");
   const userId = session.user.id;
@@ -260,6 +331,7 @@ if (session) {
   let years = [], staffId = null, isAdmin = false, canVerify = false, rows = null, events = new Map(), coachesById = new Map();
   let scope = "mine", status = "all", loadVersion = 0, toastTimer, loadingCoaches, draft = null, busy = false, opener;
   let tab = "awards", eventDraft = null, addEventFromAward = false;
+  let certificateDraft = null, confirmingCertificateRemoval = false;
   const rosters = new Map();
   const areas = ["ภาษาไทย", "คณิตศาสตร์", "วิทยาศาสตร์และเทคโนโลยี", "สังคมศึกษา ศาสนา และวัฒนธรรม", "สุขศึกษาและพลศึกษา",
     "ศิลปะ", "การงานอาชีพ", "ภาษาต่างประเทศ", "การศึกษาปฐมวัย", "กิจกรรมพัฒนาผู้เรียน", "อิสลามศึกษา", "อื่น ๆ"];
@@ -290,9 +362,11 @@ if (session) {
 
   const coachLabel = link => link.staff?.full_name || coachesById.get(link.staff_id) || "ไม่พบชื่อครู";
   const canEdit = row => canVerify || (!row.verified_at && isMyCompetitionAward(row, userId, staffId));
+  const canAttach = row => canVerify || isMyCompetitionAward(row, userId, staffId);
 
   function renderRow(row) {
     const students = row.competition_award_students.map(studentLabel).join(" · ");
+    const certificateCount = row.competition_award_students.filter(link => link.certificate_path).length;
     const coaches = row.competition_award_coaches.map(coachLabel).join(" · ");
     const evidenceUrl = competitionEvidenceUrl(row.evidence_url);
     return `<article class="award-row">
@@ -302,6 +376,7 @@ if (session) {
         <span class="badge ${row.verified_at ? "verified" : "pending"}">${row.verified_at ? "ตรวจแล้ว" : "ยังไม่ตรวจ"}</span></div>
       <p class="meta">${esc(thaiShortDateText(row.comp_date))}${row.is_representative ? " · ตัวแทนไประดับถัดไป" : ""}</p>
       <p class="meta">นักเรียน · ${esc(students || "—")}</p><p class="meta">ครูผู้ฝึกสอน · ${esc(coaches || "—")}</p>
+      <p class="meta">เกียรติบัตร ${certificateCount}/${row.competition_award_students.length}</p>
       <div class="toolbar" data-row="${esc(row.id)}">
         ${evidenceUrl ? `<a class="award-link" href="${esc(evidenceUrl)}" target="_blank" rel="noopener" aria-label="หลักฐาน (เปิดแท็บใหม่)">หลักฐาน ↗</a>` : ""}
         <button type="button" class="ghost" data-action="open">${canEdit(row) ? "แก้ไข" : "ดูรายละเอียด"}</button>
@@ -309,6 +384,305 @@ if (session) {
         ${isAdmin ? '<button type="button" class="danger" data-action="delete">ลบ</button>' : ""}</div>
     </article>`;
   }
+
+  function setCertificateError(id, message) {
+    const box = el(id);
+    box.textContent = message;
+    box.hidden = !message;
+  }
+
+  function renderCertificates() {
+    const row = draft.row;
+    const section = el("award-certificates");
+    section.hidden = !row;
+    if (!row) return;
+    const allow = canAttach(row);
+    el("attach-certificate").hidden = !allow || !row.competition_award_students.length;
+    el("award-certificate-list").innerHTML = row.competition_award_students.map(link => {
+      const name = studentLabel(link);
+      return `<li><strong>${esc(name)}</strong>
+        <div class="toolbar" data-certificate-student="${esc(link.student_id)}">
+          ${link.certificate_path ? `<span class="badge verified">มีเกียรติบัตร</span>
+            <button type="button" class="ghost" data-certificate-action="view" aria-label="ดูเกียรติบัตร ${esc(name)} (เปิดแท็บใหม่)">ดู</button>
+            ${allow ? `<button type="button" class="danger" data-certificate-action="remove"
+              aria-label="ลบเกียรติบัตร ${esc(name)}">ลบเกียรติบัตร</button>` : ""}` :
+            '<span class="meta">ยังไม่มีเกียรติบัตร</span>'}
+        </div></li>`;
+    }).join("");
+  }
+
+  function refreshCertificateDetails(message) {
+    renderCertificates();
+    renderList();
+    opener = list.querySelector(`[data-row="${CSS.escape(draft.row.id)}"] [data-action="open"]`);
+    el("award-certificate-feedback").textContent = message;
+  }
+
+  async function viewCertificate(link, trigger) {
+    setCertificateError("award-certificate-error", "");
+    const tab = window.open("", "_blank");
+    if (!tab) {
+      setCertificateError("award-certificate-error", "เบราว์เซอร์บล็อกแท็บใหม่ อนุญาตให้เปิดแท็บแล้วลองอีกครั้ง");
+      return;
+    }
+    tab.opener = null;
+    trigger.disabled = true;
+    trigger.textContent = "กำลังเปิด…";
+    try {
+      const url = await awardCertificateUrl(sb, link.certificate_path);
+      if (!tab.closed) tab.location.replace(url);
+    } catch {
+      tab.close();
+      setCertificateError("award-certificate-error", "เปิดเกียรติบัตรไม่สำเร็จ ลองใหม่อีกครั้ง");
+    } finally {
+      trigger.textContent = "ดู";
+      trigger.disabled = false;
+    }
+  }
+
+  async function removeCertificate(link, trigger) {
+    const row = draft.row;
+    if (busy || !canAttach(row)) return;
+    busy = confirmingCertificateRemoval = true;
+    const scroll = dialog.scrollTop;
+    setCertificateError("award-certificate-error", "");
+    try {
+      // กล่องยืนยันกลางอยู่ใต้ native dialog จึงพัก dialog เดิมไว้จนยืนยันเสร็จ
+      await new Promise(resolve => {
+        dialog.addEventListener("close", resolve, { once:true });
+        dialog.close();
+      });
+      if (!await window.crsAskConfirm({
+        title:"ลบเกียรติบัตร", message:`ลบเกียรติบัตรของ ${studentLabel(link)} ผู้ปกครองและนักเรียนจะเปิดใบนี้จากแอปไม่ได้`,
+        okLabel:"ลบเกียรติบัตร", danger:true
+      })) return;
+      const removed = await detachCertificate(sb, row.id, link.student_id, link.certificate_path);
+      link.certificate_path = null;
+      refreshCertificateDetails("ถอดเกียรติบัตรแล้ว");
+      if (!removed) setCertificateError("award-certificate-error", "ถอดใบออกจากรายการแล้ว แต่ลบไฟล์ไม่สำเร็จ");
+    } catch {
+      setCertificateError("award-certificate-error", "ถอดเกียรติบัตรไม่สำเร็จ ลองใหม่อีกครั้ง");
+    } finally {
+      busy = confirmingCertificateRemoval = false;
+      dialog.showModal();
+      dialog.scrollTop = scroll;
+      (trigger.isConnected ? trigger : el("award-certificate-heading")).focus();
+    }
+  }
+
+  el("award-certificate-list").addEventListener("click", event => {
+    const trigger = event.target.closest("[data-certificate-action]");
+    if (!trigger || busy || !draft?.row) return;
+    const link = draft.row.competition_award_students.find(item =>
+      item.student_id === trigger.closest("[data-certificate-student]").dataset.certificateStudent);
+    if (!link?.certificate_path) return;
+    if (trigger.dataset.certificateAction === "remove") void removeCertificate(link, trigger);
+    else void viewCertificate(link, trigger);
+  });
+
+  el("attach-certificate").addEventListener("click", async () => {
+    if (busy || !draft?.row || !canAttach(draft.row) || certificateDialog.open) return;
+    const state = certificateDraft = { row:draft.row, pages:[], failures:[], finished:0 };
+    certificateFile.value = "";
+    certificateFile.disabled = true;
+    el("save-certificates").disabled = true;
+    el("save-certificates").hidden = el("retry-certificates").hidden = true;
+    for (const id of ["certificate-file-error", "certificate-upload-error", "certificate-selection-error"]) setCertificateError(id, "");
+    el("certificate-progress").textContent = "";
+    el("certificate-file-status").textContent = "กำลังเตรียมเครื่องมืออ่าน PDF…";
+    certificateDialog.showModal();
+    el("certificate-title").focus();
+    try {
+      state.libraries = await loadCertificateLibraries();
+      if (state !== certificateDraft) return;
+      certificateFile.disabled = false;
+      el("certificate-file-status").textContent = "";
+    } catch {
+      if (state !== certificateDraft) return;
+      el("certificate-file-status").textContent = "";
+      setCertificateError("certificate-file-error", "โหลดเครื่องมืออ่าน PDF ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วโหลดหน้าผลงานใหม่");
+    }
+  });
+
+  function syncCertificateMatches() {
+    const { row, pages } = certificateDraft;
+    const matches = pages.map(({ select }) => select.value);
+    const duplicates = duplicateCertificateMatches(matches);
+    for (const { select } of pages) {
+      if (duplicates.has(select.value)) select.setAttribute("aria-invalid", "true");
+      else select.removeAttribute("aria-invalid");
+    }
+    const names = row.competition_award_students.filter(link => duplicates.has(link.student_id)).map(studentLabel);
+    setCertificateError("certificate-selection-error", names.length ? `เลือกนักเรียนซ้ำ: ${names.join(" · ")}` : "");
+    el("save-certificates").disabled = Boolean(names.length) || !matches.some(Boolean);
+  }
+
+  certificateFile.addEventListener("change", async () => {
+    const state = certificateDraft;
+    const file = certificateFile.files[0];
+    const statusLine = el("certificate-file-status");
+    state.pages = [];
+    certificatePages.replaceChildren();
+    el("save-certificates").hidden = true;
+    setCertificateError("certificate-file-error", "");
+    setCertificateError("certificate-selection-error", "");
+    certificateFile.removeAttribute("aria-invalid");
+    statusLine.textContent = "";
+    if (state.task) {
+      void state.task.destroy().catch(() => {});
+      state.task = null;
+    }
+    if (!file) return;
+    certificateFile.disabled = true;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (state !== certificateDraft) return;
+      if (!/\.pdf$/i.test(file.name) || !new TextDecoder().decode(bytes.subarray(0, 1024)).includes("%PDF-")) {
+        throw new Error("เลือกไฟล์ PDF (.pdf)");
+      }
+      const { pdfJs, pdfLib } = state.libraries;
+      statusLine.textContent = "กำลังเปิด PDF…";
+      state.task = certificateRenderTask(pdfJs, bytes);
+      state.pdf = await state.task.promise;
+      state.source = await pdfLib.PDFDocument.load(bytes);
+      if (state !== certificateDraft) return;
+      const total = state.pdf.numPages;
+      if (!total || total !== state.source.getPageCount()) throw new Error();
+      const students = state.row.competition_award_students;
+      const matches = defaultCertificateMatches(total, students);
+      const studentOptions = options(students.map(link => ({
+        value:link.student_id, label:studentLabel(link) + (link.certificate_path ? " (แทนใบเดิม)" : "")
+      })), "ไม่ใช้หน้านี้");
+      for (const [index, match] of matches.entries()) {
+        const number = index + 1;
+        const page = document.createElement("div");
+        page.className = "certificate-page";
+        page.innerHTML = `<button type="button" class="certificate-thumb" data-preview-page="${index}"
+            aria-label="ขยายเกียรติบัตรหน้า ${number}" disabled><canvas aria-hidden="true"></canvas><span>ขยายภาพ</span></button>
+          <label for="certificate-match-${number}">หน้า ${number} · นักเรียน</label>
+          <select id="certificate-match-${number}" aria-describedby="certificate-selection-error" disabled>${studentOptions}</select>
+          <p class="error" role="alert" hidden></p>`;
+        const select = page.querySelector("select");
+        select.value = match;
+        state.pages.push({ index, select, error:page.querySelector(".error") });
+        statusLine.textContent = `กำลังแสดงภาพหน้า ${number}/${total}`;
+        await renderCertificatePage(state.pdf, index, page.querySelector("canvas"), 760);
+        if (state !== certificateDraft) return;
+        page.querySelector("button").disabled = select.disabled = false;
+        certificatePages.appendChild(page);
+      }
+      statusLine.textContent = `PDF ${total} หน้า`;
+      el("save-certificates").hidden = false;
+      syncCertificateMatches();
+    } catch (error) {
+      if (state !== certificateDraft) return;
+      const message = error instanceof state.libraries.pdfJs.PasswordException ||
+        error instanceof state.libraries.pdfLib.EncryptedPDFError
+        ? "ไฟล์ PDF มีรหัสผ่าน บันทึกเป็น PDF ที่เปิดได้โดยไม่ใช้รหัสผ่านแล้วเลือกใหม่"
+        : error.message === "เลือกไฟล์ PDF (.pdf)" ? error.message : "เปิดไฟล์ PDF ไม่ได้ ตรวจไฟล์แล้วเลือกใหม่";
+      setCertificateError("certificate-file-error", message);
+      certificateFile.setAttribute("aria-invalid", "true");
+      statusLine.textContent = "";
+      certificatePages.replaceChildren();
+      if (state.task) void state.task.destroy().catch(() => {});
+      state.task = null;
+      certificateFile.value = "";
+    } finally {
+      if (state === certificateDraft) certificateFile.disabled = false;
+    }
+  });
+
+  certificatePages.addEventListener("change", syncCertificateMatches);
+  certificatePages.addEventListener("click", async event => {
+    const trigger = event.target.closest("[data-preview-page]");
+    if (!trigger || certificatePreview.open || !certificateDraft?.pdf) return;
+    const index = Number(trigger.dataset.previewPage);
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `เกียรติบัตรหน้า ${index + 1}`);
+    el("certificate-preview-title").textContent = `เกียรติบัตรหน้า ${index + 1}`;
+    const previewPage = el("certificate-preview-page");
+    const statusLine = el("certificate-preview-status");
+    previewPage.replaceChildren(canvas);
+    canvas.hidden = true;
+    statusLine.textContent = "กำลังขยายภาพ…";
+    certificatePreview.showModal();
+    certificatePreview.scrollTop = 0;
+    el("close-certificate-preview").focus();
+    try {
+      await renderCertificatePage(certificateDraft.pdf, index, canvas, 1800);
+      if (canvas.isConnected) {
+        canvas.hidden = false;
+        statusLine.textContent = "";
+        previewPage.scrollLeft = (previewPage.scrollWidth - previewPage.clientWidth) / 2;
+      }
+    } catch {
+      if (canvas.isConnected) statusLine.textContent = "ขยายภาพไม่สำเร็จ ปิดแล้วลองใหม่";
+    }
+  });
+
+  el("close-certificate-preview").addEventListener("click", () => certificatePreview.close());
+  certificatePreview.addEventListener("close", () => el("certificate-preview-page").replaceChildren());
+
+  async function submitCertificates(retry = false) {
+    const state = certificateDraft;
+    if (!state || busy) return;
+    if (!retry) syncCertificateMatches();
+    if (!retry && el("save-certificates").disabled) return;
+    const students = new Map(state.row.competition_award_students.map(link => [link.student_id, link]));
+    const queue = retry ? state.failures : state.pages.filter(({ select }) => select.value);
+    const progress = el("certificate-progress");
+    state.failures = [];
+    if (!retry) state.total = queue.length;
+    busy = true;
+    certificateFile.disabled = el("close-certificate-dialog").disabled = el("retry-certificates").disabled = true;
+    for (const { select } of state.pages) select.disabled = true;
+    el("save-certificates").hidden = el("retry-certificates").hidden = true;
+    setCertificateError("certificate-upload-error", "");
+    try {
+      for (const [index, page] of queue.entries()) {
+        const link = students.get(page.select.value);
+        progress.textContent = `กำลังอัปโหลด ${index + 1}/${queue.length} · ${studentLabel(link)}`;
+        page.error.hidden = true;
+        try {
+          const bytes = await copyCertificatePage(state.libraries.pdfLib, state.source, page.index);
+          link.certificate_path = await attachCertificate(sb, state.row.id, link.student_id, bytes);
+          state.finished++;
+        } catch (error) {
+          state.failures.push(page);
+          page.error.textContent = `${studentLabel(link)} · ${error.message || "แนบเกียรติบัตรไม่สำเร็จ"}`;
+          page.error.hidden = false;
+        }
+      }
+      refreshCertificateDetails(`แนบเกียรติบัตรแล้ว ${state.finished}/${state.total} ใบ`);
+      if (state.failures.length) {
+        progress.textContent = `แนบแล้ว ${state.finished}/${state.total} ใบ`;
+        const failed = state.failures.map(({ select }) => studentLabel(students.get(select.value))).join(" · ");
+        setCertificateError("certificate-upload-error", `แนบไม่สำเร็จ: ${failed}`);
+        el("retry-certificates").hidden = false;
+        el("certificate-upload-error").focus();
+      } else {
+        certificateDialog.close();
+      }
+    } finally {
+      busy = el("close-certificate-dialog").disabled = el("retry-certificates").disabled = false;
+    }
+  }
+
+  el("certificate-form").addEventListener("submit", event => {
+    event.preventDefault();
+    if (!el("save-certificates").hidden) void submitCertificates();
+  });
+  el("retry-certificates").addEventListener("click", () => void submitCertificates(true));
+  el("close-certificate-dialog").addEventListener("click", () => certificateDialog.close());
+  certificateDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+  certificateDialog.addEventListener("close", () => {
+    if (certificateDraft?.task) void certificateDraft.task.destroy().catch(() => {});
+    certificateDraft = null;
+    certificatePages.replaceChildren();
+    certificateFile.value = "";
+    el("attach-certificate").focus();
+  });
 
   function renderList() {
     for (const button of document.querySelectorAll("[data-scope]")) {
@@ -387,7 +761,7 @@ if (session) {
     try {
       const [awardsResult, eventsResult] = await Promise.all([
         fetchAllRows(() => sb.from("competition_awards").select(
-          "*,competition_award_students(student_id,students(name,grade_level,classroom,student_year_placements(year,grade_level,classroom)))," +
+          "*,competition_award_students(student_id,certificate_path,students(name,grade_level,classroom,student_year_placements(year,grade_level,classroom)))," +
           "competition_award_coaches(staff_id,staff(full_name)),staff_field_duties(start_date,title)"
         ).eq("year", year).eq("competition_award_students.students.student_year_placements.year", year)),
         awardsOnly ? Promise.resolve(null) : fetchAllRows(() => sb.from("competition_events").select(eventColumns).eq("year", year))
@@ -580,6 +954,9 @@ if (session) {
     el("award-fields").disabled = draft.readOnly;
     el("save-award").hidden = el("save-next").hidden = draft.readOnly || !hasFields;
     el("close-form").textContent = draft.readOnly ? "ปิด" : "ยกเลิก";
+    el("award-certificate-feedback").textContent = "";
+    setCertificateError("award-certificate-error", "");
+    renderCertificates();
     if (!hasFields) return;
     renderPicker("students");
     renderPicker("coaches");
@@ -654,10 +1031,14 @@ if (session) {
     for (const id of ["save-award", "save-next", "close-form"]) el(id).disabled = true;
     el("save-award").textContent = "กำลังบันทึก…";
     try {
+      const removedPaths = (draft.row?.competition_award_students || [])
+        .filter(link => link.certificate_path && !draft.students.picked.has(link.student_id))
+        .map(link => link.certificate_path);
       const { error } = await sb.rpc("save_competition_award", {
         p_id:draft.row?.id || null, p_award:award, p_student_ids:studentIds, p_coach_ids:coachIds
       });
       if (error) throw error;
+      await removeCertificateFiles(sb, removedPaths).catch(() => console.warn("เก็บกวาดไฟล์เกียรติบัตรไม่สำเร็จ"));
       const message = "บันทึกผลงานแล้ว";
       if (next) {
         const { event_id, comp_date, evidence_url } = award;
@@ -699,6 +1080,7 @@ if (session) {
 
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
   dialog.addEventListener("close", () => {
+    if (confirmingCertificateRemoval) return;
     draft = null;
     el("form-feedback").textContent = "";
     if (addEventFromAward) return openEventForm(null, opener);
@@ -898,6 +1280,11 @@ if (session) {
           title:"ลบผลงานนักเรียน", message:`ลบ “${row.activity_name}” พร้อมรายชื่อนักเรียน ${studentCount} คน และครูผู้ฝึกสอน ${row.competition_award_coaches.length} คนที่ผูกกับรายการนี้`,
           okLabel:"ลบผลงาน", requireText:row.activity_name, danger:true
         })) return;
+        const { data:current, error:checkError } = await sb.from("competition_awards").select("id")
+          .eq("id", row.id).eq("updated_at", row.updated_at).maybeSingle();
+        if (checkError) throw checkError;
+        if (!current) throw new Error("รายการอาจถูกแก้ไขแล้วหรือคุณไม่มีสิทธิ์ กรุณาเปิดหน้าใหม่");
+        await removeAwardCertificateFiles(sb, row.id);
         query = sb.from("competition_awards").delete().eq("updated_at", row.updated_at);
       } else {
         query = sb.from("competition_awards").update({
