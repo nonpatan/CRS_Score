@@ -22,7 +22,7 @@
   button, input, select { font-family:inherit; font-size:16px; }
   button { min-height:44px; cursor:pointer; } button:disabled { cursor:wait; opacity:.6; }
   input[type="text"], input[type="search"], select { min-height:46px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--white); color:var(--ink); }
-  button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, label:focus-within { outline:2px solid var(--teal); outline-offset:2px; }
+  button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, label:focus-within, .handover-link:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
   .note { padding:12px 14px; border-radius:12px; background:var(--amber-soft); color:var(--amber); font-size:14px; }
   summary { cursor:pointer; font-weight:600; min-height:44px; display:flex; align-items:center; gap:8px; }
   summary::before { content:"▸"; } details[open] > summary::before { content:"▾"; }
@@ -35,7 +35,7 @@
   .summary-tile b { display:block; } .summary-counts { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:13px; color:var(--muted); }
   .summary-counts strong { font-size:22px; color:var(--teal); } .summary-counts .pending strong { color:var(--amber); }
   .search { display:flex; flex-wrap:wrap; align-items:center; gap:10px; } .search input { flex:1 1 240px; min-width:0; } .count { font-size:14px; color:var(--muted); }
-  .filters { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
+  .filters { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
   .filter-chip { padding:6px 12px; border:1px solid var(--line); border-radius:999px; color:var(--muted); background:var(--white); font-size:14px; }
   .filter-chip[aria-pressed="true"] { background:var(--teal-soft); color:var(--teal); border-color:var(--teal); }
   .approval-list { list-style:none; padding:0; margin:0; }
@@ -53,6 +53,8 @@
   .permissions-table th { padding:10px 5px; background:var(--bg); color:var(--muted); text-align:left; font-weight:600; }
   .permissions-table th:first-child { width:24%; } .permissions-table td { padding:12px 5px; border-bottom:1px solid var(--line); vertical-align:middle; }
   .user-name { display:block; font-size:15px; overflow-wrap:anywhere; } .user-mail { display:block; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+  .departed-badge { display:inline-block; margin-inline-start:6px; padding:0 6px; border-radius:999px; color:var(--danger); background:var(--danger-soft); white-space:nowrap; }
+  .handover-link { display:inline-flex; align-items:center; min-width:44px; min-height:44px; color:var(--teal); }
   .dept-label { display:none; } .permission-control { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
   .permission-group { display:inline-flex; padding:3px; gap:2px; background:var(--bg); border-radius:10px; max-width:100%; }
   .permission-group button { min-height:32px; padding:4px 7px; border:0; border-radius:7px; font-size:13px; font-weight:600; color:var(--muted); background:transparent; white-space:nowrap; }
@@ -90,7 +92,7 @@
       <ul id="pending-list" class="approval-list"></ul>
     </section>
     <div class="card" id="permissions-card">
-      <div class="search"><input id="q" type="search" aria-label="ค้นหาชื่อหรืออีเมล" placeholder="ค้นหาชื่อหรืออีเมล" autocomplete="off"><span class="count" id="count"></span></div>
+      <div class="search"><input id="q" type="search" aria-label="ค้นหาชื่อหรืออีเมล" placeholder="ค้นหาชื่อหรืออีเมล" autocomplete="off"><span class="count" id="count" role="status"></span></div>
       <div id="filters" class="filters" role="group" aria-label="กรองผู้ใช้"></div>
       <details class="note"><summary>สิทธิ์ระดับฝ่ายทำงานอย่างไร</summary>
         ผู้ที่ได้รับอนุญาตในฝ่ายใด จะทำงานในหน้าของฝ่ายนั้นได้เหมือน admin — <b>เพิ่มและแก้ไขได้ แต่ลบไม่ได้</b>
@@ -157,8 +159,10 @@
   const key = (userId, dept) => userId + "||" + dept;
 
   const OPTIONS = [["none", "—"], ["pending", "รอ"], ["granted", "อนุญาต"]];
-  const FILTERS = [["all", "ทั้งหมด"], ["granted", "มีสิทธิ์"], ["pending", "รออนุญาต"], ["none", "ยังไม่อยู่ฝ่ายใด"]];
+  const FILTERS = [["all", "ทั้งหมด"], ["granted", "มีสิทธิ์"], ["pending", "รออนุญาต"], ["none", "ยังไม่อยู่ฝ่ายใด"], ["departed", "ออกแล้ว"]];
+  const DEPARTED_BADGE = '<span class="meta departed-badge">ออกแล้ว</span>';
   let activeFilter = "all";
+  let departedUserIds = new Set();
   const saving = new Set();
   const savedUntil = new Map();
   const approving = new Set();
@@ -166,11 +170,15 @@
   let clerkGrants = null;
   let clerkSaving = false;
   const isStaff = user => ["admin", "teacher"].includes(user.role);
+  const isDeparted = (userId, role) => role !== "admin" && departedUserIds.has(userId);
   function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   }
   function matchesFilter(user, filter) {
     if (!isStaff(user)) return false;
+    const departed = isDeparted(user.id, user.role);
+    if (filter === "departed") return departed;
+    if (departed) return false;
     if (filter === "all") return true;
     if (user.role === "admin") return false;
     const states = DEPARTMENTS.map(d => stateOf(user.id, d));
@@ -178,11 +186,14 @@
   }
   function permissionStats() {
     const staffUsers = users.filter(isStaff);
+    const activeTeachers = staffUsers.filter(u => u.role === "teacher" && !isDeparted(u.id, u.role));
+    const filterCounts = FILTERS.map(([filter]) => [filter, staffUsers.filter(u => matchesFilter(u, filter)).length])
+      .filter(([filter, count]) => filter !== "departed" || count > 0);
     return {
       departments: DEPARTMENTS.map(department => ({ department,
-        granted: staffUsers.filter(u => u.role !== "admin" && stateOf(u.id, department) === "granted").length,
-        pending: staffUsers.filter(u => u.role !== "admin" && stateOf(u.id, department) === "pending").length })),
-      filters: Object.fromEntries(FILTERS.map(([filter]) => [filter, staffUsers.filter(u => matchesFilter(u, filter)).length]))
+        granted: activeTeachers.filter(u => stateOf(u.id, department) === "granted").length,
+        pending: activeTeachers.filter(u => stateOf(u.id, department) === "pending").length })),
+      filters: Object.fromEntries(filterCounts)
     };
   }
 
@@ -203,21 +214,28 @@
     renderPendingAccounts();
     const staffUsers = users.filter(isStaff);
     const focused = document.activeElement;
+    const focusedFilter = focused?.dataset?.filter;
     const focusedGroup = focused && elList.contains(focused) ? focused.closest(".permission-group") : null;
     const focusTarget = focusedGroup ? { userId: focusedGroup.dataset.user, dept: focusedGroup.dataset.dept } : null;
     const stats = permissionStats();
     document.getElementById("department-summary").innerHTML = stats.departments.map(d =>
       `<div class="summary-tile"><b>${esc(d.department)}</b><div class="summary-counts"><span><strong>${d.granted}</strong> อนุญาต</span><span class="pending"><strong>${d.pending}</strong> รออนุญาต</span></div></div>`).join("");
-    document.getElementById("filters").innerHTML = FILTERS.map(([filter, label]) =>
+    const elFilters = document.getElementById("filters");
+    elFilters.innerHTML = FILTERS.filter(([filter]) => filter in stats.filters).map(([filter, label]) =>
       `<button type="button" class="filter-chip" data-filter="${filter}" aria-pressed="${filter === activeFilter}">${label} ${stats.filters[filter]}</button>`).join("");
+    if (focusedFilter) elFilters.querySelector(`[data-filter="${focusedFilter}"]`)?.focus({ preventScroll: true });
     const q = elQ.value.trim().toLowerCase();
     const shown = staffUsers.filter(u => matchesFilter(u, activeFilter) && (!q ||
       (u.name || staffNames.get(u.id) || "").toLowerCase().includes(q) || (u.email || "").toLowerCase().includes(q)));
-    elCount.textContent = `ผู้ใช้ ${shown.length} คน` + (shown.length !== staffUsers.length ? ` (จากทั้งหมด ${staffUsers.length})` : "");
+    const total = (activeFilter === "departed" ? stats.filters.departed : stats.filters.all) ?? 0;
+    const resultCount = `ผู้ใช้ ${shown.length} คน` + (shown.length !== total ? ` (จากทั้งหมด ${total})` : "");
+    if (elCount.textContent !== resultCount) elCount.textContent = resultCount;
     if (!shown.length) { elList.innerHTML = '<div class="empty">ไม่พบผู้ใช้ที่ตรงกับคำค้นหรือตัวกรอง</div>'; return; }
     elList.innerHTML = '<table class="permissions-table"><thead><tr><th scope="col">ผู้ใช้</th>' +
       DEPARTMENTS.map(d => `<th scope="col">${esc(d)}</th>`).join("") + '</tr></thead><tbody>' + shown.map(u => {
-        const who = `<td class="who"><b class="user-name">${esc(u.name || staffNames.get(u.id) || "(ยังไม่ตั้งชื่อ)")}</b><span class="user-mail">${esc(u.email || "")}</span></td>`;
+        const departed = isDeparted(u.id, u.role);
+        const handover = departed ? '<a class="handover-link" href="handover.html">ส่งมอบงาน →</a>' : "";
+        const who = `<td class="who"><b class="user-name">${esc(u.name || staffNames.get(u.id) || "(ยังไม่ตั้งชื่อ)")}${departed ? DEPARTED_BADGE : ""}</b><span class="user-mail">${esc(u.email || "")}</span>${handover}</td>`;
         const body = u.role === "admin" ? '<td colspan="4"><span class="admin-all">admin · มีสิทธิ์ทุกฝ่ายอยู่แล้ว</span></td>'
           : DEPARTMENTS.map(d => {
             const st = stateOf(u.id, d), k = key(u.id, d);
@@ -337,7 +355,7 @@
   function renderClerkOptions() {
     const selected = elClerkUser.value;
     const assigned = new Set(clerkGrants.map(row => row.user_id));
-    const candidates = users.filter(user => user.role === "teacher" && !assigned.has(user.id));
+    const candidates = users.filter(user => user.role === "teacher" && !isDeparted(user.id, user.role) && !assigned.has(user.id));
     const placeholder = candidates.length ? "เลือกบัญชีครู" : "ไม่มีบัญชีครูให้เลือก";
     elClerkUser.replaceChildren(new Option(placeholder, ""), ...candidates.map(user =>
       new Option([clerkName(user.id, user), user.email].filter(Boolean).join(" · "), user.id)));
@@ -368,7 +386,8 @@
       const user = users.find(u => u.id === row.user_id);
       const name = clerkName(row.user_id, user);
       const date = clerkGrantDate.format(new Date(row.granted_at));
-      return `<li class="approval-row"><div class="approval-who"><b class="user-name">${esc(name)}</b>` +
+      const badge = isDeparted(row.user_id, user?.role) ? DEPARTED_BADGE : "";
+      return `<li class="approval-row"><div class="approval-who"><b class="user-name">${esc(name)}${badge}</b>` +
         `<span class="user-mail">${esc(user?.email || "")}</span><span class="meta">ให้สิทธิ์ ${esc(date)}</span></div>` +
         `<button type="button" class="danger" data-revoke="${esc(row.user_id)}" aria-label="ถอนสิทธิ์สารบรรณของ ${esc(user?.email || name)}">ถอน</button></li>`;
     }).join("");
@@ -393,7 +412,7 @@
     if (!clerkGrants || clerkSaving) return;
     const user = users.find(u => u.id === userId);
     const hasGrant = clerkGrants.some(row => row.user_id === userId);
-    if (revokeButton ? !hasGrant : (hasGrant || user?.role !== "teacher")) return;
+    if (revokeButton ? !hasGrant : (hasGrant || user?.role !== "teacher" || isDeparted(userId, user.role))) return;
 
     // ล็อกตั้งแต่เปิดกล่องยืนยัน แล้วเปิดให้ทำรายการถัดไปเมื่อโหลดรายชื่อล่าสุดแล้ว
     clerkSaving = true;
@@ -449,6 +468,18 @@
     restoreClerkFocus();
   });
 
+  async function loadDepartedUserIds() {
+    // ถ้าโหลดสถานะไม่ได้ ให้แสดงบัญชีตามเดิมและจัดการสิทธิ์ต่อได้
+    try {
+      const { data, error } = await fetchAllRows(() => sb.from("staff")
+        .select("id,user_id,is_active").not("user_id", "is", null));
+      if (error) return new Set();
+      return new Set(data.filter(row => row.is_active === false).map(row => row.user_id));
+    } catch {
+      return new Set();
+    }
+  }
+
   (async () => {
     const session = await requireAuth();
     if (!session) return;
@@ -463,12 +494,14 @@
       return;
     }
 
-    const [{ data: profileRows, error: profileError }, deptRows, names] = await Promise.all([
+    const [{ data: profileRows, error: profileError }, deptRows, names, departedIds] = await Promise.all([
       sb.from("profiles").select("id,email,name,role").order("email"),
       listAllUserDepartments(),
-      getStaffNamesByUser()
+      getStaffNamesByUser(),
+      loadDepartedUserIds()
     ]);
     staffNames = names;
+    departedUserIds = departedIds;
 
     if (profileError) {
       elGate.style.display = "";
