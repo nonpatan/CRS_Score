@@ -42,7 +42,12 @@
   .approval-row { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--line); }
   .approval-who { flex:1 1 200px; min-width:0; }
   .ghost { min-height:44px; padding:10px 14px; border:1px solid var(--teal); border-radius:8px; color:var(--teal); background:var(--teal-soft); }
-  #pending-title:focus { outline:2px solid var(--teal); outline-offset:2px; }
+  #pending-title:focus, #clerk-title:focus { outline:2px solid var(--teal); outline-offset:2px; }
+  #clerk-form { margin-top:16px; }
+  .clerk-picker { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+  .clerk-picker select { flex:1 1 240px; min-width:0; max-width:100%; }
+  #clerk-card button { min-width:44px; }
+  #clerk-card .danger { padding:10px 14px; border:1px solid var(--danger); border-radius:8px; }
   #crs-confirm-message { overflow-wrap:anywhere; }
   .permissions-table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:14px; margin-top:16px; }
   .permissions-table th { padding:10px 5px; background:var(--bg); color:var(--muted); text-align:left; font-weight:600; }
@@ -71,7 +76,7 @@
 
 <div class="wrap">
 <header>
-  <h1>จัดการสิทธิ์ผู้ใช้</h1><p>กำหนดว่าใครอยู่ฝ่ายไหน และอนุญาตให้ทำงานในฝ่ายนั้นได้หรือไม่</p>
+  <h1>จัดการสิทธิ์ผู้ใช้</h1><p>จัดการสิทธิ์รายฝ่ายและกำหนดผู้ทำงานสารบรรณ</p>
   <div class="nav"><a href="dashboard.html">ภาพรวม</a><a href="academic/index.html">ฝ่ายวิชาการ</a><a href="finance/index.html">ฝ่ายการเงิน</a><a href="personnel/index.html">ฝ่ายบุคคล</a><a href="general-affairs/index.html">บริหารทั่วไป</a><a href="permissions.html" data-restricted hidden>จัดการสิทธิ์ผู้ใช้</a><a href="handover.html" data-restricted hidden>ส่งมอบงานครู</a><a href="profile.html">ข้อมูลส่วนตัว</a></div>
   <script src="app-shell.js?v=20261213-1"></script>
 </header>
@@ -96,12 +101,26 @@
       <p class="hint">— ไม่อยู่ฝ่ายนี้ · รอ = อยู่ฝ่ายนี้ ยังไม่อนุญาต · อนุญาต = ทำงานในฝ่ายนี้ได้</p>
       <div id="list"></div>
     </div>
+    <section class="card" id="clerk-card" aria-labelledby="clerk-title">
+      <h2 id="clerk-title" tabindex="-1">งานเฉพาะ · สารบรรณ</h2>
+      <p class="hint">ผู้ทำงานสารบรรณลงรับหนังสือ แก้รายละเอียด ยกเลิก และเห็นหนังสือรับทุกฉบับได้โดยไม่ต้องมีสิทธิ์ฝ่ายบริหารทั่วไป · คนอื่นในฝ่ายเห็นเฉพาะหนังสือที่ ผอ. มอบให้ตัวเอง · admin เข้าได้เสมอและไม่รับแจ้งเตือน</p>
+      <p id="clerk-status" class="empty" role="status">กำลังโหลดรายชื่อผู้ทำงานสารบรรณ…</p>
+      <button type="button" class="ghost" id="clerk-retry" hidden>โหลดรายการใหม่</button>
+      <ul id="clerk-list" class="approval-list" aria-label="ผู้ทำงานสารบรรณ" hidden></ul>
+      <form id="clerk-form" hidden>
+        <label for="clerk-user">บัญชีครู</label>
+        <div class="clerk-picker">
+          <select id="clerk-user" required></select>
+          <button type="submit" class="ghost" id="clerk-add" disabled>เพิ่ม</button>
+        </div>
+      </form>
+    </section>
   </div>
   <div id="toast" class="toast" role="status"></div>
 </main></div>
 
 <script type="module">
-  import { sb, requireAuth, getProfile, DEPARTMENTS, getStaffNamesByUser,
+  import { sb, requireAuth, getProfile, DEPARTMENTS, getStaffNamesByUser, fetchAllRows,
            listAllUserDepartments, setUserDepartment, removeUserDepartment, signOut, applyRestrictedMenuAccess } from "./supabase-client.js?v=20261212-2";
 
   const elGate = document.getElementById("gate");
@@ -111,6 +130,14 @@
   const elQ = document.getElementById("q");
   const elCount = document.getElementById("count");
   const elToast = document.getElementById("toast");
+  const elClerkCard = document.getElementById("clerk-card");
+  const elClerkTitle = document.getElementById("clerk-title");
+  const elClerkStatus = document.getElementById("clerk-status");
+  const elClerkRetry = document.getElementById("clerk-retry");
+  const elClerkList = document.getElementById("clerk-list");
+  const elClerkForm = document.getElementById("clerk-form");
+  const elClerkUser = document.getElementById("clerk-user");
+  const elClerkAdd = document.getElementById("clerk-add");
 
   let toastTimer = null;
   function toast(msg, isError) {
@@ -135,6 +162,9 @@
   const saving = new Set();
   const savedUntil = new Map();
   const approving = new Set();
+  const CLERK_DUTY = "สารบรรณ";
+  let clerkGrants = null;
+  let clerkSaving = false;
   const isStaff = user => ["admin", "teacher"].includes(user.role);
   function esc(value) {
     return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -230,6 +260,7 @@
       const { error } = await sb.rpc("approve_staff_account", { p_user_id: userId });
       if (error) throw error;
       user.role = "teacher";
+      if (clerkGrants && !clerkSaving) renderClerkOptions();
       approved = true;
       toast("อนุมัติแล้ว — ให้สิทธิ์ฝ่ายต่อได้ในตารางด้านล่าง");
     } catch (e) {
@@ -300,6 +331,124 @@
   elQ.addEventListener("input", render);
   document.getElementById("btn-signout").addEventListener("click", ev => { ev.preventDefault(); signOut(); });
 
+  const clerkGrantDate = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeZone: "Asia/Bangkok" });
+  const clerkName = (userId, user) => user?.name || staffNames.get(userId) || "(ยังไม่ตั้งชื่อ)";
+
+  function renderClerkOptions() {
+    const selected = elClerkUser.value;
+    const assigned = new Set(clerkGrants.map(row => row.user_id));
+    const candidates = users.filter(user => user.role === "teacher" && !assigned.has(user.id));
+    const placeholder = candidates.length ? "เลือกบัญชีครู" : "ไม่มีบัญชีครูให้เลือก";
+    elClerkUser.replaceChildren(new Option(placeholder, ""), ...candidates.map(user =>
+      new Option([clerkName(user.id, user), user.email].filter(Boolean).join(" · "), user.id)));
+    if (candidates.some(user => user.id === selected)) elClerkUser.value = selected;
+    elClerkUser.disabled = candidates.length === 0;
+    elClerkAdd.disabled = !elClerkUser.value;
+  }
+
+  async function loadClerkGrants() {
+    elClerkRetry.hidden = true;
+    elClerkStatus.hidden = false;
+    elClerkStatus.textContent = "กำลังโหลดรายชื่อผู้ทำงานสารบรรณ…";
+    try {
+      const { data, error } = await fetchAllRows(() => sb.from("user_duties")
+        .select("user_id,granted_at").eq("duty", CLERK_DUTY), "user_id");
+      if (error) throw error;
+      clerkGrants = data;
+    } catch (e) {
+      clerkGrants = null;
+      elClerkList.replaceChildren();
+      elClerkList.hidden = elClerkForm.hidden = true;
+      elClerkStatus.textContent = e.code === "42501" ? "เฉพาะผู้ดูแลระบบ" : "โหลดรายชื่อผู้ทำงานสารบรรณไม่สำเร็จ";
+      elClerkRetry.hidden = false;
+      return;
+    }
+
+    elClerkList.innerHTML = clerkGrants.map(row => {
+      const user = users.find(u => u.id === row.user_id);
+      const name = clerkName(row.user_id, user);
+      const date = clerkGrantDate.format(new Date(row.granted_at));
+      return `<li class="approval-row"><div class="approval-who"><b class="user-name">${esc(name)}</b>` +
+        `<span class="user-mail">${esc(user?.email || "")}</span><span class="meta">ให้สิทธิ์ ${esc(date)}</span></div>` +
+        `<button type="button" class="danger" data-revoke="${esc(row.user_id)}" aria-label="ถอนสิทธิ์สารบรรณของ ${esc(user?.email || name)}">ถอน</button></li>`;
+    }).join("");
+    const hasClerks = clerkGrants.length > 0;
+    elClerkList.hidden = !hasClerks;
+    elClerkStatus.textContent = hasClerks ? "" : "ยังไม่มีผู้ทำงานสารบรรณ — มีแค่ admin ที่ลงรับหนังสือได้";
+    elClerkStatus.hidden = hasClerks;
+    elClerkForm.hidden = false;
+    renderClerkOptions();
+  }
+
+  function restoreClerkFocus(userId, revoked) {
+    if (document.activeElement !== document.body && !elClerkCard.contains(document.activeElement)) return;
+    const buttons = [...elClerkList.querySelectorAll("button[data-revoke]")];
+    const rowButton = buttons.find(b => b.dataset.revoke === userId) || buttons[0];
+    const picker = !elClerkForm.hidden && !elClerkUser.disabled && elClerkUser;
+    const retry = !elClerkRetry.hidden && elClerkRetry;
+    ((revoked && rowButton) || picker || rowButton || retry || elClerkTitle).focus();
+  }
+
+  async function changeClerkGrant(userId, revokeButton) {
+    if (!clerkGrants || clerkSaving) return;
+    const user = users.find(u => u.id === userId);
+    const hasGrant = clerkGrants.some(row => row.user_id === userId);
+    if (revokeButton ? !hasGrant : (hasGrant || user?.role !== "teacher")) return;
+
+    // ล็อกตั้งแต่เปิดกล่องยืนยัน แล้วเปิดให้ทำรายการถัดไปเมื่อโหลดรายชื่อล่าสุดแล้ว
+    clerkSaving = true;
+    let submitted = false;
+    try {
+      if (revokeButton) {
+        const lastClerkWarning = clerkGrants.length === 1 ? "\nจะไม่มีใครลงรับหนังสือได้ (นอกจาก admin)" : "";
+        if (!await window.crsAskConfirm({
+          title: "ถอนสิทธิ์สารบรรณ",
+          message: `${clerkName(userId, user)} จะลงรับหนังสือและเปิดทะเบียนไม่ได้อีก${lastClerkWarning}`,
+          okLabel: "ถอนสิทธิ์",
+          danger: true
+        })) return;
+      }
+
+      submitted = true;
+      elClerkUser.disabled = true;
+      elClerkAdd.disabled = true;
+      elClerkList.querySelectorAll("button").forEach(button => { button.disabled = true; });
+      (revokeButton || elClerkAdd).textContent = "กำลังบันทึก…";
+      const table = sb.from("user_duties");
+      const { error } = await (revokeButton
+        ? table.delete().eq("user_id", userId).eq("duty", CLERK_DUTY)
+        : table.insert({ user_id: userId, duty: CLERK_DUTY }));
+      if (error) throw error;
+      toast(revokeButton ? "ถอนสิทธิ์สารบรรณแล้ว" : "เพิ่มสิทธิ์สารบรรณแล้ว");
+    } catch (e) {
+      if (revokeButton || e.code !== "23505") {
+        const action = revokeButton ? "ถอน" : "เพิ่ม";
+        toast(e.code === "42501" ? "เฉพาะผู้ดูแลระบบ" : `${action}สิทธิ์สารบรรณไม่สำเร็จ`, true);
+      }
+    } finally {
+      if (submitted) {
+        await loadClerkGrants();
+        elClerkAdd.textContent = "เพิ่ม";
+        restoreClerkFocus(userId, Boolean(revokeButton));
+      }
+      clerkSaving = false;
+    }
+  }
+
+  elClerkUser.addEventListener("change", () => { elClerkAdd.disabled = !elClerkUser.value; });
+  elClerkForm.addEventListener("submit", ev => {
+    ev.preventDefault();
+    changeClerkGrant(elClerkUser.value, null);
+  });
+  elClerkList.addEventListener("click", ev => {
+    const button = ev.target.closest("button[data-revoke]");
+    if (button) changeClerkGrant(button.dataset.revoke, button);
+  });
+  elClerkRetry.addEventListener("click", async () => {
+    await loadClerkGrants();
+    restoreClerkFocus();
+  });
+
   (async () => {
     const session = await requireAuth();
     if (!session) return;
@@ -332,6 +481,7 @@
 
     elMain.style.display = "";
     render();
+    await loadClerkGrants();
   })();
 </script>
 </body>
