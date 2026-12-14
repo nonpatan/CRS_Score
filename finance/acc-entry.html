@@ -16,7 +16,7 @@
   body { font:16px/1.6 "Sarabun", sans-serif; margin:0; padding:16px; color:var(--ink); background:var(--bg); }
   .wrap { max-width:1056px; margin:0 auto; }
   .card { padding:16px; margin:0 0 16px; }
-  h2, h3, p { margin:0 0 8px; }
+  h2, h3, h4, p { margin:0 0 8px; }
   h2 { font-size:1.22rem; }
   h3 { font-size:1.05rem; }
   label { display:block; }
@@ -68,6 +68,23 @@
   .detail-lines { list-style:none; margin:4px 0 12px; padding:0; }
   .detail-lines li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
   .file-actions { margin-bottom:12px; }
+  .purchase-count, .purchase-tag { padding:2px 8px; border-radius:6px; background:var(--teal-soft); color:var(--teal); font-size:.8125rem; }
+  .purchase-callout { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; margin-bottom:16px; padding:8px 12px; border-radius:8px; background:var(--amber-soft); color:var(--amber); }
+  .purchase-callout a { display:inline-flex; align-items:center; color:inherit; padding:6px 0; border:0; }
+  .purchase-row { border-top:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere; }
+  .purchase-row .card-heading { align-items:flex-start; margin-bottom:0; }
+  .purchase-row .card-heading h3 { margin:0; }
+  .purchase-row .meta { margin-bottom:4px; }
+  .purchase-row [aria-expanded="true"] { background:var(--teal-soft); color:var(--teal); }
+  .purchase-editor { margin-top:12px; padding:12px; border:1px solid var(--line); border-radius:10px; min-width:0; }
+  .purchase-editor .voucher-title, #purchase-heading { scroll-margin-block:16px; }
+  .purchase-editor .totals { text-align:left; }
+  .purchase-source { margin-bottom:16px; }
+  .purchase-source .detail-lines { margin-bottom:8px; }
+  #receipt-dialog { width:min(92vw,720px); max-height:88dvh; border:1px solid var(--line); border-radius:12px; padding:16px; color:var(--ink); background:var(--white); }
+  #receipt-dialog::backdrop { background:color-mix(in srgb,var(--ink) 60%,transparent); }
+  #receipt-dialog img { display:block; max-width:100%; max-height:65dvh; object-fit:contain; margin-bottom:8px; }
+  #receipt-dialog a { display:inline-flex; align-items:center; min-height:44px; }
   @media (min-width:800px) {
     .line-editor { grid-template-columns:minmax(0,2fr) minmax(115px,1fr) minmax(0,1.2fr) auto; }
     .line-editor.general { grid-template-columns:minmax(0,2fr) repeat(2,minmax(100px,.85fr)) minmax(0,1.1fr) auto; }
@@ -81,7 +98,7 @@
   <h1>บันทึกรับ-จ่าย</h1>
   <p>ลงใบสำคัญและตรวจรายการบัญชีล่าสุด</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-entry.html" aria-current="page">บันทึกรับ-จ่าย</a></div>
-  <script src="../app-shell.js?v=20261214-4"></script>
+  <script src="../app-shell.js?v=20261214-5"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="card"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
@@ -91,8 +108,19 @@
       <button type="button" data-tab="pay" aria-pressed="false">จ่ายเงิน</button>
       <button type="button" data-tab="transfer" aria-pressed="false">โอนระหว่างบัญชี</button>
       <button type="button" data-tab="general" aria-pressed="false">รายการทั่วไป</button>
+      <button type="button" data-tab="purchase" aria-pressed="false">จากใบขอซื้อ <span id="purchase-count" class="purchase-count" hidden></span></button>
     </nav>
+    <div id="purchase-callout" class="purchase-callout" hidden>
+      <strong id="purchase-callout-text"></strong>
+      <a class="action-link" href="?tab=purchase">เปิดรายการรอลงบัญชี</a>
+    </div>
     <div id="voucher-forms"></div>
+    <section id="purchase-panel" aria-labelledby="purchase-heading" hidden>
+      <h2 id="purchase-heading" tabindex="-1">ใบขอซื้อที่รอลงบัญชี</h2>
+      <p id="purchase-status" class="hint" role="status" aria-atomic="true"></p>
+      <button type="button" id="retry-purchase" class="ghost" hidden>ลองโหลดรายการใหม่</button>
+      <div id="purchase-queue"></div>
+    </section>
   </section>
   <section class="card" id="recent-card" aria-labelledby="recent-heading" hidden>
     <div class="card-heading">
@@ -110,27 +138,35 @@
     <div id="recent-list"></div>
   </section>
   <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="receipt-dialog" aria-labelledby="receipt-title">
+    <div class="card-heading"><h2 id="receipt-title">ใบเสร็จร้าน</h2><button type="button" class="ghost">ปิด</button></div>
+    <div data-preview></div>
+  </dialog>
 </main>
 </div>
 <script type="module">
 import { sb, fetchAllRows, addDaysStr, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261212-2";
 import {
-  ACC_BUCKET, ENTRY_COLUMNS, MAX_AMOUNT, accError, accToast, accountOptions, amountLine, entryLabel,
-  esc, formatCents, inputCents, lineTotals, loadAccounts, loadAccSettings, payLines, postVoucher,
+  ACC_BUCKET, ENTRY_COLUMNS, MAX_AMOUNT, PURCHASE_ADVANCE_CODE, accError, accToast, accountOptions, amountLine, entryLabel,
+  esc, formatCents, inputCents, isPurchasePosted, lineTotals, loadAccounts, loadAccSettings, payLines, postVoucher, purchaseLines,
   receiveLines, startAccPage, transferLines, valueOf
-} from "./acc-core.js?v=20261214-4";
+} from "./acc-core.js?v=20261214-5";
+import { UUID, bindReceipts, itemText, reqLabel } from "./purchase-core.js?v=20261214-1";
 
 const modes = {
   receive:{ kind:"รับ", title:"รับเงิน", partner:"รับจาก", money:"รับเข้าบัญชี", mainType:"รายได้" },
   pay:{ kind:"จ่าย", title:"จ่ายเงิน", partner:"จ่ายให้", money:"จ่ายจากบัญชี", mainType:"ค่าใช้จ่าย" },
   transfer:{ kind:"โอน", title:"โอนระหว่างบัญชี" },
-  general:{ kind:"ทั่วไป", title:"รายการทั่วไป" }
+  general:{ kind:"ทั่วไป", title:"รายการทั่วไป" },
+  purchase:{ title:"จากใบขอซื้อ", partner:"จ่ายให้", money:"จ่ายจาก", mainType:"ค่าใช้จ่าย" }
 };
 const el = id => document.getElementById(id);
 const amountInput = (id, name, required = false) => `<input id="${id}" name="${name}" class="money" type="number" inputmode="decimal" min="0" max="${MAX_AMOUNT}" step="0.01"${required ? " required" : ""}>`;
 const optionPlaceholder = '<option value="">เลือกบัญชี</option>';
 const ordinary = account => account.active && !account.is_group && account.code !== "3102";
 const otherTypes = new Set(["สินทรัพย์", "หนี้สิน", "ส่วนของเจ้าของ"]);
+const bangkokDate = new Intl.DateTimeFormat("sv-SE", { timeZone:"Asia/Bangkok", year:"numeric", month:"2-digit", day:"2-digit" });
+const purchaseDate = row => bangkokDate.format(new Date(row.bought_at));
 
 await startAccPage("write", async (_, session) => {
   const [accounts, settings] = await Promise.all([loadAccounts(), loadAccSettings()]);
@@ -144,8 +180,12 @@ await startAccPage("write", async (_, session) => {
   const accountNames = new Map(accounts.map(account => [account.code, account.name]));
   const parentByCode = new Map(accounts.map(account => [account.code, account.parent_code]));
   const moneyOptions = accountOptions(accounts, account => ordinary(account) && account.is_money);
+  const advanceOption = accounts.some(account => account.code === PURCHASE_ADVANCE_CODE && ordinary(account))
+    ? `<option value="${PURCHASE_ADVANCE_CODE}">ผู้จัดการสำรองจ่าย (คืนเงินภายหลัง)</option>` : "";
   const generalOptions = accountOptions(accounts, ordinary);
-  const forms = new Map();
+  const forms = new Map(), purchaseForms = new Map();
+  const purchasePanel = el("purchase-panel"), purchaseQueue = el("purchase-queue");
+  let pendingPurchases = [], pendingLoaded = false, queueRevision = 0, selectedPurchase = "";
   let revision = 0, voidBusy = false, rememberedDate = noOpenDate ? minDate : today, shownTab;
 
   try {
@@ -168,33 +208,42 @@ await startAccPage("write", async (_, session) => {
     }
   }
 
-  function newForm(tab, mode) {
+  function newForm(tab, mode, request) {
     const general = tab === "general", transfer = tab === "transfer", cash = !!mode.money;
-    const categoryOptions = cash ? accountOptions(accounts, account => ordinary(account) && !account.is_money && account.type === mode.mainType)
-      + `<optgroup label="อื่น ๆ">${accountOptions(accounts, account => ordinary(account) && !account.is_money && otherTypes.has(account.type))}</optgroup>` : "";
+    const category = account => ordinary(account) && !account.is_money && (!request || account.code !== PURCHASE_ADVANCE_CODE);
+    const categoryOptions = cash ? accountOptions(accounts, account => category(account) && account.type === mode.mainType)
+      + `<optgroup label="อื่น ๆ">${accountOptions(accounts, account => category(account) && otherTypes.has(account.type))}</optgroup>` : "";
+    const boughtTotal = request ? inputCents(request.bought_total) : 0n;
+    const boughtDate = request ? purchaseDate(request) : "";
+    const dateNote = boughtDate && boughtDate < minDate
+      ? locked && boughtDate <= locked
+        ? `วันที่ซื้ออยู่ในงวดที่ปิดถึง ${thaiShortDateText(locked)} จึงใช้วันแรกที่เปิด ${thaiShortDateText(minDate)}`
+        : `วันที่ซื้ออยู่ก่อนวันเริ่มบัญชี จึงใช้ ${thaiShortDateText(minDate)}`
+      : locked ? `ปิดงวดถึง ${thaiShortDateText(locked)}` : "";
+    const sources = request ? optionPlaceholder + moneyOptions + advanceOption : moneyOptions || optionPlaceholder;
     const form = document.createElement("form");
     form.id = "voucher-" + tab;
     form.hidden = true;
     form.innerHTML = `
-      <h2 class="voucher-title">${mode.title}</h2>
+      ${request ? "" : `<h2 class="voucher-title">${mode.title}</h2>`}
       <fieldset class="voucher-fields" aria-label="ข้อมูลใบสำคัญ">
         ${general ? '<p class="hint">สำหรับปรับปรุงบัญชี เช่น ค่าเสื่อมราคา</p>' : ""}
         <div class="row2">
           <div class="field">
             <label for="${tab}-date">วันที่ <span aria-hidden="true">*</span></label>
-            <input type="date" name="date" id="${tab}-date" min="${minDate}" max="${today}" required${locked ? ` aria-describedby="${tab}-lock"` : ""}>
-            ${locked ? `<p class="hint" id="${tab}-lock">ปิดงวดถึง ${thaiShortDateText(locked)}</p>` : ""}
+            <input type="date" name="date" id="${tab}-date" min="${minDate}" max="${today}" required${dateNote ? ` aria-describedby="${tab}-lock"` : ""}>
+            ${dateNote ? `<p class="hint" id="${tab}-lock">${dateNote}</p>` : ""}
           </div>
           ${cash ? `<div class="field"><label for="${tab}-partner">${mode.partner}</label><input type="text" name="partner" id="${tab}-partner" maxlength="200"></div>` : ""}
         </div>
         <div class="field">
           <label for="${tab}-description">รายละเอียด <span aria-hidden="true">*</span></label>
-          <input type="text" name="description" id="${tab}-description" maxlength="300" required aria-describedby="${tab}-description-hint">
-          <p class="hint" id="${tab}-description-hint">ลงย้อนหลังเป็นยอดรวมรายเดือนได้ เช่น ค่าไฟ มิ.ย.</p>
+          <input type="text" name="description" id="${tab}-description" maxlength="300" required${request ? "" : ` aria-describedby="${tab}-description-hint"`}>
+          ${request ? "" : `<p class="hint" id="${tab}-description-hint">ลงย้อนหลังเป็นยอดรวมรายเดือนได้ เช่น ค่าไฟ มิ.ย.</p>`}
         </div>
         ${cash ? `<div class="field"><label for="${tab}-money">${mode.money} <span aria-hidden="true">*</span></label>
-          <select name="money" id="${tab}-money" required>${moneyOptions || optionPlaceholder}</select>
-          ${moneyOptions ? "" : '<p class="hint">เพิ่มหรือเปิดใช้บัญชีเงินใน <a href="acc-accounts.html">ผังบัญชี</a></p>'}</div>` : ""}
+          <select name="money" id="${tab}-money" required>${sources}</select>
+          ${moneyOptions || (request && advanceOption) ? "" : '<p class="hint">เพิ่มหรือเปิดใช้บัญชีเงินใน <a href="acc-accounts.html">ผังบัญชี</a></p>'}</div>` : ""}
         ${transfer ? `<div class="row2">
           <div class="field"><label for="${tab}-from">จากบัญชี <span aria-hidden="true">*</span></label>
             <select name="from" id="${tab}-from" required>${moneyOptions || optionPlaceholder}</select></div>
@@ -206,13 +255,13 @@ await startAccPage("write", async (_, session) => {
           <div class="line-list"></div><button type="button" class="ghost" data-add>เพิ่มบรรทัด</button>
           <p class="totals money" role="status"></p>` : ""}
         <div class="field">
-          <label for="${tab}-files">แนบรูปใบเสร็จหรือ PDF</label>
+          <label for="${tab}-files">${request ? "แนบไฟล์เพิ่มเติม" : "แนบรูปใบเสร็จหรือ PDF"}</label>
           <input type="file" class="upload" name="files" id="${tab}-files" multiple accept="image/jpeg,image/png,application/pdf" aria-describedby="${tab}-file-hint">
           <p id="${tab}-file-hint" class="hint">ไม่บังคับ · สูงสุด 10 ไฟล์ · ไฟล์ละไม่เกิน 10 MB หลังย่อรูป</p>
         </div>
       </fieldset>
       <div class="actions">
-        <button type="submit" class="primary" aria-describedby="${tab}-disabled">${mode.title === "รายการทั่วไป" ? "บันทึกรายการทั่วไป" : "บันทึก" + mode.title}</button>
+        <button type="submit" class="primary" aria-describedby="${tab}-disabled">${request ? "บันทึกใบสำคัญ" : "บันทึก" + mode.title}</button>
         <button type="button" class="ghost" data-retry hidden>ลองบันทึกใหม่</button>
       </div>
       <p class="hint" id="${tab}-disabled"></p>
@@ -225,7 +274,8 @@ await startAccPage("write", async (_, session) => {
     const retry = form.querySelector("[data-retry]"), progress = form.querySelector("[data-progress]");
     const errorMessage = form.querySelector("[data-error]"), disabledHint = form.querySelector("#" + tab + "-disabled");
     let rowId = 0, entryId = crypto.randomUUID(), busy = false, attempt = null;
-    fields.date.value = rememberedDate;
+    fields.date.value = request ? (boughtDate < minDate ? minDate : boughtDate > today ? today : boughtDate) : rememberedDate;
+    if (request) fields.description.value = `ซื้อตามใบขอซื้อ ${reqLabel(request)} — ${request.purpose}`.slice(0, 300);
     const unavailable = noOpenDate ? `ลงบัญชีได้ตั้งแต่ ${thaiShortDateText(minDate)}` : "";
     disabledHint.textContent = unavailable;
     save.disabled = noOpenDate;
@@ -243,6 +293,7 @@ await startAccPage("write", async (_, session) => {
         <button type="button" class="ghost" data-remove aria-label="เอาบรรทัด ${rowId} ออก">เอาออก</button>`;
       lineList.append(row);
       if (focus) row.querySelector("select").focus();
+      return row;
     }
 
     function readRows() {
@@ -275,6 +326,18 @@ await startAccPage("write", async (_, session) => {
         } catch {
           complete = false;
         }
+      }
+      if (request) {
+        const diff = total - boughtTotal;
+        totals.textContent = `รวม ${formatCents(total)} / ยอดซื้อ ${formatCents(boughtTotal)} บาท · ${diff === 0n ? "ยอดตรงกัน"
+          : `${diff > 0n ? "เกิน" : "ขาด"} ${formatCents(diff > 0n ? diff : -diff)} บาท`}`;
+        totals.toggleAttribute("data-unbalanced", diff !== 0n || !complete || boughtTotal === 0n);
+        disabledHint.textContent = unavailable || (boughtTotal === 0n ? "ยอดซื้อเป็น 0.00 บาท ลงบัญชีได้เฉพาะยอดมากกว่า 0"
+          : diff !== 0n ? "ปรับยอดรวมให้เท่ากับยอดซื้อจริงก่อนบันทึก"
+          : !complete ? "เลือกหมวดและกรอกจำนวนเงินในแต่ละบรรทัด"
+          : !fields.money.value ? "เลือกแหล่งเงินก่อนบันทึก" : "");
+        save.disabled = Boolean(disabledHint.textContent) || busy || Boolean(attempt);
+        return;
       }
       if (!general) {
         totals.textContent = `ยอดรวม ${formatCents(total)} บาท`;
@@ -333,19 +396,23 @@ await startAccPage("write", async (_, session) => {
       if (!description) throw new Error("กรอกรายละเอียด");
       const files = [...fields.files.files];
       if (files.length > 10) throw new Error("แนบไฟล์ได้ไม่เกิน 10 ไฟล์");
-      let lines;
+      let kind = mode.kind, lines;
       if (transfer) lines = transferLines(fields.from.value, fields.to.value, fields.amount.value);
       else {
         const rows = readRows();
         if (!rows.length || rows.some(row => row.bad || !row.account_code)) throw new Error("เลือกบัญชีและกรอกจำนวนเงินในแต่ละบรรทัด");
-        if (general) {
+        if (request) {
+          ({ kind, lines } = purchaseLines(fields.money.value, rows));
+          if (lineTotals(lines).debit !== boughtTotal) throw new Error("ยอดรวมต้องเท่ากับยอดซื้อจริง");
+        } else if (general) {
           lines = rows.map(row => amountLine(row.account_code, inputCents(row.debit), inputCents(row.credit), row.note));
         } else {
           lines = (tab === "receive" ? receiveLines : payLines)(fields.money.value, rows);
         }
       }
-      return { files, payload:{ p_id:entryId, p_kind:mode.kind, p_date:date, p_description:description,
-        p_counterparty:fields.partner?.value.trim() || null, p_lines:lines } };
+      return { files, payload:{ p_id:entryId, p_kind:kind, p_date:date, p_description:description,
+        p_counterparty:fields.partner?.value.trim() || null, p_lines:lines,
+        ...(request ? { p_request:request.id } : {}) } };
     }
 
     async function submit() {
@@ -366,15 +433,44 @@ await startAccPage("write", async (_, session) => {
         save.disabled = retry.disabled = true;
         fieldset.disabled = true;
         form.dataset.pending = "true";
-        rememberDate(attempt.payload.p_date, form);
-        const result = await postVoucher(attempt, message => { progress.textContent = message; });
+        if (!request) rememberDate(attempt.payload.p_date, form);
+        const { p_id:id, p_kind:kind } = attempt.payload;
+        const result = await postVoucher(attempt, message => { progress.textContent = message; },
+          request ? "acc_post_purchase" : "acc_post");
         attempt = null;
         delete form.dataset.pending;
+        if (request) {
+          let entry = result.entry;
+          if (result.duplicate) {
+            // บันทึกสำเร็จตั้งแต่ครั้งก่อน ขอเลขใบเพื่อแสดงผลโดยไม่ส่งซ้ำ
+            try {
+              entry = valueOf(await sb.from("acc_entries").select("kind,entry_year,entry_no").eq("id", id).maybeSingle());
+            } catch { /* ผลการลงบัญชียืนยันแล้ว แม้โหลดเลขใบไม่สำเร็จ */ }
+          }
+          accToast(entry ? `บันทึก ${entryLabel(entry)} แล้ว (${reqLabel(request)})` : `บันทึกใบสำคัญแล้ว (${reqLabel(request)})`);
+          if (el("recent-kind").value && el("recent-kind").value !== kind) el("recent-kind").value = kind;
+          await finishPurchase(request);
+          return;
+        }
         resetForm();
         accToast(result.duplicate ? "ใบสำคัญนี้บันทึกไปแล้ว แสดงในรายการล่าสุด" : `บันทึก ${entryLabel(result.entry)} แล้ว`);
         if (el("recent-kind").value && el("recent-kind").value !== mode.kind) el("recent-kind").value = mode.kind;
         await loadRecent();
       } catch (error) {
+        if (request && isPurchasePosted(error)) {
+          accToast(`${reqLabel(request)} ลงบัญชีแล้ว กำลังโหลดรายการล่าสุด`);
+          if (attempt?.cleanupPending) {
+            // ใบที่อีกคนลงมีผลแล้ว พยายามเก็บไฟล์ของรายการที่ไม่ได้บันทึกอีกครั้ง
+            try {
+              valueOf(await sb.storage.from(ACC_BUCKET).remove(attempt.paths));
+            } catch {
+              accToast(`${reqLabel(request)} ลงบัญชีแล้ว แต่ล้างไฟล์แนบของครั้งนี้ไม่สำเร็จ`, false);
+            }
+          }
+          attempt = null;
+          await finishPurchase(request);
+          return;
+        }
         if (!attempt?.uncertain && !attempt?.cleanupPending) attempt = null;
         showError(attempt?.uncertain ? "ยังยืนยันผลการบันทึกไม่ได้ กดลองบันทึกใหม่เพื่อใช้เลขอ้างอิงเดิม"
           : accError(error, "บันทึกใบสำคัญไม่สำเร็จ"), Boolean(attempt || form.dataset.pending));
@@ -392,7 +488,7 @@ await startAccPage("write", async (_, session) => {
 
     form.addEventListener("submit", event => { event.preventDefault(); void submit(); });
     retry.addEventListener("click", submit);
-    fields.date.addEventListener("change", () => rememberDate(fields.date.value, form));
+    if (!request) fields.date.addEventListener("change", () => rememberDate(fields.date.value, form));
     form.addEventListener("input", updateTotals);
     form.addEventListener("change", updateTotals);
     add?.addEventListener("click", () => { lineEditor(true); updateTotals(); });
@@ -411,29 +507,132 @@ await startAccPage("write", async (_, session) => {
       fields.to.addEventListener("change", updateTransfer);
       updateTransfer();
     } else {
-      lineEditor();
+      const first = lineEditor();
+      if (request) first.querySelector('[name="amount"]').value = String(request.bought_total);
       if (general) lineEditor();
     }
     updateTotals();
     return form;
   }
 
-  function selectTab(tab, navigate = false) {
+  async function loadPurchaseSource(request, target) {
+    target.innerHTML = '<p class="hint" role="status">กำลังโหลดรายการของและใบเสร็จ…</p>';
+    const byRequest = (table, columns, order) => fetchAllRows(() => sb.from(table).select(columns)
+      .eq("request_id", request.id), order).then(valueOf);
+    try {
+      const [items, files] = await Promise.all([
+        byRequest("purchase_items", "id,description,qty,unit", ["sort_no","id"]),
+        byRequest("purchase_files", "id,file_path")
+      ]);
+      target.innerHTML = `<h4>รายการของ</h4>${items.length
+        ? `<ul class="detail-lines">${items.map(item => `<li>${esc(itemText(item))}</li>`).join("")}</ul>`
+        : '<p class="hint">ไม่มีรายการของ</p>'}
+        <h4>ใบเสร็จร้าน</h4>${files.length
+          ? `<div class="actions">${files.map((file, index) =>
+              `<button type="button" class="ghost" data-receipt="${index}">${file.file_path.endsWith(".pdf") ? "เปิด PDF" : "ดูภาพใบเสร็จ"} ${index + 1}</button>`
+            ).join("")}</div><p class="notice" data-file-error role="alert" hidden></p>`
+          : '<p class="hint">ไม่มีไฟล์แนบจากการจัดซื้อ</p>'}`;
+      bindReceipts(target, files, el("receipt-dialog"));
+    } catch (error) {
+      target.innerHTML = `<p class="notice" role="alert">${esc(accError(error, "โหลดรายการของและใบเสร็จไม่สำเร็จ"))}</p>
+        <button type="button" class="ghost">ลองโหลดใบขอซื้อใหม่</button>`;
+      target.querySelector("button").onclick = () => loadPurchaseSource(request, target);
+    }
+  }
+
+  function purchaseEditor(request) {
+    if (purchaseForms.has(request.id)) return purchaseForms.get(request.id);
+    const editor = document.createElement("section");
+    editor.className = "purchase-editor";
+    editor.id = "purchase-editor-" + request.id;
+    editor.innerHTML = `<h3 class="voucher-title" tabindex="-1">ลงบัญชี ${esc(reqLabel(request))}</h3><div class="purchase-source"></div>`;
+    const form = newForm("purchase", modes.purchase, request);
+    form.hidden = false;
+    editor.append(form);
+    purchaseForms.set(request.id, editor);
+    void loadPurchaseSource(request, editor.querySelector(".purchase-source"));
+    return editor;
+  }
+
+  function renderPurchaseQueue() {
+    const count = pendingPurchases.length;
+    el("purchase-count").hidden = !count;
+    el("purchase-count").textContent = count;
+    el("purchase-count").setAttribute("aria-label", `รอลงบัญชี ${count} ใบ`);
+    el("purchase-callout").hidden = shownTab !== "pay" || !count;
+    el("purchase-callout-text").textContent = `มีใบขอซื้อรอลงบัญชี ${count} ใบ`;
+    if (shownTab !== "purchase") return;
+    if (pendingLoaded && el("retry-purchase").hidden) {
+      el("purchase-status").textContent = !count ? "ไม่มีใบขอซื้อที่รอลงบัญชี"
+        : selectedPurchase && !pendingPurchases.some(row => row.id === selectedPurchase)
+          ? "ไม่พบใบขอซื้อที่รอลงบัญชีตามลิงก์" : `รอลงบัญชี ${count} ใบ`;
+    }
+    const focused = purchaseQueue.contains(document.activeElement) && document.activeElement;
+    purchaseQueue.innerHTML = pendingPurchases.map(row => `<article class="purchase-row">
+      <div class="card-heading"><h3>${esc(reqLabel(row))}</h3>
+        <strong class="money">ยอดซื้อจริง ${formatCents(inputCents(row.bought_total))} บาท</strong></div>
+      <p>${esc(row.purpose)}</p>
+      <p class="meta">ผู้ขอ ${esc(row.requester_name)} · ซื้อโดย ${esc(row.bought_by_name || "ไม่ระบุผู้ซื้อ")} · ${thaiShortDateText(purchaseDate(row))}</p>
+      ${row.bought_note ? `<p class="meta">หมายเหตุการซื้อ · ${esc(row.bought_note)}</p>` : ""}
+      <button type="button" class="ghost" data-open-purchase="${esc(row.id)}"
+        aria-label="${row.id === selectedPurchase ? "ปิดฟอร์ม" : "เปิดฟอร์มลงบัญชี"} ${esc(reqLabel(row))}"
+        aria-expanded="${row.id === selectedPurchase}"${row.id === selectedPurchase ? ` aria-controls="purchase-editor-${esc(row.id)}"` : ""}>${row.id === selectedPurchase ? "ปิดฟอร์ม" : "ลงบัญชี"}</button>
+    </article>`).join("");
+    const selected = pendingPurchases.find(row => row.id === selectedPurchase);
+    if (selected) purchaseQueue.querySelector('[aria-expanded="true"]').parentElement.append(purchaseEditor(selected));
+    if (focused?.isConnected) focused.focus({ preventScroll:true });
+  }
+
+  async function loadPurchaseQueue() {
+    const ticket = ++queueRevision;
+    el("purchase-status").textContent = "กำลังโหลดใบขอซื้อ…";
+    el("retry-purchase").hidden = true;
+    try {
+      const rows = valueOf(await fetchAllRows(() => sb.rpc("acc_purchase_pending"), ["bought_at","req_year","req_no","id"]));
+      if (ticket !== queueRevision) return;
+      pendingPurchases = rows;
+      pendingLoaded = true;
+      renderPurchaseQueue();
+    } catch (error) {
+      if (ticket !== queueRevision) return;
+      el("purchase-status").textContent = accError(error, "โหลดใบขอซื้อไม่สำเร็จ");
+      el("retry-purchase").hidden = false;
+    }
+  }
+
+  async function finishPurchase(request) {
+    const wasSelected = shownTab === "purchase" && selectedPurchase === request.id;
+    pendingPurchases = pendingPurchases.filter(row => row.id !== request.id);
+    purchaseForms.delete(request.id);
+    if (wasSelected) {
+      selectTab("purchase", "replace");
+      el("purchase-heading").focus();
+    } else renderPurchaseQueue();
+    await Promise.all([loadPurchaseQueue(), loadRecent()]);
+  }
+
+  function selectTab(tab, navigate = "", requestId = "") {
     const next = Object.hasOwn(modes, tab) ? tab : "receive";
-    if (next === shownTab) return;
+    const nextPurchase = next === "purchase" && UUID.test(requestId) ? requestId.toLowerCase() : "";
+    if (next === shownTab && nextPurchase === selectedPurchase) return;
     shownTab = next;
-    if (!forms.has(next)) {
+    selectedPurchase = nextPurchase;
+    if (next !== "purchase" && !forms.has(next)) {
       const form = newForm(next, modes[next]);
       forms.set(next, form);
       el("voucher-forms").append(form);
     }
     for (const [key, form] of forms) form.hidden = key !== next;
+    purchasePanel.hidden = next !== "purchase";
     for (const button of el("entry-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.tab === next));
     if (navigate) {
       const url = new URL(location.href);
       url.searchParams.set("tab", next);
-      history.pushState(null, "", url);
+      if (selectedPurchase) url.searchParams.set("request", selectedPurchase);
+      else url.searchParams.delete("request");
+      history[navigate + "State"](null, "", url);
     }
+    renderPurchaseQueue();
   }
 
   const accountText = code => `${code} ${accountNames.get(code) || ""}`.trim();
@@ -481,7 +680,8 @@ await startAccPage("write", async (_, session) => {
     const label = entryLabel(entry);
     try {
       const answer = await window.crsAskConfirm({
-        title:`ยกเลิก ${label}`, message:"ยอดของใบนี้จะไม่นำไปรวมในสมุดบัญชี เลขนี้จะไม่ถูกใช้ซ้ำ",
+        title:`ยกเลิก ${label}`, message:"ยอดของใบนี้จะไม่นำไปรวมในสมุดบัญชี เลขนี้จะไม่ถูกใช้ซ้ำ"
+          + (entry.ref_type === "purchase" ? " · ใบขอซื้อจะกลับไปอยู่ในรายการรอลงบัญชี" : ""),
         reasonLabel:"เหตุผลที่ยกเลิก (บังคับ)", okLabel:"ยืนยันยกเลิกใบสำคัญ"
       });
       if (!answer) return;
@@ -489,7 +689,7 @@ await startAccPage("write", async (_, session) => {
       button.textContent = "กำลังยกเลิก…";
       valueOf(await sb.rpc("acc_void", { p_entry:entry.id, p_reason:answer.reason }));
       accToast(`ยกเลิก ${label} แล้ว`);
-      await loadRecent(entry.id);
+      await Promise.all([loadRecent(entry.id), entry.ref_type === "purchase" && loadPurchaseQueue()]);
       el("recent-list").querySelector(`[data-id="${entry.id}"] summary`)?.focus();
     } catch (error) {
       accToast(accError(error, "ยกเลิกใบสำคัญไม่สำเร็จ ลองอีกครั้ง"), false);
@@ -500,10 +700,11 @@ await startAccPage("write", async (_, session) => {
     }
   }
 
-  function renderRecent(entries, lines, openId) {
+  function renderRecent(entries, lines, requests, openId) {
     const list = el("recent-list");
     list.innerHTML = entries.map(entry => {
       const periodClosed = locked && entry.entry_date <= locked;
+      const source = entry.ref_type === "purchase" && requests.get(entry.ref_id);
       const rows = lines.get(entry.id) || [];
       const total = lineTotals(rows).debit;
       const detail = rows.map(row => {
@@ -516,6 +717,7 @@ await startAccPage("write", async (_, session) => {
         <summary><span class="entry-text"><b class="entry-number${entry.voided_at ? " voided" : ""}">${entryLabel(entry)}</b>
           ${entry.voided_at ? '<span class="void-tag">ยกเลิกแล้ว</span>' : ""}
           ${periodClosed ? '<span class="locked-tag">งวดปิดแล้ว</span>' : ""}
+          ${entry.ref_type === "purchase" ? `<span class="purchase-tag">จากใบขอซื้อ${source ? " " + esc(reqLabel(source)) : ""}</span>` : ""}
           <span class="entry-text${entry.voided_at ? " voided" : ""}">${esc(entry.description)}</span>
           <span class="meta">${thaiShortDateText(entry.entry_date)}${entry.counterparty ? ` · ${entry.kind === "รับ" ? "รับจาก" : entry.kind === "จ่าย" ? "จ่ายให้" : ""} ${esc(entry.counterparty)}` : ""}
           ${entry.created_by_name ? ` · ผู้บันทึก ${esc(entry.created_by_name)}` : ""}</span></span>
@@ -558,17 +760,20 @@ await startAccPage("write", async (_, session) => {
         const selected = valueOf(await sb.from("acc_entries").select(ENTRY_COLUMNS).eq("id", openId).maybeSingle());
         if (selected) entries.unshift(selected);
       }
+      const sourceIds = [...new Set(entries.filter(entry => entry.ref_type === "purchase").map(entry => entry.ref_id).filter(Boolean))];
+      const [rows, sources] = await Promise.all([
+        entries.length ? fetchAllRows(() => sb.from("acc_lines").select("id,entry_id,line_no,account_code,debit,credit,note")
+          .in("entry_id", entries.map(entry => entry.id)), ["entry_id", "line_no"]).then(valueOf) : [],
+        sourceIds.length ? Promise.resolve(sb.from("purchase_requests").select("id,req_year,req_no").in("id", sourceIds))
+          .then(valueOf).catch(() => []) : []
+      ]);
       const lines = new Map();
-      if (entries.length) {
-        const rows = valueOf(await fetchAllRows(() => sb.from("acc_lines").select("id,entry_id,line_no,account_code,debit,credit,note")
-          .in("entry_id", entries.map(entry => entry.id)), ["entry_id", "line_no"]));
-        for (const row of rows) {
-          if (!lines.has(row.entry_id)) lines.set(row.entry_id, []);
-          lines.get(row.entry_id).push(row);
-        }
+      for (const row of rows) {
+        if (!lines.has(row.entry_id)) lines.set(row.entry_id, []);
+        lines.get(row.entry_id).push(row);
       }
       if (request !== revision) return;
-      renderRecent(entries, lines, openId);
+      renderRecent(entries, lines, new Map(sources.map(row => [row.id, row])), openId);
       status.textContent = entries.length ? "" : "ยังไม่มีใบสำคัญในตัวกรองนี้";
     } catch (error) {
       if (request !== revision) return;
@@ -580,20 +785,41 @@ await startAccPage("write", async (_, session) => {
 
   el("entry-tabs").addEventListener("click", event => {
     const button = event.target.closest("[data-tab]");
-    if (button) selectTab(button.dataset.tab, true);
+    if (button) selectTab(button.dataset.tab, "push");
   });
-  window.addEventListener("popstate", () => selectTab(new URL(location.href).searchParams.get("tab")));
+  el("purchase-callout").querySelector("a").addEventListener("click", event => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    selectTab("purchase", "push");
+    el("purchase-heading").focus();
+  });
+  purchaseQueue.addEventListener("click", event => {
+    const button = event.target.closest("[data-open-purchase]");
+    if (!button) return;
+    const id = button.dataset.openPurchase, closing = selectedPurchase === id;
+    selectTab("purchase", "push", closing ? "" : id);
+    if (closing) purchaseQueue.querySelector(`[data-open-purchase="${id}"]`)?.focus();
+    else purchaseForms.get(id)?.querySelector("h3").focus();
+  });
+  const route = () => {
+    const query = new URL(location.href).searchParams;
+    selectTab(query.get("tab"), "", query.get("request") || "");
+  };
+  window.addEventListener("popstate", route);
   el("recent-kind").addEventListener("change", () => loadRecent());
   el("retry-recent").addEventListener("click", () => loadRecent(directId));
+  el("retry-purchase").addEventListener("click", loadPurchaseQueue);
   if (params.get("kind") === "opening") el("recent-kind").value = "ยอดยกมา";
-  selectTab(params.get("tab"));
+  route();
   el("entry-card").hidden = false;
   el("recent-card").hidden = false;
-  await loadRecent(directId);
+  await Promise.all([loadRecent(directId), loadPurchaseQueue()]);
   if (directId) {
     const selected = el("recent-list").querySelector(`[data-id="${directId}"] summary`);
     selected?.focus();
     selected?.scrollIntoView({ block:"center" });
+  } else if (shownTab === "purchase" && selectedPurchase === params.get("request")?.toLowerCase()) {
+    purchaseForms.get(selectedPurchase)?.querySelector("h3").focus();
   }
 });
 

@@ -6,9 +6,10 @@ import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-
 export { esc, valueOf };
 export const ACCOUNT_TYPES = ["สินทรัพย์", "หนี้สิน", "ส่วนของเจ้าของ", "รายได้", "ค่าใช้จ่าย"];
 export const KIND_PREFIX = Object.freeze({ รับ:"RV", จ่าย:"PV", โอน:"TV", ทั่วไป:"JV", ยอดยกมา:"OB" });
-export const ENTRY_COLUMNS = "id,kind,entry_year,entry_no,entry_date,description,counterparty,created_at,created_by_name,voided_at,voided_by_name,void_reason";
+export const ENTRY_COLUMNS = "id,kind,entry_year,entry_no,entry_date,description,counterparty,created_at,created_by_name,voided_at,voided_by_name,void_reason,ref_type,ref_id";
 export const ACC_BUCKET = "acc-files";
 export const MAX_AMOUNT = "999999999999.99";
+export const PURCHASE_ADVANCE_CODE = "2104";
 
 export const entryLabel = entry => `${KIND_PREFIX[entry.kind]} ${entry.entry_no}/${entry.entry_year}`;
 
@@ -87,6 +88,11 @@ function cashLines(moneyCode, rows, receive) {
 
 export const receiveLines = (moneyCode, rows) => cashLines(moneyCode, rows, true);
 export const payLines = (moneyCode, rows) => cashLines(moneyCode, rows, false);
+
+export function purchaseLines(moneyCode, rows) {
+  // ทั้งสองแบบลงหมวดด้านเดบิต ต่างกันที่ชนิดใบและบัญชีเครดิต
+  return { kind:moneyCode === PURCHASE_ADVANCE_CODE ? "ทั่วไป" : "จ่าย", lines:payLines(moneyCode, rows) };
+}
 
 export function transferLines(fromCode, toCode, amount) {
   if (fromCode === toCode) throw new Error("เลือกบัญชีต้นทางและปลายทางคนละบัญชี");
@@ -268,6 +274,7 @@ export function accountOptions(accounts, include) {
 
 export const accFilePath = (entryId, file) => purchaseFilePath(entryId, file);
 export const isDuplicateEntry = error => error?.code === "55000" && /ใบสำคัญนี้บันทึกไปแล้ว/.test(error.message);
+export const isPurchasePosted = error => error?.code === "55000" && error.message === "ใบขอซื้อนี้ลงบัญชีแล้ว";
 export const accError = (error, fallback) => /[ก-๙]/.test(error?.message || "") ? error.message : fallback;
 
 let accessRequest;
@@ -336,7 +343,7 @@ export function accToast(message, ok = true) {
 }
 
 // เก็บพาธชุดเดิมไว้เมื่อยังไม่ทราบผล RPC แล้วส่ง payload เดิมซ้ำเพื่อให้ฐานตัดสินจาก id เดิม
-export async function postVoucher(attempt, onProgress = () => {}) {
+export async function postVoucher(attempt, onProgress = () => {}, rpc = "acc_post") {
   const { payload, files } = attempt;
   const bucket = sb.storage.from(ACC_BUCKET);
   attempt.paths ??= [];
@@ -360,7 +367,7 @@ export async function postVoucher(attempt, onProgress = () => {}) {
     }
     onProgress("กำลังบันทึกใบสำคัญ…");
     rpcStarted = true;
-    response = await sb.rpc("acc_post", { ...payload, p_files:attempt.paths });
+    response = await sb.rpc(rpc, { ...payload, p_files:attempt.paths });
     attempt.uncertain = false;
     if (isDuplicateEntry(response.error)) return { duplicate:true };
     const data = valueOf(response);

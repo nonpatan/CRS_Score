@@ -48,9 +48,9 @@
   .notice { color:var(--amber); background:var(--amber-soft); }
   .notice[role="alert"] { color:var(--danger); background:var(--danger-soft); }
   .chip { padding:2px 8px; border-radius:999px; font-size:13px; font-weight:700; color:var(--muted); background:var(--bg); }
-  .chip:is([data-status="waiting"],[data-status="returned"],[data-status="approved"],[data-status="soon"]) { color:var(--amber); background:var(--amber-soft); }
+  .chip:is([data-status="waiting"],[data-status="returned"],[data-status="approved"],[data-status="soon"],[data-status="pending-accounting"]) { color:var(--amber); background:var(--amber-soft); }
   .chip:is([data-status="rejected"],[data-status="cancelled"],[data-status="late"]) { color:var(--danger); background:var(--danger-soft); }
-  .chip:is([data-status="bought"],[data-status="received"]) { color:var(--teal); background:var(--teal-soft); }
+  .chip:is([data-status="bought"],[data-status="received"],[data-status="posted-accounting"]) { color:var(--teal); background:var(--teal-soft); }
   .empty { margin:0; padding:12px 0; }
   .multiline { white-space:pre-wrap; overflow-wrap:anywhere; }
   .purchase-items { margin:0 0 10px; padding-inline-start:22px; }
@@ -89,7 +89,7 @@
   <h1>อนุมัติและจัดซื้อ</h1>
   <p>พิจารณาใบขอซื้อของครู และบันทึกยอดที่จ่ายพร้อมใบเสร็จ</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="purchase-request.html">ขอซื้อของ</a></div>
-  <script src="../app-shell.js?v=20261214-4"></script>
+  <script src="../app-shell.js?v=20261214-5"></script>
 </header>
 <main class="academic-content">
   <p id="gate" class="card" role="status">กำลังตรวจสิทธิ์…</p>
@@ -165,6 +165,7 @@ import {
   PURCHASE_BUCKET, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemText, itemsMarkup,
   loadDetails, neededMarkup, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel, statusChip, valueOf
 } from "./purchase-core.js?v=20261214-1";
+import { entryLabel, getAccAccess } from "./acc-core.js?v=20261214-5";
 
 const session = await requireAuth();
 if (session) {
@@ -175,6 +176,7 @@ if (session) {
   const tabs = ["waiting","buy","history"];
   const historyDates = { bought:"bought_at", received:"bought_at", rejected:"decided_at", cancelled:"cancelled_at" };
   const requestQuery = () => sb.from("purchase_requests");
+  const wasBought = row => row.status === "bought" || row.status === "received";
   let manager = false, activeTab = "waiting", buyView = "items";
   let queues = { waiting:[], buy:[] }, queueItems = new Map();
   let initialRange, buyRequest, busy = false, revision = 0, toastTimer = 0;
@@ -255,6 +257,28 @@ if (session) {
     }
   }
 
+  async function loadAccountingStatuses(rows) {
+    const ids = rows.filter(wasBought).map(row => row.id);
+    if (!ids.length) return null;
+    try {
+      if (!(await getAccAccess()).read) return null;
+      const entries = valueOf(await fetchAllRowsByIds(batch => sb.from("acc_entries")
+        .select("id,ref_id,kind,entry_year,entry_no").eq("ref_type", "purchase").in("ref_id", batch)
+        .is("voided_at", null), ids));
+      return new Map(entries.map(entry => [entry.ref_id, entry]));
+    } catch {
+      return null;
+    }
+  }
+
+  function accountingChip(row, entries) {
+    if (!entries || !wasBought(row)) return "";
+    const entry = entries.get(row.id);
+    return entry
+      ? `<span class="chip" data-status="posted-accounting">ลงบัญชีแล้ว ${esc(entryLabel(entry))}</span>`
+      : '<span class="chip" data-status="pending-accounting">รอฝ่ายการเงินลงบัญชี</span>';
+  }
+
   async function loadHistory(ticket) {
     const summary = el("history-summary");
     summary.textContent = "";
@@ -273,6 +297,8 @@ if (session) {
       "id,req_no,req_year,requester_name,purpose,status,decided_at,bought_at,bought_total,cancelled_at,self_approved"
     ).or(clauses.join(","))));
     if (ticket !== revision) return;
+    const accounting = await loadAccountingStatuses(rows);
+    if (ticket !== revision) return;
     rows.sort((a, b) => Date.parse(b[historyDates[b.status]]) - Date.parse(a[historyDates[a.status]]));
     const bought = rows.filter(row => row.bought_at);
     const sum = bought.reduce((total, row) => total + Math.round(Number(row.bought_total) * 100), 0) / 100;
@@ -280,6 +306,7 @@ if (session) {
     queueList.innerHTML = rows.map(row => `
       <button type="button" class="ghost history-row" data-open="${row.id}">
         <strong>${reqLabel(row)} · ${esc(row.requester_name)}</strong> ${statusChip(row)}
+        ${accountingChip(row, accounting)}
         ${row.self_approved ? '<span class="chip">อนุมัติใบของตนเอง</span>' : ""}
         <span class="purpose">${esc(row.purpose)}</span>
       </button>`).join("") || '<p class="empty">ไม่มีประวัติในช่วงวันที่นี้</p>';
@@ -306,10 +333,12 @@ if (session) {
       const row = UUID.test(id) && valueOf(await requestQuery()
         .select("*").eq("id", id).in("status", Object.keys(historyDates)).maybeSingle());
       if (!row) throw new Error("ไม่พบประวัติใบขอซื้อ");
-      const data = await loadDetails(row);
+      const [data, accounting] = await Promise.all([loadDetails(row), loadAccountingStatuses([row])]);
       if (revision !== ticket) return;
       title.textContent = reqLabel(row);
-      body.innerHTML = `<p class="meta">ผู้ขอ · ${esc(row.requester_name)}</p>` + detailsMarkup(data, today);
+      const chip = accountingChip(row, accounting);
+      body.innerHTML = `<p class="meta">ผู้ขอ · ${esc(row.requester_name)}</p>${chip ? `<p class="chips">${chip}</p>` : ""}`
+        + detailsMarkup(data, today);
       bindReceipts(body, data.files, el("receipt-dialog"));
     } catch (error) {
       if (revision !== ticket) return;

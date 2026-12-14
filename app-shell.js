@@ -1163,7 +1163,7 @@ function syncFinanceKpiTones() {
           const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
-          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-4", appRootUrl).href);
+          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-5", appRootUrl).href);
           const access = await getAccAccess();
           for (const link of accLinks) link.hidden = !access[link.dataset.accAccess];
         } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์บัญชีเป็นซ่อน */ }
