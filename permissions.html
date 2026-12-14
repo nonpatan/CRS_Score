@@ -30,7 +30,7 @@
   #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); z-index:50; max-width:calc(100% - 30px); padding:10px 16px; border-radius:12px; color:var(--white); background:var(--teal); opacity:0; pointer-events:none; }
   #toast.show { opacity:1; } #toast.err { background:var(--danger); }
 
-  .summary-tiles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+  .summary-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
   .summary-tile { padding:14px; border:1px solid var(--line); border-radius:16px; background:var(--white); }
   .summary-tile b { display:block; } .summary-counts { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:13px; color:var(--muted); }
   .summary-counts strong { font-size:22px; color:var(--teal); } .summary-counts .pending strong { color:var(--amber); }
@@ -90,7 +90,7 @@
 <header>
   <h1>จัดการสิทธิ์ผู้ใช้</h1><p>จัดการสิทธิ์รายฝ่ายและกำหนดงานเฉพาะรายคน</p>
   <div class="nav"><a href="dashboard.html">ภาพรวม</a><a href="academic/index.html">ฝ่ายวิชาการ</a><a href="finance/index.html">ฝ่ายการเงิน</a><a href="personnel/index.html">ฝ่ายบุคคล</a><a href="general-affairs/index.html">บริหารทั่วไป</a><a href="permissions.html" data-restricted hidden>จัดการสิทธิ์ผู้ใช้</a><a href="handover.html" data-restricted hidden>ส่งมอบงานครู</a><a href="profile.html">ข้อมูลส่วนตัว</a></div>
-  <script src="app-shell.js?v=20261214-12"></script>
+  <script src="app-shell.js?v=20261214-13"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="note" style="display:none"><div id="gate-msg">กำลังตรวจสอบสิทธิ์…</div></div>
@@ -112,7 +112,7 @@
       </details>
       <p class="hint">— ไม่อยู่ฝ่ายนี้ · รอ = อยู่ฝ่ายนี้ ยังไม่อนุญาต · อนุญาต = ทำงานในฝ่ายนี้ได้</p>
       <div id="list"></div>
-      <p class="hint">สิทธิ์ฝ่ายการเงินกำลังเปลี่ยนเป็นบทบาทการเงินด้านล่าง</p>
+      <p class="hint">งานการเงินใช้บทบาทการเงินด้านล่าง (ไม่ใช้สิทธิ์ฝ่ายแล้ว)</p>
     </div>
     <section class="card" id="clerk-card" aria-labelledby="clerk-title">
       <h2 id="clerk-title" tabindex="-1">งานเฉพาะ · สารบรรณ</h2>
@@ -144,7 +144,7 @@
     </section>
     <section id="finance-roles" aria-labelledby="finance-roles-title">
       <h2 id="finance-roles-title">บทบาทการเงิน</h2>
-      <p class="hint">แยกคนรับเงินสดออกจากคนลงบัญชี · คนเดียวมีได้หลายบทบาท · admin ไม่ได้บทบาทอัตโนมัติ (มีผลรอบหน้า)</p>
+      <p class="hint">แยกคนรับเงินสดออกจากคนลงบัญชี · คนเดียวมีได้หลายบทบาท · admin ไม่ได้สิทธิ์เงินอัตโนมัติ · กรณีฉุกเฉินเพิ่มบทบาทให้ตัวเองที่นี่ได้ ระบบบันทึกผู้ให้และเวลาไว้</p>
       <div id="finance-role-cards"></div>
     </section>
     <template id="finance-role-template">
@@ -155,7 +155,7 @@
         <button type="button" class="ghost" data-field="retry" hidden>โหลดรายการใหม่</button>
         <ul class="approval-list" data-field="list" hidden></ul>
         <form data-field="form" hidden>
-          <label>บัญชีครู</label>
+          <label>บัญชีผู้ใช้</label>
           <div class="clerk-picker">
             <select data-field="user" required></select>
             <button type="submit" class="ghost" data-field="add" disabled>เพิ่ม</button>
@@ -168,8 +168,8 @@
 </main></div>
 
 <script type="module">
-  import { sb, requireAuth, getProfile, DEPARTMENTS, getStaffNamesByUser, fetchAllRows,
-           listAllUserDepartments, setUserDepartment, removeUserDepartment, signOut, applyRestrictedMenuAccess } from "./supabase-client.js?v=20261214-11";
+  import { sb, requireAuth, getProfile, REQUESTABLE_DEPARTMENTS, getStaffNamesByUser, fetchAllRows,
+           listAllUserDepartments, setUserDepartment, removeUserDepartment, signOut, applyRestrictedMenuAccess } from "./supabase-client.js?v=20261214-12";
 
   const elGate = document.getElementById("gate");
   const elGateMsg = document.getElementById("gate-msg");
@@ -217,7 +217,7 @@
     if (departed) return false;
     if (filter === "all") return true;
     if (user.role === "admin") return false;
-    const states = DEPARTMENTS.map(d => stateOf(user.id, d));
+    const states = REQUESTABLE_DEPARTMENTS.map(d => stateOf(user.id, d));
     return filter === "none" ? states.every(st => st === "none") : states.includes(filter);
   }
   function permissionStats() {
@@ -226,7 +226,7 @@
     const filterCounts = FILTERS.map(([filter]) => [filter, staffUsers.filter(u => matchesFilter(u, filter)).length])
       .filter(([filter, count]) => filter !== "departed" || count > 0);
     return {
-      departments: DEPARTMENTS.map(department => ({ department,
+      departments: REQUESTABLE_DEPARTMENTS.map(department => ({ department,
         granted: activeTeachers.filter(u => stateOf(u.id, department) === "granted").length,
         pending: activeTeachers.filter(u => stateOf(u.id, department) === "pending").length })),
       filters: Object.fromEntries(filterCounts)
@@ -268,12 +268,12 @@
     if (elCount.textContent !== resultCount) elCount.textContent = resultCount;
     if (!shown.length) { elList.innerHTML = '<div class="empty">ไม่พบผู้ใช้ที่ตรงกับคำค้นหรือตัวกรอง</div>'; return; }
     elList.innerHTML = '<table class="permissions-table"><thead><tr><th scope="col">ผู้ใช้</th>' +
-      DEPARTMENTS.map(d => `<th scope="col">${esc(d)}</th>`).join("") + '</tr></thead><tbody>' + shown.map(u => {
+      REQUESTABLE_DEPARTMENTS.map(d => `<th scope="col">${esc(d)}</th>`).join("") + '</tr></thead><tbody>' + shown.map(u => {
         const departed = isDeparted(u.id, u.role);
         const handover = departed ? '<a class="handover-link" href="handover.html">ส่งมอบงาน →</a>' : "";
         const who = `<td class="who"><b class="user-name">${esc(u.name || staffNames.get(u.id) || "(ยังไม่ตั้งชื่อ)")}${departed ? DEPARTED_BADGE : ""}</b><span class="user-mail">${esc(u.email || "")}</span>${handover}</td>`;
-        const body = u.role === "admin" ? '<td colspan="4"><span class="admin-all">admin · มีสิทธิ์ทุกฝ่ายอยู่แล้ว</span></td>'
-          : DEPARTMENTS.map(d => {
+        const body = u.role === "admin" ? `<td colspan="${REQUESTABLE_DEPARTMENTS.length}"><span class="admin-all">admin · มีสิทธิ์ในฝ่ายที่แสดงทั้งหมด</span></td>`
+          : REQUESTABLE_DEPARTMENTS.map(d => {
             const st = stateOf(u.id, d), k = key(u.id, d);
             const buttons = OPTIONS.map(([value, label]) => `<button type="button" class="${value}" data-value="${value}" aria-pressed="${value === st}"${saving.has(k) ? " disabled" : ""}>${label}</button>`).join("");
             const saved = savedUntil.get(k) > Date.now() ? "✓ บันทึกแล้ว" : "";
@@ -340,6 +340,7 @@
   async function onChange(button) {
     const group = button.closest("[data-user]");
     const userId = group.dataset.user, dept = group.dataset.dept, value = button.dataset.value;
+    if (!REQUESTABLE_DEPARTMENTS.includes(dept)) return;
     const previous = stateOf(userId, dept), k = key(userId, dept);
     if (value === previous || saving.has(k)) return;
     saving.add(k);
@@ -388,19 +389,22 @@
   const grantDate = new Intl.DateTimeFormat("th-TH", { dateStyle:"medium", timeZone:"Asia/Bangkok" });
   const dutyName = (userId, user) => user?.name || staffNames.get(userId) || "(ยังไม่ตั้งชื่อ)";
 
-  function setupDutyCard({ prefix, duty, assigneeLabel, emptyText, revokeImpact, lastHolder }) {
+  function setupDutyCard({ prefix, duty, assigneeLabel, emptyText, revokeImpact, lastHolder, includeAdmins = false }) {
     const field = name => document.getElementById(prefix + "-" + name);
     const card = field("card"), title = field("title"), status = field("status");
     const retryButton = field("retry"), holderList = field("list"), form = field("form");
     const picker = field("user"), addButton = field("add");
     let dutyGrants = null;
     let savingDuty = false;
+    const accountLabel = includeAdmins ? "บัญชีผู้ใช้" : "บัญชีครู";
+    const canAssign = user => (user?.role === "teacher" || (includeAdmins && user?.role === "admin"))
+      && !isDeparted(user.id, user.role);
 
     function renderOptions() {
       const selected = picker.value;
       const assigned = new Set(dutyGrants.map(row => row.user_id));
-      const candidates = users.filter(user => user.role === "teacher" && !isDeparted(user.id, user.role) && !assigned.has(user.id));
-      const placeholder = candidates.length ? "เลือกบัญชีครู" : "ไม่มีบัญชีครูให้เลือก";
+      const candidates = users.filter(user => canAssign(user) && !assigned.has(user.id));
+      const placeholder = candidates.length ? `เลือก${accountLabel}` : `ไม่มี${accountLabel}ให้เลือก`;
       picker.replaceChildren(new Option(placeholder, ""), ...candidates.map(user =>
         new Option([dutyName(user.id, user), user.email].filter(Boolean).join(" · "), user.id)));
       if (candidates.some(user => user.id === selected)) picker.value = selected;
@@ -456,7 +460,7 @@
       if (!dutyGrants || savingDuty) return;
       const user = users.find(u => u.id === userId);
       const hasGrant = dutyGrants.some(row => row.user_id === userId);
-      if (revokeButton ? !hasGrant : (hasGrant || user?.role !== "teacher" || isDeparted(userId, user.role))) return;
+      if (revokeButton ? !hasGrant : (hasGrant || !canAssign(user))) return;
 
       // ล็อกตั้งแต่เปิดกล่องยืนยัน แล้วเปิดให้ทำรายการถัดไปเมื่อโหลดรายชื่อล่าสุดแล้ว
       savingDuty = true;
@@ -572,7 +576,7 @@
       emptyText:"ยังไม่มีผู้จัดการ — ใบขอซื้อจะค้างที่รออนุมัติ",
       revokeImpact:"จะอนุมัติใบขอซื้อและบันทึกการซื้อไม่ได้อีก", lastHolder:"ใบขอซื้อจะค้างที่รออนุมัติ"
     }),
-    ...financeRoles.map(setupDutyCard)
+    ...financeRoles.map(role => setupDutyCard({ ...role, includeAdmins:true }))
   ];
 
   async function loadDepartedUserIds() {

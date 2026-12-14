@@ -1,7 +1,7 @@
 import {
   sb, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, loadMyHomeroomRooms,
   KG_HALF_LABEL, KG_LEVELS, kgCodeOf, kgIsGrowthState, kgStateTermResult, kgStandardSuggestion
-} from "../supabase-client.js?v=20261214-11";
+} from "../supabase-client.js?v=20261214-12";
 
 const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({

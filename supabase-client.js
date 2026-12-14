@@ -393,6 +393,7 @@ export async function getProfile(userId) {
 // ⚠ ฟังก์ชันฝั่งนี้ใช้ "ซ่อน/แสดงปุ่ม" เท่านั้น ความจริงบังคับที่ RLS ในฐานข้อมูลเสมอ
 // ------------------------------------------------------------
 export const DEPARTMENTS = ["วิชาการ", "บุคลากร", "การเงิน", "บริหารทั่วไป"];
+export const REQUESTABLE_DEPARTMENTS = DEPARTMENTS.filter(department => department !== "การเงิน");
 
 // ฝ่ายที่ผู้ใช้คนนี้ได้รับอนุญาตแล้วจริง (ยังไม่อนุญาต = ไม่คืนมา)
 export async function getMyDepartments(userId) {

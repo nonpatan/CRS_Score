@@ -95,7 +95,7 @@
     <h1>หนี้ค่ารถยกมา</h1>
     <p>บันทึกเฉพาะหนี้ค่ารถที่ระบบคำนวณจากข้อมูลเดิมไม่ได้</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-12"></script>
+    <script src="../app-shell.js?v=20261214-13"></script>
   </header>
 
   <main data-kpi-tones class="academic-content">
@@ -115,7 +115,7 @@
     </section>
     <section id="error-card" class="card" hidden></section>
     <section id="opening-card" class="card" hidden>
-      <div class="section-head"><div><h2 id="room-title">รายชื่อนักเรียน</h2><p>ยอดจากระบบไม่รวมหนี้ยกมา · กรอก 0 เพื่อลบแถวเดิม (เฉพาะผู้ดูแลระบบ)</p></div><span id="progress" class="progress">ตั้งหนี้ยกมาแล้ว 0 คน · รวม 0.00 บาท</span></div>
+      <div class="section-head"><div><h2 id="room-title">รายชื่อนักเรียน</h2><p>ยอดจากระบบไม่รวมหนี้ยกมา · กรอก 0 เพื่อลบแถวเดิม (เฉพาะหัวหน้าการเงิน)</p></div><span id="progress" class="progress">ตั้งหนี้ยกมาแล้ว 0 คน · รวม 0.00 บาท</span></div>
       <div id="student-list" class="student-list"></div>
       <div class="save-bar" data-fin-write><span id="save-note">ตรวจยอดและเหตุผลของทุกคนก่อนบันทึก</span><button id="save-button" data-fin-write class="primary" type="button">บันทึกทั้งห้อง</button></div>
     </section>
@@ -129,7 +129,7 @@ import {
   getAcademicYears, academicYearOf, academicYearRange, getStudentPlacements,
   roomsFromPlacements, activePlacements, bangkokNow, toDateStr, fetchAllRows,
   computeTransportCharges, computeTransportOutstanding, formatMoney
-} from "../supabase-client.js?v=20261214-11";
+} from "../supabase-client.js?v=20261214-12";
 
 const el = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[ch]);
@@ -162,7 +162,7 @@ function friendlyError(error) {
 
 let session = null;
 let canFinance = false;
-let canAdmin = false;
+let canHead = false;
 let years = [];
 let currentYear = "";
 let yearRange = null;
@@ -185,7 +185,7 @@ function renderRoster() {
       ${canFinance ? `<div class="input-wrap amount-wrap" data-fin-write><label for="debt-${esc(placement.student_id)}">หนี้ยกมา (บาท)</label><input id="debt-${esc(placement.student_id)}" class="debt-input" type="number" min="0" step="0.01" inputmode="decimal" value="${existing ? Number(existing.amount).toFixed(2) : ""}" data-original="${esc(existing?.amount || "")}" placeholder="0.00"></div>
       <div class="input-wrap reason-wrap" data-fin-write><label for="reason-${esc(placement.student_id)}">เหตุผล</label><input id="reason-${esc(placement.student_id)}" class="reason-input" type="text" value="${esc(existing?.reason || "")}" data-original="${esc(existing?.reason || "")}" placeholder="เช่น ค้างก่อนเข้าระบบ"></div>` : `<div class="amount-wrap"><span class="meta">หนี้ยกมา</span><b>${existing ? formatMoney(existing.amount) : "—"}</b></div>
       <div class="reason-wrap"><span class="meta">เหตุผล</span>${esc(existing?.reason || "—")}</div>`}
-      ${existing && canAdmin ? `<button class="icon-btn" type="button" data-fin-write data-delete-id="${esc(existing.id)}" data-student-name="${esc(student.name || "นักเรียน")}" aria-label="ลบหนี้ยกมาของ ${esc(student.name || "นักเรียน")}">🗑</button>` : '<span aria-hidden="true"></span>'}
+      ${existing && canHead ? `<button class="icon-btn" type="button" data-fin-write data-delete-id="${esc(existing.id)}" data-student-name="${esc(student.name || "นักเรียน")}" aria-label="ลบหนี้ยกมาของ ${esc(student.name || "นักเรียน")}">🗑</button>` : '<span aria-hidden="true"></span>'}
     </div>`;
   }).join("") || '<div class="empty">ห้องนี้ยังไม่มีรายชื่อนักเรียน</div>';
   el("save-button").disabled = !canFinance || roster.length === 0;
@@ -281,7 +281,7 @@ el("student-list").addEventListener("input", event => {
 
 el("student-list").addEventListener("click", async event => {
   const button = event.target.closest("[data-delete-id]");
-  if (!button || !canAdmin) return;
+  if (!button || !canHead) return;
   const existing = [...openingsByStudent.values()].find(row => row.id === button.dataset.deleteId);
   if (!existing || !await window.crsAskConfirm({ title:"ลบหนี้ค่ารถยกมา", message:`${button.dataset.studentName} · ${formatMoney(existing.amount)}\nยอดนี้จะถูกหักออกจากยอดค้างชำระทันที`, okLabel:"ลบหนี้ยกมา", requireText:"ลบ", danger:true })) return;
   const { error } = await sb.from("transport_opening_debts").delete().eq("id", existing.id);
@@ -312,7 +312,7 @@ el("save-button").addEventListener("click", async () => {
   if (invalid) return toast("กรุณาตรวจยอดหนี้ยกมาและระบุเหตุผลให้ครบ", true);
   if (!items.length) return toast("ยังไม่มีรายการที่เปลี่ยนแปลง", true);
   const deletes = items.filter(item => item.amount === 0);
-  if (deletes.length && !canAdmin) return toast("การลบหนี้ยกมาทำได้เฉพาะผู้ดูแลระบบ", true);
+  if (deletes.length && !canHead) return toast("การลบหนี้ยกมาทำได้เฉพาะหัวหน้าการเงิน", true);
   const saves = items.filter(item => item.amount > 0);
   const total = saves.reduce((sum, item) => sum + item.amount, 0);
   if (!await window.crsAskConfirm({ title:"บันทึกหนี้ค่ารถยกมาทั้งห้อง", message:`บันทึกหรือแก้ ${saves.length} คน · ยอดรวมรายการที่บันทึก ${formatMoney(total)}${deletes.length ? `\nลบ ${deletes.length} คน` : ""}\nกรุณาตรวจยอดและเหตุผลก่อนยืนยัน`, okLabel:"บันทึกทั้งห้อง", danger:false })) return;
@@ -345,8 +345,7 @@ if (session) {
     canFinance = access.write;
     applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
     if (access.readOnly) applyFinanceReadOnly();
-    const profileRes = await sb.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
-    canAdmin = canFinance && profileRes.data?.role === "admin";
+    canHead = canFinance && roles.head;
     if (!access.view) {
       el("readonly-note").hidden = false;
       el("readonly-note").innerHTML = "<b>เปิดหน้าหนี้ค่ารถยกมาไม่ได้</b><br>หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง";

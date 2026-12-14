@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds, isRegularStudent, isAutoPresentStudent, isAutoAbsentStudent, GRADE_ORDER,
-  getActiveYear, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, isKindergartenSubject } from "../supabase-client.js?v=20261214-11";
-import { gradeDate, gradeEscape, gradeRpc, installGradeStyles } from "./grade-lock.js?v=7";
+  getActiveYear, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, isKindergartenSubject } from "../supabase-client.js?v=20261214-12";
+import { gradeDate, gradeEscape, gradeRpc, installGradeStyles } from "./grade-lock.js?v=8";
 
 const today = () => toDateStr(bangkokNow());
 const annual = grade => grade.startsWith("ป.");
