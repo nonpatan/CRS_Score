@@ -3040,6 +3040,25 @@ export function countAttendanceStatuses(rows) {
   return counts;
 }
 
+// รวมวันที่ห้องเช็คกับวันที่นักเรียนมีบันทึกจากห้องอื่น โดยไม่นับวันที่นอกช่วง
+export function buildStudentAttendanceDays({ studentRows, roomDates, range, room }) {
+  const inRange = date => date >= range.start && date <= range.end;
+  const rowsByDate = new Map(studentRows.filter(row => inRange(row.attend_date))
+    .map(row => [row.attend_date, row]));
+  const dates = new Set([...roomDates].filter(inRange));
+  for (const date of rowsByDate.keys()) dates.add(date);
+  const counts = { "มา": 0, "มาสาย": 0, "ขาด": 0, "ลาป่วย": 0, "ลากิจ": 0, "ไม่มีบันทึก": 0 };
+  const days = [...dates].sort().map(date => {
+    const row = rowsByDate.get(date);
+    const status = row?.status ?? null;
+    counts[status ?? "ไม่มีบันทึก"]++;
+    const otherRoom = room && row?.grade_level && row.classroom &&
+      homeroomAuditRoomKey(row) !== homeroomAuditRoomKey(room) ? homeroomAuditRoomLabel(row) : null;
+    return { date, status, autoLate: status === "มาสาย" && !!row.auto_late_session_id, otherRoom };
+  });
+  return { days, counts, attended: counts["มา"] + counts["มาสาย"], total: days.length };
+}
+
 export const CHECK_TIMING_LABEL = {
   ontime: "ทันเวลา",
   late: "เลยเวลา",
@@ -6512,6 +6531,19 @@ export function academicYearRange(year, years) {
   })();
   return { start, end };
 }
+
+// กลางปี/ปลายปีใช้ขอบเขตวันเดียวกับภาค 1/2 และตัดปลายช่วงที่วันนี้
+export function attendancePeriodRange(period, yearRow, years, today) {
+  if (period !== "ทั้งปี" && !yearRow.term2_start_date) return { error: "no-term2" };
+  const yearRange = academicYearRange(yearRow.year, years);
+  const start = period === "ภาค2" ? yearRow.term2_start_date : yearRange.start;
+  const end = period === "ภาค1"
+    ? (yearRow.term1_end_date || addDaysStr(yearRow.term2_start_date, -1))
+    : period === "ภาค2" ? (yearRow.term2_end_date || yearRange.end) : yearRange.end;
+  const endClipped = end > today;
+  return { start, end: endClipped ? today : end, endClipped };
+}
+
 // ปีการศึกษาที่วันที่นี้สังกัดอยู่
 export function academicYearOf(dateStr, years) {
   const list = [...years].sort((a, b) => b.start_date.localeCompare(a.start_date));

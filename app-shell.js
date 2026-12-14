@@ -608,7 +608,7 @@ function syncFinanceKpiTones() {
       moduleHome: ["index.html", "ภาพรวมบริหารทั่วไป"],
       // รายงานนี้มีข้อมูลการทำงานรายครู — ซ่อนไว้ก่อน แล้วให้หน้าเว็บเปิดเฉพาะ
       // admin / ฝ่ายบริหารทั่วไป / ฝ่ายบุคลากรผ่าน applyRestrictedMenuAccess()
-      reportOnly: ["homeroom-audit.html", "absence-follow.html", "special-order.html", "sdq-report.html", "home-visit-report.html", "home-visit-settings.html",
+      reportOnly: ["homeroom-audit.html", "attendance-report.html", "absence-follow.html", "special-order.html", "sdq-report.html", "home-visit-report.html", "home-visit-settings.html",
         "saraban-receive.html", "saraban-order.html", "saraban-register.html"],
       groups: [
         {
@@ -647,6 +647,7 @@ function syncFinanceKpiTones() {
           label: "รายงาน",
           items: [
             ["homeroom-audit.html", "รายงานเช็คชื่อ"],
+            ["attendance-report.html", "การมาเรียนรายคน", { attendanceReport: true }],
             ["absence-follow.html", "ขาดเรียนติดต่อกัน"],
             ["sdq-report.html", "รายงาน SDQ"],
             ["home-visit-report.html", "รายงานเยี่ยมบ้าน"]
@@ -688,6 +689,12 @@ function syncFinanceKpiTones() {
           title: "รายงานการเช็คชื่อประจำชั้น",
           description: "เลือกช่วงวัน แล้วตรวจข้อเท็จจริงรายห้อง รายครู และคนแทน",
           steps: ["เลือกช่วง", "เลือกมุมมอง", "ตรวจรายการ"]
+        },
+        "attendance-report.html": {
+          title: "การมาเรียนรายคน",
+          card: "#year-card",
+          description: "เลือกห้อง แล้วกดชื่อนักเรียนเพื่อดูวันที่มาเรียนจากการเช็คชื่อของครูประจำชั้น",
+          steps: ["เลือกห้อง", "เลือกช่วง", "ดูรายคน"]
         },
         "absence-follow.html": {
           title: "นักเรียนขาดเรียนติดต่อกัน",
@@ -952,8 +959,10 @@ function syncFinanceKpiTones() {
     // ไม่ดึง document รุ่นเก่าจาก browser/GitHub Pages cache
     if (shellVersion) target.searchParams.set("v", shellVersion);
     const classes = [extraClass, href === current ? "active" : ""].filter(Boolean).join(" ");
+    // รายงานรายคนตรวจสิทธิ์ครูประจำชั้นแยกจากสิทธิ์รายงานทั่วไปในเมนูกลาง
+    const attendanceReport = metadata?.attendanceReport ? ' data-attendance-report hidden' : "";
     const restricted = [...(mod.hrOnly || []), ...(mod.financeOnly || []), ...(mod.reportOnly || []), ...(mod.adminOnly || [])].includes(href)
-      ? ' data-restricted="1" hidden'
+      ? (attendanceReport || ' data-restricted="1" hidden')
       : "";
     const kgAccess = metadata?.kgEntry ? ' data-kg-entry hidden'
       : metadata?.kgBook ? ' data-kg-book hidden' : metadata?.kgHealth ? ` data-kg-health="${metadata.kgHealth}" hidden` : "";
@@ -1039,7 +1048,7 @@ function syncFinanceKpiTones() {
     const bookLink = nav.querySelector("[data-kg-book]");
     if (bookLink) void (async () => {
       try {
-        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
+        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         // ผู้มีห้องประจำชั้นอาจไม่ได้เป็นเจ้าของวิชา จึงจำสิทธิ์เมนูสมุดแยกจากหน้ากรอก
@@ -1072,7 +1081,7 @@ function syncFinanceKpiTones() {
     } else if (kgLinks.length) {
       void (async () => {
         try {
-          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
+          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
           const { data: { session } } = await sb.auth.getSession();
           if (!session) return;
           const userId = session.user.id;
@@ -1117,7 +1126,7 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
             const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=6", appRootUrl).href);
@@ -1147,7 +1156,7 @@ function syncFinanceKpiTones() {
       // หน้าเดิมจัดการ data-restricted เอง ส่วนลิงก์ขอซื้อเปิดได้ด้วยสิทธิ์ผู้จัดการด้วย
       void (async () => {
         try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
+          const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
           const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261214-1", appRootUrl).href);
@@ -1161,7 +1170,7 @@ function syncFinanceKpiTones() {
       keepVisibleLinks(accLinks[0].closest(".nav-group"));
       void (async () => {
         try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
+          const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
           const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-7", appRootUrl).href);
@@ -1173,6 +1182,18 @@ function syncFinanceKpiTones() {
   }
 
   if (moduleKey === "general-affairs") {
+    const attendanceLink = nav.querySelector("[data-attendance-report]");
+    if (attendanceLink && current !== "attendance-report.html") void (async () => {
+      try {
+        const { sb, checkDepartment, loadMyHomeroomRooms } =
+          await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
+        const { data: { session } } = await sb.auth.getSession();
+        if (!session) return;
+        const canGeneral = await checkDepartment("บริหารทั่วไป");
+        const rooms = canGeneral ? null : await loadMyHomeroomRooms(session.user.id);
+        attendanceLink.hidden = !(canGeneral || [...rooms.values()].some(byYear => byYear.size));
+      } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์นี้เป็นซ่อน */ }
+    })();
     const sarabanGroup = nav.querySelector(".nav-group[data-saraban-menu]");
     const sarabanStyle = document.createElement("style");
     sarabanStyle.textContent = '.nav-group[data-saraban-menu]:not(:has(a:not([hidden]))), .shell-nav-sep[data-saraban-menu]:not(:has(+ .nav-group a:not([hidden]))) { display:none !important; }';
@@ -1184,7 +1205,7 @@ function syncFinanceKpiTones() {
       document.head.appendChild(accessStyle);
       void (async () => {
         try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
+          const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
           const { data } = await sb.rpc("saraban_is_clerk");
@@ -1199,7 +1220,7 @@ function syncFinanceKpiTones() {
     if (healthLinks.length) void (async () => {
       try {
         const { sb, getKgHealthAccess, loadMyHomeroomRooms, toDateStr, bangkokNow } =
-          await import(new URL("supabase-client.js?v=20261210-2", appRootUrl).href);
+          await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const userId = session.user.id;
