@@ -62,6 +62,7 @@
   .ledger-entry summary .entry-number::before { content:"›"; display:inline-block; margin-right:8px; color:var(--teal); font-weight:700; }
   .ledger-entry[open] summary .entry-number::before { transform:rotate(90deg); }
   .ledger-entry .void-tag { background:var(--danger-soft); color:var(--danger); padding:2px 7px; border-radius:6px; }
+  .ledger-entry .locked-tag { background:var(--amber-soft); color:var(--amber); padding:2px 7px; border-radius:6px; }
   .ledger-entry .voided { text-decoration:line-through; }
   .entry-detail { padding:8px 0 16px; }
   .detail-lines { list-style:none; margin:4px 0 12px; padding:0; }
@@ -80,7 +81,7 @@
   <h1>บันทึกรับ-จ่าย</h1>
   <p>ลงใบสำคัญและตรวจรายการบัญชีล่าสุด</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-entry.html" aria-current="page">บันทึกรับ-จ่าย</a></div>
-  <script src="../app-shell.js?v=20261214-3"></script>
+  <script src="../app-shell.js?v=20261214-4"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="card"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
@@ -112,12 +113,12 @@
 </main>
 </div>
 <script type="module">
-import { sb, fetchAllRows, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261212-2";
+import { sb, fetchAllRows, addDaysStr, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261212-2";
 import {
   ACC_BUCKET, ENTRY_COLUMNS, MAX_AMOUNT, accError, accToast, accountOptions, amountLine, entryLabel,
   esc, formatCents, inputCents, lineTotals, loadAccounts, loadAccSettings, payLines, postVoucher,
   receiveLines, startAccPage, transferLines, valueOf
-} from "./acc-core.js?v=20261214-2";
+} from "./acc-core.js?v=20261214-4";
 
 const modes = {
   receive:{ kind:"รับ", title:"รับเงิน", partner:"รับจาก", money:"รับเข้าบัญชี", mainType:"รายได้" },
@@ -134,6 +135,9 @@ const otherTypes = new Set(["สินทรัพย์", "หนี้สิ�
 await startAccPage("write", async (_, session) => {
   const [accounts, settings] = await Promise.all([loadAccounts(), loadAccSettings()]);
   const today = toDateStr(bangkokNow());
+  const locked = settings.locked_until;
+  const minDate = locked ? addDaysStr(locked, 1) : settings.books_start;
+  const noOpenDate = minDate > today;
   const dateKey = "crs.acc.last-date:" + session.user.id;
   const params = new URL(location.href).searchParams;
   const directId = /^[0-9a-f-]{36}$/i.test(params.get("id") || "") ? params.get("id") : "";
@@ -142,17 +146,21 @@ await startAccPage("write", async (_, session) => {
   const moneyOptions = accountOptions(accounts, account => ordinary(account) && account.is_money);
   const generalOptions = accountOptions(accounts, ordinary);
   const forms = new Map();
-  let revision = 0, voidBusy = false, rememberedDate = today, shownTab;
+  let revision = 0, voidBusy = false, rememberedDate = noOpenDate ? minDate : today, shownTab;
 
   try {
     const storedDate = localStorage.getItem(dateKey);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(storedDate || "") && storedDate >= settings.books_start && storedDate <= today) {
-      rememberedDate = storedDate;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(storedDate || "") && storedDate <= today) {
+      if (storedDate >= minDate) rememberedDate = storedDate;
+      else if (locked && storedDate <= locked) {
+        rememberedDate = minDate;
+        if (!noOpenDate) localStorage.setItem(dateKey, minDate);
+      }
     }
   } catch { /* ฟอร์มยังใช้ได้เมื่อเบราว์เซอร์ปิด localStorage */ }
 
   function rememberDate(date, source) {
-    if (!date || date < settings.books_start || date > today) return;
+    if (!date || date < minDate || date > today) return;
     rememberedDate = date;
     try { localStorage.setItem(dateKey, date); } catch { /* ใช้วันที่ในหน้านี้ต่อ */ }
     for (const form of forms.values()) {
@@ -174,7 +182,8 @@ await startAccPage("write", async (_, session) => {
         <div class="row2">
           <div class="field">
             <label for="${tab}-date">วันที่ <span aria-hidden="true">*</span></label>
-            <input type="date" name="date" id="${tab}-date" min="${settings.books_start}" max="${today}" required>
+            <input type="date" name="date" id="${tab}-date" min="${minDate}" max="${today}" required${locked ? ` aria-describedby="${tab}-lock"` : ""}>
+            ${locked ? `<p class="hint" id="${tab}-lock">ปิดงวดถึง ${thaiShortDateText(locked)}</p>` : ""}
           </div>
           ${cash ? `<div class="field"><label for="${tab}-partner">${mode.partner}</label><input type="text" name="partner" id="${tab}-partner" maxlength="200"></div>` : ""}
         </div>
@@ -217,6 +226,9 @@ await startAccPage("write", async (_, session) => {
     const errorMessage = form.querySelector("[data-error]"), disabledHint = form.querySelector("#" + tab + "-disabled");
     let rowId = 0, entryId = crypto.randomUUID(), busy = false, attempt = null;
     fields.date.value = rememberedDate;
+    const unavailable = noOpenDate ? `ลงบัญชีได้ตั้งแต่ ${thaiShortDateText(minDate)}` : "";
+    disabledHint.textContent = unavailable;
+    save.disabled = noOpenDate;
 
     function lineEditor(focus = false) {
       const id = `${tab}-line-${++rowId}`;
@@ -271,9 +283,9 @@ await startAccPage("write", async (_, session) => {
       const diff = debit >= credit ? debit - credit : credit - debit;
       totals.textContent = `ผลต่าง ${formatCents(diff)} บาท`;
       totals.toggleAttribute("data-unbalanced", !complete || diff !== 0n);
-      disabledHint.textContent = rows.length < min ? "กรอกอย่างน้อย 2 บรรทัด"
+      disabledHint.textContent = unavailable || (rows.length < min ? "กรอกอย่างน้อย 2 บรรทัด"
         : !complete ? "เลือกบัญชีและกรอกจำนวนเงินเพียงด้านเดียวในแต่ละบรรทัด"
-        : diff ? "ปรับยอดทั้งสองด้านให้เท่ากันก่อนบันทึก" : "";
+        : diff ? "ปรับยอดทั้งสองด้านให้เท่ากันก่อนบันทึก" : "");
       save.disabled = Boolean(disabledHint.textContent) || busy || Boolean(attempt);
     }
 
@@ -337,7 +349,7 @@ await startAccPage("write", async (_, session) => {
     }
 
     async function submit() {
-      if (busy) return;
+      if (busy || noOpenDate) return;
       showError();
       busy = true;
       try {
@@ -491,6 +503,7 @@ await startAccPage("write", async (_, session) => {
   function renderRecent(entries, lines, openId) {
     const list = el("recent-list");
     list.innerHTML = entries.map(entry => {
+      const periodClosed = locked && entry.entry_date <= locked;
       const rows = lines.get(entry.id) || [];
       const total = lineTotals(rows).debit;
       const detail = rows.map(row => {
@@ -502,6 +515,7 @@ await startAccPage("write", async (_, session) => {
       return `<details class="ledger-entry" data-id="${esc(entry.id)}"${entry.id === openId ? " open" : ""}>
         <summary><span class="entry-text"><b class="entry-number${entry.voided_at ? " voided" : ""}">${entryLabel(entry)}</b>
           ${entry.voided_at ? '<span class="void-tag">ยกเลิกแล้ว</span>' : ""}
+          ${periodClosed ? '<span class="locked-tag">งวดปิดแล้ว</span>' : ""}
           <span class="entry-text${entry.voided_at ? " voided" : ""}">${esc(entry.description)}</span>
           <span class="meta">${thaiShortDateText(entry.entry_date)}${entry.counterparty ? ` · ${entry.kind === "รับ" ? "รับจาก" : entry.kind === "จ่าย" ? "จ่ายให้" : ""} ${esc(entry.counterparty)}` : ""}
           ${entry.created_by_name ? ` · ผู้บันทึก ${esc(entry.created_by_name)}` : ""}</span></span>
@@ -511,7 +525,7 @@ await startAccPage("write", async (_, session) => {
           ${entry.voided_at ? `<p class="notice">ยกเลิกแล้ว · ${esc(entry.void_reason)}${entry.voided_by_name ? ` · ${esc(entry.voided_by_name)}` : ""}</p>` : ""}
           <ul class="detail-lines">${detail}</ul>
           <div class="actions file-actions" role="status"></div>
-          ${entry.voided_at ? "" : '<button type="button" class="danger" data-void>ยกเลิกใบสำคัญ</button>'}
+          ${entry.voided_at || periodClosed ? "" : '<button type="button" class="danger" data-void>ยกเลิกใบสำคัญ</button>'}
         </div></details>`;
     }).join("");
     for (const [i, details] of [...list.children].entries()) {

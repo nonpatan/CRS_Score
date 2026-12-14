@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>รายงานบัญชี</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56; --teal-soft:#e1f5ee;
+    --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d; --danger-soft:#fceaea; --amber:#8a5a00; --amber-soft:#fff4df;
+  }
+  * { box-sizing:border-box; }
+  body { font:16px/1.6 "Sarabun", sans-serif; margin:0; padding:16px; color:var(--ink); background:var(--bg); }
+  .wrap { max-width:1056px; margin:0 auto; }
+  .card { padding:16px; margin:0 0 16px; }
+  h2, h3, p { margin:0 0 8px; }
+  h2 { font-size:1.22rem; }
+  label { display:block; }
+  input[type="date"], select {
+    width:100%; min-width:0; min-height:44px; padding:8px 11px; border:1px solid var(--line);
+    border-radius:8px; background:var(--white); color:var(--ink); font:inherit; font-size:16px;
+  }
+  button {
+    min-height:44px; font:inherit; font-weight:600; padding:8px 14px; border:1px solid var(--line);
+    border-radius:9px; cursor:pointer;
+  }
+  .actions, .report-heading { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .report-heading { justify-content:space-between; margin-bottom:12px; }
+  .report-heading h2 { margin:0; }
+  .field { min-width:0; }
+  .hint, .empty { color:var(--muted); }
+  .hint { font-size:.875rem; }
+  .tab-nav { margin-bottom:16px; }
+  .tab-nav button[aria-pressed="true"] { color:var(--white); background:var(--teal); border-color:var(--teal); }
+  .tab-nav button[aria-pressed="false"] { color:var(--teal); background:var(--teal-soft); }
+  .filter-grid { display:grid; gap:0 12px; align-items:end; grid-template-columns:minmax(0,1fr); }
+  .check-field { display:flex; gap:8px; align-items:center; min-height:44px; width:fit-content; }
+  .check-field input { width:20px; height:20px; accent-color:var(--teal); }
+  .report-scroll, .statement { min-width:0; }
+  .report-scroll:focus-visible, a:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  .report-table { width:100%; border-collapse:separate; border-spacing:0; }
+  .report-table th, .report-table td { padding:8px; border-bottom:1px solid var(--line); vertical-align:top; text-align:left; }
+  .report-table thead th { background:var(--bg); }
+  .report-table tbody th { font-weight:400; overflow-wrap:anywhere; }
+  .report-table .account-link { display:inline-flex; min-height:44px; align-items:center; }
+  .report-table .account-link, #empty-report a { color:var(--teal); }
+  .report-table .money { text-align:right; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .report-table .section-row th, .report-table .group th { font-weight:700; }
+  .report-table .section-row th { color:var(--teal); }
+  .report-table .total th, .report-table .total td { font-weight:700; background:var(--bg); }
+  .report-table .surplus th, .report-table .surplus td { background:var(--teal-soft); }
+  .report-table .negative { color:var(--danger); }
+  .report-table .account-label { padding-inline-start:calc(8px + var(--depth, 0) * 12px); }
+  .report-table .future { color:var(--muted); }
+  .balance-grid { display:grid; gap:16px; }
+  .balance-grid .report-table { margin-bottom:8px; }
+  .balance-grid h3 { font-size:1.05rem; margin-bottom:4px; }
+  .balance-grid .amount-col { width:32%; }
+  .trial-table { table-layout:fixed; }
+  .trial-table .code-col { width:14%; }
+  .trial-table .amount-col { width:24%; }
+  .notice, .balance-check { padding:10px 12px; margin:12px 0; border-radius:8px; }
+  .notice { background:var(--amber-soft); color:var(--amber); }
+  .balance-check { background:var(--teal-soft); color:var(--teal); font-weight:600; }
+  .balance-check[data-unbalanced] { background:var(--danger-soft); color:var(--danger); }
+  .print-heading { display:none; }
+  [hidden] { display:none !important; }
+  @media screen and (max-width:1023px) {
+    .monthly-table .period-col:not(.selected-month), .desktop-only { display:none; }
+    .trial-table th, .trial-table td { padding-inline:4px; }
+  }
+  @media screen and (min-width:650px) {
+    .filter-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
+  @media screen and (min-width:1024px) {
+    .phone-only { display:none; }
+    .report-scroll.monthly-scroll { overflow-x:auto; }
+    .monthly-table { min-width:1260px; }
+    .monthly-table th, .monthly-table td { white-space:nowrap; }
+    .monthly-table .account-label { position:sticky; left:0; z-index:1; min-width:224px; max-width:270px; white-space:normal; background:var(--white); }
+    .monthly-table .section-row .account-label, .monthly-table thead .account-label,
+    .monthly-table .total .account-label { background:var(--bg); }
+    .monthly-table .surplus .account-label { background:var(--teal-soft); }
+    .balance-grid { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+  }
+  @media print {
+    .nav, .app-shell, .app-sidebar, .shell-sidebar, header, .workflow, .workspace-rail, .toast, .no-print { display:none !important; }
+    html body.academic-shell { margin:0 !important; padding:0 !important; font-size:13px; color:var(--ink); background:var(--white) !important; }
+    .academic-shell .wrap, .academic-shell .wrap > main.academic-content { display:block; width:auto; max-width:none !important; margin:0 !important; padding:0 !important; }
+    .academic-shell #report-output.card { padding:0; box-shadow:none; border:0 !important; background:var(--white) !important; overflow:visible; }
+    .print-heading { display:block; margin-bottom:12px; break-after:avoid; }
+    .report-table thead { display:table-header-group; }
+    .report-table tfoot { display:table-row-group; }
+    .report-table th, .report-table td { padding:4px 6px; }
+    .report-table tr, .avoid-break { break-inside:avoid; }
+    .monthly-table { table-layout:fixed; font-size:11px; }
+    .monthly-table .account-label { width:158px; }
+    .monthly-table th, .monthly-table td { padding:3px; }
+    .balance-grid { display:block; }
+    .report-table .account-link { display:inline; min-height:0; }
+    .report-table a { color:inherit; text-decoration:none; }
+    a[href]::after { content:""; }
+  }
+</style>
+<style id="report-paper">@page { size:A4 portrait; margin:12mm; }</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>รายงานบัญชี</h1>
+  <p>ดูรายรับ-รายจ่าย งบดุล และงบทดลองของโรงเรียน</p>
+  <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-report.html" aria-current="page">รายงานบัญชี</a></div>
+  <script src="../app-shell.js?v=20261214-4"></script>
+</header>
+<main class="academic-content">
+  <div id="gate" class="card no-print"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
+  <section class="card no-print" id="report-filters" aria-label="ตัวกรองรายงาน" hidden>
+    <nav class="actions tab-nav" aria-label="ชนิดรายงานบัญชี">
+      <button type="button" data-tab="income" aria-pressed="false">รายรับ-รายจ่าย</button>
+      <button type="button" data-tab="balance" aria-pressed="false">งบดุล</button>
+      <button type="button" data-tab="trial" aria-pressed="false">งบทดลอง</button>
+    </nav>
+    <div id="income-filters">
+      <div class="filter-grid">
+        <div class="field"><label for="report-year">ปีบัญชี</label><select id="report-year"></select></div>
+        <div class="field"><label for="report-view">มุมมอง</label><select id="report-view"><option value="monthly">รายเดือน</option><option value="range">ช่วงวันที่</option></select></div>
+      </div>
+      <div class="filter-grid" id="range-fields" hidden>
+        <div class="field"><label for="report-from">ตั้งแต่วันที่</label><input type="date" id="report-from"></div>
+        <div class="field"><label for="report-to">ถึงวันที่</label><input type="date" id="report-to"></div>
+      </div>
+      <div class="field phone-only" id="month-field"><label for="report-month">เดือนที่แสดง</label><select id="report-month"></select></div>
+      <label class="check-field" for="hide-zero"><input type="checkbox" id="hide-zero" checked>ซ่อนบัญชีที่ยอดเป็นศูนย์</label>
+    </div>
+    <div class="field" id="asof-field" hidden><label for="report-asof">ณ วันที่</label><input type="date" id="report-asof"></div>
+  </section>
+  <section class="card no-print" id="report-status" hidden>
+    <p role="status"></p><button type="button" class="ghost" id="retry-report" hidden>ลองโหลดรายงานใหม่</button>
+  </section>
+  <section class="card" id="report-output" aria-labelledby="output-title" hidden>
+    <div class="report-heading no-print">
+      <h2 id="output-title"></h2>
+      <div class="actions" id="export-actions">
+        <button type="button" class="ghost no-print" id="print-report">พิมพ์ A4</button>
+        <button type="button" class="ghost no-print" id="download-report">ดาวน์โหลด CSV</button>
+      </div>
+    </div>
+    <div class="print-heading">
+      <p>โรงเรียนเจริญศึกษา</p>
+      <h2 id="print-title"></h2>
+      <p id="print-period"></p>
+    </div>
+    <p class="hint no-print" id="screen-period"></p>
+    <p class="notice" id="opening-notice" hidden>ยังไม่ได้ลงยอดยกมา งบดุลจะยังไม่ครบ</p>
+    <p id="empty-report" class="empty no-print" hidden>ยังไม่มีรายการบัญชี เริ่มจากกรอกยอดยกมาที่หน้าผังบัญชี <a href="acc-accounts.html">ไปที่ผังบัญชี</a></p>
+    <p id="monthly-hint" class="hint desktop-only no-print" hidden>เลื่อนตารางเพื่อดูเดือนถัดไป</p>
+    <div id="report-tables"></div>
+  </section>
+  <div id="toast" class="toast no-print" role="status" hidden></div>
+</main>
+</div>
+<script type="module">
+import {
+  sb, getWorkYears, academicYearOf, academicYearRange, addDaysStr, bangkokNow, toDateStr, thaiShortDateText
+} from "../supabase-client.js?v=20261212-2";
+import {
+  accError, balanceSheet, calendarMonths, esc, formatCents, incomeStatement, loadAccounts, loadAccSettings,
+  loadAccTotals, loadMonthlyAccTotals, monthlyIncome, startAccPage, toCsv, trialBalance, valueOf
+} from "./acc-core.js?v=20261214-4";
+
+const titles = { income:"รายรับ-รายจ่าย", balance:"งบดุล", trial:"งบทดลอง" };
+const el = id => document.getElementById(id);
+const dateLabel = thaiShortDateText;
+const monthLabel = new Intl.DateTimeFormat("th-TH", { month:"short", year:"2-digit", timeZone:"Asia/Bangkok" });
+const safeDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || "") && !Number.isNaN(Date.parse(value))
+  && new Date(value).toISOString().slice(0, 10) === value;
+const fiscalFileDate = date => date.replace(/^\d{4}/, year => String(Number(year) + 543));
+const amountText = amount => amount == null ? "–" : amount < 0n ? `(${formatCents(-amount)})` : formatCents(amount);
+const amountCell = (amount, classes = "") => `<td class="money ${classes}${amount < 0n ? " negative" : ""}${amount == null ? " future" : ""}">${amountText(amount)}</td>`;
+const depthStyle = depth => `style="--depth:${Math.min(depth, 4)}"`;
+
+function accountLink(account, from, to) {
+  const label = esc(account.name);
+  if (!account.is_money) return label;
+  const params = new URLSearchParams({ account:account.code, from, to });
+  return `<a class="account-link" href="acc-book.html?${esc(params.toString())}">${label}</a>`;
+}
+
+function flatten(nodes, keep = () => true, depth = 0) {
+  return nodes.flatMap(account => {
+    const children = flatten(account.children, keep, depth + 1);
+    return keep(account) || children.length ? [{ account, depth }, ...children] : [];
+  });
+}
+
+function surplusLabel(value) {
+  return value < 0n ? "รายได้ต่ำกว่าค่าใช้จ่าย" : "รายได้สูงกว่าค่าใช้จ่าย";
+}
+
+function renderIncome(model, { months, month, hideZero, today }) {
+  const monthly = Boolean(months);
+  const selectedMonth = month || "all";
+  const columns = monthly ? [
+    ...months.map(range => ({ key:range.month, label:monthLabel.format(new Date(range.month + "T00:00:00Z")), future:range.from > today })),
+    { key:"all", label:"รวม", future:false }
+  ] : [{ key:"all", label:"จำนวนเงิน", future:false }];
+  const classes = column => monthly ? "period-col" + (column.key === selectedMonth ? " selected-month" : "") : "";
+  const headers = columns.map(column => `<th scope="col" class="money ${classes(column)}">${esc(column.label)}</th>`).join("");
+  const csv = [["รหัส","ชื่อบัญชี",...columns.map(column => column.label)]];
+  const amounts = (values, total) => columns.map((column, index) => column.future ? null : (column.key === "all" ? total : values[index]));
+  const rowCells = values => values.map((value, index) => amountCell(value, classes(columns[index]))).join("");
+  const keep = account => !hideZero || account.amount !== 0n || account.values?.some(value => value !== 0n);
+
+  function section(label, nodes, key, totalLabel) {
+    csv.push(["",label]);
+    const lines = flatten(nodes, keep).map(({ account, depth }) => {
+      const values = amounts(account.values, account.amount);
+      csv.push([account.code,account.name,...values]);
+      return `<tr${account.is_group ? ' class="group"' : ""}><th scope="row" class="account-label" ${depthStyle(depth)}>${esc(account.code)} ${esc(account.name)}</th>${rowCells(values)}</tr>`;
+    }).join("");
+    const totals = amounts(model.months?.map(value => value[key]), model[key]);
+    csv.push(["",totalLabel,...totals]);
+    const blank = columns.map(column => `<td class="${classes(column)}"></td>`).join("");
+    return `<tr class="section-row"><th scope="row" class="account-label">${label}</th>${blank}</tr>
+      ${lines}<tr class="total"><th scope="row" class="account-label">${totalLabel}</th>${rowCells(totals)}</tr>`;
+  }
+
+  const revenue = section("รายได้", model.revenue, "totalRevenue", "รวมรายได้");
+  const expense = section("ค่าใช้จ่าย", model.expense, "totalExpense", "รวมค่าใช้จ่าย");
+  const surplus = amounts(model.months?.map(value => value.surplus), model.surplus);
+  const label = monthly ? "รายได้สูงกว่า / ต่ำกว่าค่าใช้จ่าย" : surplusLabel(model.surplus);
+  const mobileLabel = surplusLabel(surplus[columns.findIndex(column => column.key === selectedMonth)] ?? 0n);
+  csv.push(["",label,...surplus]);
+  return {
+    csv,
+    html:`<div class="report-scroll${monthly ? " monthly-scroll" : ""}"${monthly ? ' tabindex="0" role="region" aria-label="ตารางรายรับ-รายจ่ายรายเดือน"' : ""}>
+      <table class="report-table${monthly ? " monthly-table" : ""}" aria-label="รายรับ-รายจ่าย">
+        <thead><tr><th class="account-label" scope="col">บัญชี</th>${headers}</tr></thead>
+        <tbody>${revenue}${expense}</tbody>
+        <tfoot><tr class="total surplus"><th scope="row" class="account-label">${monthly
+          ? `<span class="phone-only no-print">${mobileLabel}</span><span class="desktop-only">${label}</span>` : label}</th>${rowCells(surplus)}</tr></tfoot>
+      </table></div>`
+  };
+}
+
+function renderBalance(model, from, to) {
+  const csv = [["รหัส","ชื่อบัญชี","จำนวนเงิน"]];
+  function section(title, nodes, summaries) {
+    csv.push(["",title]);
+    const details = flatten(nodes).map(({ account, depth }) => {
+      const code = account.synthetic ? "" : account.code;
+      csv.push([code,account.name,account.amount]);
+      return `<tr${account.is_group ? ' class="group"' : ""}><th class="account-label" scope="row" ${depthStyle(depth)}>${esc(code)} ${accountLink(account, from, to)}</th>${amountCell(account.amount)}</tr>`;
+    }).join("");
+    const totals = summaries.map(([name, amount]) => {
+      csv.push(["",name,amount]);
+      return `<tr class="total"><th scope="row">${name}</th>${amountCell(amount)}</tr>`;
+    }).join("");
+    return `<section class="statement"><h3>${title}</h3><table class="report-table" aria-label="${title}">
+      <colgroup><col><col class="amount-col"></colgroup><thead><tr><th scope="col">บัญชี</th><th class="money" scope="col">จำนวนเงิน</th></tr></thead>
+      <tbody>${details}${totals}</tbody></table></section>`;
+  }
+  const assets = section("สินทรัพย์", model.assets, [["รวมสินทรัพย์",model.totalAssets]]);
+  const liabilities = section("หนี้สิน", model.liabilities, [["รวมหนี้สิน",model.totalLiabilities]]);
+  const equity = section("ส่วนของเจ้าของ", model.equity, [["รวมส่วนของเจ้าของ",model.totalEquity], ["รวมหนี้สินและส่วนของเจ้าของ",model.totalLiabEquity]]);
+  const delta = model.totalAssets - model.totalLiabEquity;
+  const difference = delta < 0n ? -delta : delta;
+  const check = model.balanced ? "✓ ดุล · สินทรัพย์ = หนี้สิน + ส่วนของเจ้าของ"
+    : `✗ ไม่ดุล · สินทรัพย์ไม่เท่ากับหนี้สิน + ส่วนของเจ้าของ · ผลต่าง ${formatCents(difference)} บาท`;
+  csv.push(["",model.balanced ? "ดุล" : "ไม่ดุล",difference]);
+  return { csv, html:`<div class="balance-grid">${assets}<div>${liabilities}${equity}</div></div>
+    <p class="balance-check avoid-break" role="status"${model.balanced ? "" : " data-unbalanced"}>${check}</p>` };
+}
+
+function renderTrial(model, from, to) {
+  const csv = [["รหัส","ชื่อบัญชี","เดบิต","เครดิต"]];
+  const rows = model.rows.map(account => {
+    csv.push([account.code,account.name,account.debit,account.credit]);
+    return `<tr><td>${esc(account.code)}</td><th scope="row">${accountLink(account, from, to)}</th>
+      ${amountCell(account.debit || null)}${amountCell(account.credit || null)}</tr>`;
+  }).join("");
+  csv.push(["","รวม",model.totalDebit,model.totalCredit]);
+  return { csv, html:`<table class="report-table trial-table" aria-label="งบทดลอง">
+    <colgroup><col class="code-col"><col><col class="amount-col"><col class="amount-col"></colgroup>
+    <thead><tr><th scope="col">รหัส</th><th scope="col">ชื่อบัญชี</th><th scope="col" class="money">เดบิต</th><th scope="col" class="money">เครดิต</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="4" class="empty">ไม่มียอดคงเหลือ ณ วันที่เลือก</td></tr>'}</tbody>
+    <tfoot><tr class="total"><th scope="row" colspan="2">รวม</th>${amountCell(model.totalDebit)}${amountCell(model.totalCredit)}</tr></tfoot></table>` };
+}
+
+await startAccPage("read", async () => {
+  const [accounts, settings, years, entries, opening] = await Promise.all([
+    loadAccounts(), loadAccSettings(), getWorkYears(),
+    sb.from("acc_entries").select("id").is("voided_at",null).limit(1).then(valueOf),
+    sb.from("acc_entries").select("entry_date").eq("kind","ยอดยกมา").is("voided_at",null).maybeSingle().then(valueOf)
+  ]);
+  const today = toDateStr(bangkokNow()), first = settings.books_start;
+  const defaultYear = academicYearOf(today, years) || years[0]?.year;
+  const year = el("report-year"), view = el("report-view"), month = el("report-month");
+  const from = el("report-from"), to = el("report-to"), asof = el("report-asof");
+  const output = el("report-output"), tabs = el("report-filters").querySelectorAll("[data-tab]");
+  let tab, ranges, revision = 0, result, file;
+
+  year.innerHTML = years.map(row => `<option value="${esc(row.year)}">${esc(row.year)}</option>`).join("");
+  for (const dateField of [from, to, asof]) {
+    dateField.min = first;
+    dateField.max = today;
+  }
+
+  function periodText(start, end) {
+    return `${dateLabel(start)} ถึง ${dateLabel(end)}`;
+  }
+
+  function syncMonths(preferred = month.value) {
+    const range = academicYearRange(year.value, years);
+    ranges = range ? calendarMonths(range.start, range.end) : [];
+    month.innerHTML = '<option value="all">ทั้งปี</option>' + ranges.map(item =>
+      `<option value="${item.month}">${esc(monthLabel.format(new Date(item.month + "T00:00:00Z")))}</option>`).join("");
+    month.value = ranges.some(item => item.month === preferred) ? preferred : "all";
+  }
+
+  function useYearDates() {
+    const range = academicYearRange(year.value, years);
+    const start = range?.start && range.start > first ? range.start : first;
+    const end = range?.end && range.end < today ? range.end : today;
+    from.value = start <= end ? start : (today < first ? first : today);
+    to.value = start <= end ? end : from.value;
+  }
+
+  function readUrl() {
+    const params = new URL(location.href).searchParams;
+    tab = Object.hasOwn(titles, params.get("tab")) ? params.get("tab") : "income";
+    year.value = years.some(item => item.year === params.get("year")) ? params.get("year") : defaultYear || "";
+    view.value = params.get("view") === "range" ? "range" : "monthly";
+    useYearDates();
+    if (safeDate(params.get("from"))) from.value = params.get("from");
+    if (safeDate(params.get("to"))) to.value = params.get("to");
+    asof.value = safeDate(params.get("asof")) ? params.get("asof") : (today < first ? first : today);
+    syncMonths(params.get("month"));
+  }
+
+  function updateUrl(push = false) {
+    const url = new URL(location.href);
+    for (const [key, value] of Object.entries({ tab, year:year.value, view:view.value,
+      from:from.value, to:to.value, asof:asof.value, month:month.value })) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    history[push ? "pushState" : "replaceState"](null, "", url);
+  }
+
+  function syncFilters() {
+    const income = tab === "income";
+    const monthly = view.value === "monthly";
+    el("income-filters").hidden = !income;
+    el("asof-field").hidden = income;
+    el("range-fields").hidden = monthly;
+    el("month-field").hidden = !monthly;
+    tabs.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.tab === tab)));
+  }
+
+  function status(message = "", retry = false) {
+    const box = el("report-status");
+    box.hidden = !message;
+    box.querySelector("[role=status]").textContent = message;
+    el("retry-report").hidden = !retry;
+  }
+
+  function render() {
+    if (!result) return;
+    const { title, description, filename, missingOpening, model, start, end, months, kind } = result;
+    el("output-title").textContent = el("print-title").textContent = title;
+    el("screen-period").textContent = el("print-period").textContent = description + " · หน่วย: บาท";
+    el("opening-notice").hidden = !missingOpening;
+    el("empty-report").hidden = Boolean(model);
+    el("monthly-hint").hidden = !model || !months;
+    el("export-actions").hidden = !model;
+    output.hidden = false;
+    if (!model) { el("report-tables").replaceChildren(); return; }
+    el("report-paper").textContent = `@page { size:A4 ${months ? "landscape" : "portrait"}; margin:12mm; }`;
+    const rendered = kind === "income" ? renderIncome(model, { months, month:month.value, today, hideZero:el("hide-zero").checked })
+      : kind === "balance" ? renderBalance(model, start, end) : renderTrial(model, start, end);
+    el("report-tables").innerHTML = rendered.html;
+    file = { filename, csv:toCsv([["โรงเรียนเจริญศึกษา"],[title],[description],["หน่วย: บาท"],...rendered.csv]) };
+  }
+
+  async function load() {
+    const request = ++revision;
+    const kind = tab, title = titles[kind];
+    const selectedYear = year.value, monthly = kind === "income" && view.value === "monthly";
+    const months = monthly ? ranges : null;
+    const start = kind === "income" ? (monthly ? months[0]?.from : from.value) : first;
+    const end = kind === "income" ? (monthly ? months.at(-1)?.to : to.value) : asof.value;
+    const asOf = kind !== "income";
+    result = file = null;
+    output.hidden = true;
+    status();
+    if (entries.length) {
+      if (monthly && !months.length) { status("ยังไม่ได้ตั้งปีบัญชี"); return; }
+      if (!monthly && (!safeDate(start) || !safeDate(end) || start < first || start > end || end > today)) {
+        status(`เลือกวันที่ตั้งแต่ ${dateLabel(first)} ถึง ${dateLabel(today)} โดยวันสิ้นสุดต้องไม่น้อยกว่าวันเริ่ม`);
+        return;
+      }
+    }
+    const description = asOf ? `ณ วันที่ ${dateLabel(end)}`
+      : monthly && months.length ? `ปีบัญชี ${selectedYear} · ${periodText(start, end)}`
+        : monthly ? "" : periodText(start, end);
+    const stamp = asOf ? fiscalFileDate(end)
+      : monthly ? selectedYear : `${fiscalFileDate(start)}-ถึง-${fiscalFileDate(end)}`;
+    const next = { title, description, filename:`${title}-${stamp}.csv`, kind, start, end, months,
+      missingOpening:kind === "balance" && (!opening || opening.entry_date > end) };
+    if (!entries.length) { result = next; render(); return; }
+    status("กำลังโหลดรายงาน…");
+    try {
+      if (monthly) {
+        const last = end < today ? end : today;
+        const totals = start <= last ? await loadMonthlyAccTotals(start,last) : [];
+        next.model = monthlyIncome(accounts, totals, months.map(item => item.month));
+      } else if (kind === "balance") {
+        const range = academicYearRange(academicYearOf(end, years), years);
+        if (!range) throw new Error("ยังไม่ได้ตั้งปีบัญชีสำหรับวันที่เลือก");
+        const [totals, beforeYear] = await Promise.all([
+          loadAccTotals(null,end), loadAccTotals(null,addDaysStr(range.start,-1))
+        ]);
+        next.model = balanceSheet(accounts,totals,beforeYear);
+      } else {
+        const totals = await loadAccTotals(asOf ? null : start,end);
+        next.model = asOf ? trialBalance(accounts,totals) : incomeStatement(accounts,totals);
+      }
+      if (request !== revision) return;
+      result = next;
+      render();
+      status();
+    } catch (error) {
+      if (request === revision) status(accError(error, "โหลดรายงานบัญชีไม่สำเร็จ"),true);
+    }
+  }
+
+  tabs.forEach(button => button.addEventListener("click", () => {
+    if (tab === button.dataset.tab) return;
+    tab = button.dataset.tab;
+    syncFilters();
+    updateUrl(true);
+    void load();
+  }));
+  window.addEventListener("popstate", () => { readUrl(); syncFilters(); void load(); });
+  for (const input of [year,view,from,to,asof]) input.addEventListener("change", () => {
+    if (input === year) { syncMonths(); useYearDates(); }
+    syncFilters();
+    updateUrl();
+    void load();
+  });
+  month.addEventListener("change", () => { updateUrl(); render(); });
+  el("hide-zero").addEventListener("change", render);
+  el("retry-report").addEventListener("click", load);
+  el("print-report").addEventListener("click", () => window.print());
+  el("download-report").addEventListener("click", () => {
+    if (!file) return;
+    const url = URL.createObjectURL(new Blob([file.csv], { type:"text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  readUrl();
+  syncFilters();
+  updateUrl();
+  el("report-filters").hidden = false;
+  await load();
+});
+</script>
+</body>
+</html>

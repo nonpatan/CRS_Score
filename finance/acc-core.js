@@ -1,5 +1,5 @@
 import {
-  sb, requireAuth, signOut, applyRestrictedMenuAccess, financeMenuKeepHrefs, fetchAllRows
+  sb, requireAuth, signOut, applyRestrictedMenuAccess, financeMenuKeepHrefs, fetchAllRows, addDaysStr
 } from "../supabase-client.js?v=20261212-2";
 import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261214-1";
 
@@ -24,7 +24,10 @@ export function toCents(value) {
 }
 
 const maxCents = toCents(MAX_AMOUNT);
-const decimal = cents => `${cents / 100n}.${String(cents % 100n).padStart(2, "0")}`;
+function decimal(cents) {
+  const absolute = cents < 0n ? -cents : cents;
+  return `${cents < 0n ? "-" : ""}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
+}
 
 export function formatCents(cents) {
   const absolute = cents < 0n ? -cents : cents;
@@ -129,6 +132,129 @@ export function accountTree(accounts) {
   return tree;
 }
 
+function statementBalances(accounts, totals) {
+  const rows = new Map(totals.map(row => [row.account_code, row]));
+  return new Map(accounts.map(account => {
+    const row = rows.get(account.code);
+    const amount = balanceOf(account, row?.debit, row?.credit);
+    return [account.code, account.contra ? -amount : amount];
+  }));
+}
+
+const sumBranches = branches => branches.reduce((sum, account) => sum + account.subtotal, 0n);
+
+function statementTree(accounts, balances) {
+  function build(account) {
+    const children = account.children.map(build);
+    const childrenTotal = sumBranches(children);
+    const own = balances.get(account.code) ?? 0n;
+    return {
+      ...account, children, amount:account.is_group ? childrenTotal : own,
+      subtotal:account.is_group ? childrenTotal : own + childrenTotal
+    };
+  }
+  return accountTree(accounts).map(build);
+}
+
+export function incomeStatement(accounts, totals) {
+  const revenueAccounts = accounts.filter(account => account.type === "รายได้");
+  const expenseAccounts = accounts.filter(account => account.type === "ค่าใช้จ่าย");
+  const balances = statementBalances([...revenueAccounts, ...expenseAccounts], totals);
+  const revenue = statementTree(revenueAccounts, balances), expense = statementTree(expenseAccounts, balances);
+  const totalRevenue = sumBranches(revenue), totalExpense = sumBranches(expense);
+  return { revenue, expense, totalRevenue, totalExpense, surplus:totalRevenue - totalExpense };
+}
+
+export function monthlyIncome(accounts, monthlyRows, months) {
+  const byMonth = new Map(months.map(month => [month, []]));
+  for (const row of monthlyRows) byMonth.get(row.month)?.push(row);
+  const statements = months.map(month => incomeStatement(accounts, byMonth.get(month)));
+  const sum = values => values.reduce((total, value) => total + value, 0n);
+  // ผังเดียวกันทุกเดือน จึงรวมตามตำแหน่งได้แม้เดือนนั้นไม่มียอด
+  const merge = lists => (lists[0] || []).map((account, index) => {
+    const branches = lists.map(list => list[index]);
+    const values = branches.map(branch => branch.amount);
+    return { ...account, values, amount:sum(values), subtotal:sum(branches.map(branch => branch.subtotal)),
+      children:merge(branches.map(branch => branch.children)) };
+  });
+  return {
+    revenue:merge(statements.map(item => item.revenue)), expense:merge(statements.map(item => item.expense)),
+    months:months.map((month, index) => {
+      const { totalRevenue, totalExpense, surplus } = statements[index];
+      return { month, totalRevenue, totalExpense, surplus };
+    }),
+    totalRevenue:sum(statements.map(item => item.totalRevenue)),
+    totalExpense:sum(statements.map(item => item.totalExpense)), surplus:sum(statements.map(item => item.surplus))
+  };
+}
+
+export function balanceSheet(accounts, totalsToDate, totalsBeforeYear) {
+  const balanceTypes = ACCOUNT_TYPES.slice(0, 3);
+  const sheetAccounts = accounts.filter(account => balanceTypes.includes(account.type));
+  const byCode = new Map(sheetAccounts.map(account => [account.code, account]));
+  const balances = statementBalances(sheetAccounts, totalsToDate);
+  const before = incomeStatement(accounts, totalsBeforeYear).surplus;
+  const current = incomeStatement(accounts, totalsToDate).surplus - before;
+  const retained = byCode.get("3102") || {
+    code:"3102", name:"รายได้สูงกว่าค่าใช้จ่ายสะสม", type:"ส่วนของเจ้าของ",
+    parent_code:byCode.get("3100")?.is_group ? "3100" : null
+  };
+  if (!byCode.has(retained.code)) sheetAccounts.push(retained);
+  balances.set(retained.code, (balances.get(retained.code) ?? 0n) + before);
+  const resultCode = "3102-current";
+  sheetAccounts.push({
+    code:resultCode, type:"ส่วนของเจ้าของ", parent_code:retained.parent_code, synthetic:true,
+    name:current < 0n ? "รายได้ต่ำกว่าค่าใช้จ่ายปีนี้" : "รายได้สูงกว่าค่าใช้จ่ายปีนี้"
+  });
+  balances.set(resultCode, current);
+  const paired = sheetAccounts.map(account => {
+    if (!account.contra || !account.code.endsWith("1")) return account;
+    const base = byCode.get(account.code.slice(0, -1) + "0");
+    return base && !base.is_group && base.type === account.type ? { ...account, parent_code:base.code } : account;
+  });
+  const [assets, liabilities, equity] = balanceTypes.map(type => statementTree(paired.filter(account => account.type === type), balances));
+  const totalAssets = sumBranches(assets), totalLiabilities = sumBranches(liabilities), totalEquity = sumBranches(equity);
+  const totalLiabEquity = totalLiabilities + totalEquity;
+  return { assets, liabilities, equity, totalAssets, totalLiabilities, totalEquity, totalLiabEquity,
+    balanced:totalAssets === totalLiabEquity };
+}
+
+export function trialBalance(accounts, totals) {
+  const byCode = new Map(totals.map(row => [row.account_code, row]));
+  const rows = [];
+  for (const account of [...accounts].sort((left, right) => left.code.localeCompare(right.code))) {
+    if (account.is_group) continue;
+    const row = byCode.get(account.code);
+    const net = toCents(row?.debit) - toCents(row?.credit);
+    if (net) rows.push({ ...account, debit:net > 0n ? net : 0n, credit:net < 0n ? -net : 0n });
+  }
+  const totalDebit = rows.reduce((sum, row) => sum + row.debit, 0n);
+  const totalCredit = rows.reduce((sum, row) => sum + row.credit, 0n);
+  return { rows, totalDebit, totalCredit };
+}
+
+export function toCsv(rows) {
+  const escapeCell = cell => {
+    const text = typeof cell === "bigint" ? decimal(cell) : String(cell ?? "");
+    return /[",\r\n]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+  };
+  return "\uFEFF" + rows.map(row => row.map(escapeCell).join(",")).join("\r\n");
+}
+
+// เดือนปฏิทินที่ทับช่วงบัญชี โดยเก็บวันสิ้นเดือนจริงไว้ใช้เลือกปิดงวด
+export function calendarMonths(from, to) {
+  const ranges = [];
+  for (let month = from.slice(0, 7) + "-01"; month <= to;) {
+    const next = new Date(month + "T00:00:00Z");
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const nextMonth = next.toISOString().slice(0, 10);
+    const end = addDaysStr(nextMonth, -1);
+    ranges.push({ month, end, from:month < from ? from : month, to:end > to ? to : end });
+    month = nextMonth;
+  }
+  return ranges;
+}
+
 // หัวกลุ่มเรียงลูกตามผัง แม้เลือกให้แสดงเพียงบางบัญชี
 export function accountOptions(accounts, include) {
   const options = (tree, names = []) => tree.map(account => {
@@ -193,6 +319,11 @@ export const loadAccSettings = async () => valueOf(await sb.from("acc_settings")
 export const loadAccTotals = async (from = null, to = null) => valueOf(await fetchAllRows(
   () => sb.rpc("acc_account_totals", { p_from:from, p_to:to }).select("account_code,debit::text,credit::text"),
   "account_code"
+));
+
+export const loadMonthlyAccTotals = async (from, to) => valueOf(await fetchAllRows(
+  () => sb.rpc("acc_monthly_totals", { p_from:from, p_to:to }).select("account_code,month,debit::text,credit::text"),
+  ["account_code","month"]
 ));
 
 export function accToast(message, ok = true) {

@@ -731,6 +731,7 @@ function syncFinanceKpiTones() {
           items: [
             ["acc-entry.html", "บันทึกรับ-จ่าย", { accAccess:"write" }],
             ["acc-book.html", "สมุดเงินสด/ธนาคาร", { accAccess:"read" }],
+            ["acc-report.html", "รายงานบัญชี", { accAccess:"read" }],
             ["acc-accounts.html", "ผังบัญชี", { accAccess:"read" }]
           ]
         },
@@ -761,6 +762,7 @@ function syncFinanceKpiTones() {
         "purchase-approve.html": { title:"อนุมัติและจัดซื้อ", card:"#purchase-queue", description:"พิจารณาใบขอซื้อและบันทึกการจัดซื้อ", steps:["พิจารณา","จัดซื้อ","บันทึกยอด"] },
         "acc-entry.html": { title:"บันทึกรับ-จ่าย", card:"#entry-card", description:"ลงใบสำคัญและตรวจรายการบัญชีล่าสุด", steps:["เลือกชนิด","ระบุรายการ","บันทึก"] },
         "acc-book.html": { title:"สมุดเงินสด/ธนาคาร", card:"#book-filters", description:"ตรวจรับ จ่าย และยอดคงเหลือรายบัญชี", steps:["เลือกบัญชี","เลือกช่วงวันที่","ตรวจยอด"] },
+        "acc-report.html": { title:"รายงานบัญชี", card:"#report-filters", description:"ดูรายรับ-รายจ่าย งบดุล และงบทดลองของโรงเรียน", steps:["เลือกงบ","เลือกช่วงเวลา","ตรวจยอด"] },
         "acc-accounts.html": { title:"ผังบัญชี", card:"#chart-card", description:"ดูผังบัญชีและยอดคงเหลือของโรงเรียน", steps:["ตรวจยอดตั้งต้น","ดูผังบัญชี"] },
         "savings-entry.html": {
           title: "รับฝากออมทรัพย์",
@@ -1161,7 +1163,7 @@ function syncFinanceKpiTones() {
           const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
-          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-2", appRootUrl).href);
+          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-4", appRootUrl).href);
           const access = await getAccAccess();
           for (const link of accLinks) link.hidden = !access[link.dataset.accAccess];
         } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์บัญชีเป็นซ่อน */ }

@@ -74,7 +74,21 @@
   .flag input { height:20px; width:20px; accent-color:var(--teal); flex:none; }
   #account-editor { border:0; padding:0; margin:0; min-width:0; }
   #delete-area { padding-top:14px; margin-top:20px; border-top:1px solid var(--line); }
+  #period-status { padding:10px 12px; border-radius:8px; background:var(--bg); }
+  #period-status[data-locked] { background:var(--amber-soft); color:var(--amber); }
+  .period-actions { display:grid; gap:12px; margin-top:12px; }
+  .period-actions fieldset { min-width:0; margin:0; border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .period-actions legend { font-weight:700; padding:0 4px; }
+  .period-actions textarea { min-height:76px; resize:vertical; }
+  #period-history { margin-top:12px; border-top:1px solid var(--line); }
+  #period-history summary { display:flex; min-height:44px; align-items:center; gap:8px; font-weight:700; cursor:pointer; }
+  #period-history summary::before { content:"›"; color:var(--teal); }
+  #period-history[open] summary::before { transform:rotate(90deg); }
+  .period-log { list-style:none; margin:0; padding:0; }
+  .period-log li { padding:8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+  .period-log p { margin:0; }
   @media (min-width:800px) {
+    .period-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .summary-numbers { grid-template-columns:repeat(3,minmax(0,1fr)); }
     .opening-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .account-row { grid-template-columns:minmax(0,1fr) minmax(100px,auto) minmax(80px,auto); }
@@ -90,7 +104,7 @@
   <h1>ผังบัญชี</h1>
   <p>ดูผังบัญชีและยอดคงเหลือของโรงเรียน</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-accounts.html" aria-current="page">ผังบัญชี</a></div>
-  <script src="../app-shell.js?v=20261214-3"></script>
+  <script src="../app-shell.js?v=20261214-4"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="card"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
@@ -128,6 +142,37 @@
         </div>
         <p id="opening-error" class="notice" role="alert" tabindex="-1" hidden></p>
       </form>
+    </details>
+  </section>
+  <section class="card" id="period-card" aria-labelledby="period-title" hidden>
+    <h2 id="period-title">ปิดงวด</h2>
+    <p id="period-status" role="status"></p>
+    <div class="period-actions" id="period-actions" hidden>
+      <form id="close-period-form">
+        <fieldset>
+          <legend>ปิดงวดถึงสิ้นเดือน</legend>
+          <div class="field"><label for="close-period-date">วันสิ้นเดือน</label><select id="close-period-date" required></select></div>
+          <p class="hint" id="close-period-hint" hidden>ยังไม่มีเดือนที่ปิดเพิ่มได้</p>
+          <button type="submit" class="danger" id="close-period-button">ปิดงวด</button>
+        </fieldset>
+      </form>
+      <form id="reopen-period-form" hidden>
+        <fieldset>
+          <legend>เปิดงวดคืน</legend>
+          <div class="field"><label for="reopen-period-date">สถานะหลังเปิดคืน</label><select id="reopen-period-date" required></select></div>
+          <div class="field"><label for="reopen-period-reason">เหตุผล <span aria-hidden="true">*</span></label>
+            <textarea id="reopen-period-reason" maxlength="500" rows="2" required></textarea></div>
+          <button type="submit" class="ghost" id="reopen-period-button">เปิดงวดคืน</button>
+        </fieldset>
+      </form>
+    </div>
+    <p class="hint" id="period-progress" role="status"></p>
+    <p id="period-error" class="notice" role="alert" tabindex="-1" hidden></p>
+    <details id="period-history">
+      <summary>ประวัติปิด/เปิดงวด</summary>
+      <p class="hint" id="period-history-status" role="status"></p>
+      <button class="ghost" type="button" id="retry-period-history" hidden>ลองโหลดประวัติใหม่</button>
+      <ol id="period-log" class="period-log"></ol>
     </details>
   </section>
   <section class="card" id="editor-card" aria-labelledby="editor-title" hidden>
@@ -196,17 +241,18 @@
 </main>
 </div>
 <script type="module">
-import { sb, thaiShortDateText } from "../supabase-client.js?v=20261212-2";
+import { sb, addDaysStr, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261212-2";
 import {
-  ACCOUNT_TYPES, MAX_AMOUNT, accError, accToast, accountOptions, accountTree, balanceOf, entryLabel, esc,
+  ACCOUNT_TYPES, MAX_AMOUNT, accError, accToast, accountOptions, accountTree, balanceOf, calendarMonths, entryLabel, esc,
   formatCents, inputCents, isBalanced, loadAccounts, loadAccSettings, loadAccTotals,
   normalSide, openingLines, postVoucher, startAccPage, valueOf
-} from "./acc-core.js?v=20261214-2";
+} from "./acc-core.js?v=20261214-4";
 
 const el = id => document.getElementById(id);
 const openingTypes = ACCOUNT_TYPES.slice(0, 3);
 const signedTotal = (account, total) => account.contra ? -total : total;
 const contraLabel = type => type === "สินทรัพย์" ? "หักจากสินทรัพย์" : "กลับด้านยอดบัญชี";
+const logClock = new Intl.DateTimeFormat("th-TH", { dateStyle:"medium", timeStyle:"short", timeZone:"Asia/Bangkok" });
 
 await startAccPage("read", async ({ write }) => {
   const editor = el("editor-card"), form = el("account-form"), openingForm = el("opening-form");
@@ -215,10 +261,14 @@ await startAccPage("read", async ({ write }) => {
   const parent = el("account-parent"), kind = el("account-kind"), money = el("is-money"), contra = el("is-contra");
   const save = el("save-account"), toggle = el("toggle-account"), remove = el("delete-account");
   const openingSave = el("post-opening"), openingRetry = el("retry-opening");
+  const closeForm = el("close-period-form"), reopenForm = el("reopen-period-form");
+  const closeDate = el("close-period-date"), reopenDate = el("reopen-period-date"), periodReason = el("reopen-period-reason");
+  const closeButton = el("close-period-button"), reopenButton = el("reopen-period-button");
   const draft = new Map();
   let accounts, totals, settings, opening, hasEntry;
   let selected, used, hasChildren, editorBusy = false, editorRevision = 0, editorSource;
   let openingBusy = false, openingAttempt = null, openingId = crypto.randomUUID(), chartRevision = 0;
+  let periodBusy = false, periodRevision = 0;
 
   function setNotice(id, text = "", focus = false) {
     const node = el(id);
@@ -240,6 +290,7 @@ await startAccPage("read", async ({ write }) => {
     totals = new Map(sum.map(row => [row.account_code, row]));
     settings = config;
     renderSetup();
+    renderPeriod();
     renderChart();
   }
 
@@ -251,6 +302,121 @@ await startAccPage("read", async ({ write }) => {
     } catch (error) {
       setNotice("chart-error", accError(error, "โหลดข้อมูลล่าสุดไม่สำเร็จ"));
       el("reload-chart").hidden = false;
+    }
+  }
+
+  function renderPeriod() {
+    const { locked_until:locked, books_start:start } = settings;
+    const status = el("period-status");
+    status.textContent = locked
+      ? `ปิดงวดถึง ${thaiShortDateText(locked)} — ลงหรือยกเลิกใบสำคัญถึงวันนั้นไม่ได้` : "ยังไม่ได้ปิดงวด";
+    status.toggleAttribute("data-locked", Boolean(locked));
+    if (!write) return;
+
+    const today = toDateStr(bangkokNow());
+    const completed = calendarMonths(start, today).map(item => item.end).filter(end => end <= today);
+    const closable = completed.filter(end => !locked || end > locked);
+    const previousClose = closeDate.value, previousReopen = reopenDate.value;
+    closeDate.innerHTML = closable.map(end => `<option value="${end}">${thaiShortDateText(end)}</option>`).join("")
+      || '<option value="">ยังไม่มีเดือนให้เลือก</option>';
+    if (closable.includes(previousClose)) closeDate.value = previousClose;
+    closeDate.disabled = closeButton.disabled = !closable.length;
+    el("close-period-hint").hidden = Boolean(closable.length);
+
+    reopenForm.hidden = !locked;
+    if (!locked) return;
+    const earlier = completed.filter(end => end < locked).reverse();
+    reopenDate.innerHTML = earlier.map(end => `<option value="${end}">คงปิดถึง ${thaiShortDateText(end)}</option>`).join("")
+      + '<option value="all">เปิดทั้งหมด</option>';
+    if (previousReopen === "all" || earlier.includes(previousReopen)) reopenDate.value = previousReopen;
+  }
+
+  async function loadPeriodHistory() {
+    const revision = ++periodRevision;
+    const status = el("period-history-status"), retry = el("retry-period-history");
+    status.textContent = "กำลังโหลดประวัติ…";
+    retry.hidden = true;
+    try {
+      const rows = valueOf(await sb.from("acc_period_log").select("id,action,from_until,to_until,reason,actor_name,created_at")
+        .order("created_at", { ascending:false }).order("id", { ascending:false }).limit(20));
+      if (revision !== periodRevision) return;
+      status.textContent = rows.length ? "" : "ยังไม่มีประวัติปิดหรือเปิดงวดคืน";
+      const until = date => date ? `ปิดถึง ${thaiShortDateText(date)}` : "เปิดทั้งหมด";
+      el("period-log").innerHTML = rows.map(row => `<li><p><strong>${esc(row.action)}</strong> · ${esc(logClock.format(new Date(row.created_at)))}${row.actor_name ? " · " + esc(row.actor_name) : ""}</p>
+        <p>${until(row.from_until)} → ${until(row.to_until)}</p>
+        ${row.reason ? `<p class="hint">เหตุผล · ${esc(row.reason)}</p>` : ""}</li>`).join("");
+    } catch (error) {
+      if (revision !== periodRevision) return;
+      status.textContent = accError(error, "โหลดประวัติปิดงวดไม่สำเร็จ");
+      retry.hidden = false;
+    }
+  }
+
+  async function changePeriod(reopen) {
+    if (!write || periodBusy) return;
+    const selected = reopen ? reopenDate.value : closeDate.value;
+    if (!selected || (reopen && !settings.locked_until)) return;
+    const reason = periodReason.value.trim();
+    if (reopen && !reason) {
+      setNotice("period-error", "กรอกเหตุผลที่เปิดงวดคืน");
+      periodReason.focus();
+      return;
+    }
+    periodBusy = true;
+    const fieldsets = el("period-actions").querySelectorAll("fieldset"), progress = el("period-progress");
+    const initiator = reopen ? reopenButton : closeButton;
+    const restoreFocus = document.activeElement === initiator;
+    const previousLock = settings.locked_until;
+    const until = selected === "all" ? null : selected;
+    for (const fieldset of fieldsets) fieldset.disabled = true;
+    setNotice("period-error");
+    try {
+      const current = await loadAccSettings();
+      if (current.locked_until !== previousLock || current.books_start !== settings.books_start) {
+        settings = current;
+        renderPeriod();
+        void loadPeriodHistory();
+        throw new Error("สถานะปิดงวดเปลี่ยนแล้ว เลือกช่วงใหม่ก่อนยืนยัน");
+      }
+      let message;
+      if (reopen) {
+        const unlockedFrom = until ? addDaysStr(until, 1) : settings.books_start;
+        message = `เปิดงวดคืนตั้งแต่ ${thaiShortDateText(unlockedFrom)} ถึง ${thaiShortDateText(previousLock)} · ลงหรือยกเลิกใบสำคัญในช่วงนี้ได้อีกครั้ง`;
+      } else {
+        progress.textContent = "กำลังนับใบสำคัญในช่วงที่จะปิด…";
+        let query = sb.from("acc_entries").select("id", { count:"exact", head:true })
+          .is("voided_at",null).lte("entry_date",until);
+        query = previousLock ? query.gt("entry_date",previousLock) : query.gte("entry_date",settings.books_start);
+        const result = await query;
+        valueOf(result);
+        if (result.count == null) throw new Error("นับใบสำคัญไม่สำเร็จ ลองอีกครั้ง");
+        message = `ปิดงวดถึง ${thaiShortDateText(until)} · ในช่วงนี้มีใบสำคัญ ${result.count.toLocaleString("th-TH")} ใบ · หลังปิดจะลงหรือยกเลิกใบสำคัญในช่วงนี้ไม่ได้ · เปิดคืนได้ภายหลังพร้อมเหตุผล`;
+      }
+      progress.textContent = "";
+      if (!await window.crsAskConfirm({ title:reopen ? "ยืนยันเปิดงวดคืน" : "ยืนยันปิดงวด",
+        message, okLabel:reopen ? "เปิดงวดคืน" : "ปิดงวด", danger:true })) return;
+      progress.textContent = reopen ? "กำลังเปิดงวดคืน…" : "กำลังปิดงวด…";
+      const locked = valueOf(await (reopen
+        ? sb.rpc("acc_reopen_period", { p_until:until, p_reason:reason })
+        : sb.rpc("acc_close_period", { p_until:until })));
+      settings.locked_until = locked;
+      if (reopen) {
+        periodReason.value = "";
+        closeDate.value = "";
+      }
+      renderPeriod();
+      accToast(reopen ? "เปิดงวดคืนแล้ว" : `ปิดงวดถึง ${thaiShortDateText(locked)} แล้ว`);
+      await loadPeriodHistory();
+    } catch (error) {
+      setNotice("period-error", accError(error, "เปลี่ยนสถานะงวดไม่สำเร็จ ลองอีกครั้ง"), true);
+    } finally {
+      progress.textContent = "";
+      for (const fieldset of fieldsets) fieldset.disabled = false;
+      periodBusy = false;
+      if (restoreFocus && el("period-error").hidden) {
+        if (initiator.disabled || (reopen && reopenForm.hidden)) el("period-history").querySelector("summary").focus();
+        else initiator.focus();
+      }
     }
   }
 
@@ -529,10 +695,15 @@ await startAccPage("read", async ({ write }) => {
   await refresh();
   el("chart-search").addEventListener("input", renderChart);
   el("reload-chart").addEventListener("click", refreshAfterWrite);
-  el("setup-card").hidden = el("chart-card").hidden = false;
+  el("setup-card").hidden = el("period-card").hidden = el("chart-card").hidden = false;
+  el("retry-period-history").addEventListener("click", loadPeriodHistory);
+  void loadPeriodHistory();
   el("chart-readonly").hidden = write;
   if (!write) return;
 
+  el("period-actions").hidden = false;
+  closeForm.addEventListener("submit", event => { event.preventDefault(); void changePeriod(false); });
+  reopenForm.addEventListener("submit", event => { event.preventDefault(); void changePeriod(true); });
   el("chart").dataset.write = "1";
   type.innerHTML = ACCOUNT_TYPES.map(category => `<option>${category}</option>`).join("");
   add.hidden = false;
@@ -579,6 +750,7 @@ await startAccPage("read", async ({ write }) => {
       settings.books_start = date;
       el("start-form").hidden = true;
       renderSetup();
+      renderPeriod();
       el("change-start").focus();
       accToast("บันทึกวันเริ่มลงบัญชีแล้ว");
       await refreshAfterWrite();
