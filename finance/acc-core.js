@@ -1,8 +1,8 @@
 import {
   sb, requireAuth, signOut, applyRestrictedMenuAccess, financeVisibleHrefs, financePageAccess,
-  getFinanceRoles, applyFinanceReadOnly, fetchAllRows, addDaysStr
-} from "../supabase-client.js?v=20261214-12";
-import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261214-6";
+  getFinanceRoles, financeAdminRoleHint, applyFinanceReadOnly, fetchAllRows, addDaysStr
+} from "../supabase-client.js?v=20261214-13";
+import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261214-7";
 
 export { esc, valueOf };
 export const ACCOUNT_TYPES = ["สินทรัพย์", "หนี้สิน", "ส่วนของเจ้าของ", "รายได้", "ค่าใช้จ่าย"];
@@ -338,6 +338,7 @@ export async function startAccPage(page, initialize) {
       applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
       if (!access.view) {
         gateMessage.textContent = "หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง";
+        gateMessage.insertAdjacentHTML("beforeend", await financeAdminRoleHint(session.user.id));
         return;
       }
       if (access.readOnly) applyFinanceReadOnly();

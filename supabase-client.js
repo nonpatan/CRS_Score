@@ -719,6 +719,20 @@ export async function getFinanceRoles() {
   return financeRolesPromise;
 }
 
+// เรียกจากการ์ดปฏิเสธในโฟลเดอร์ finance หลังตรวจสิทธิ์เข้าหน้าแล้ว
+export async function financeAdminRoleHint(userId) {
+  try {
+    const profile = await getProfile(userId);
+    if (profile?.role !== "admin") return "";
+    return `<span class="finance-admin-role-hint">
+      คุณเป็นผู้ดูแลระบบ แต่ยังไม่มีบทบาทการเงิน ถ้าต้องทำงานนี้ ให้เพิ่มบทบาทให้ตัวเองก่อน ระบบจะบันทึกว่าใครให้สิทธิ์และเมื่อไร
+      <a href="../permissions.html#finance-roles">ไปที่บทบาทการเงิน →</a>
+    </span>`;
+  } catch {
+    return "";
+  }
+}
+
 // สิทธิ์เปิดและแก้ไขรายหน้า ตรงกับตารางใน finance/PLAN.md
 export const FINANCE_PAGES = {
   "savings-payout.html": { view:["cash","audit"], write:["cash"] },
