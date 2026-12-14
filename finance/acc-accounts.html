@@ -69,6 +69,9 @@
   .account-row .meta { align-items:center; display:flex; flex-wrap:wrap; gap:4px; margin:3px 0 0; }
   .account-row .tag { padding:1px 6px; border:1px solid var(--line); border-radius:6px; }
   .account-row .money { overflow-wrap:anywhere; }
+  .account-row .clearing-help { margin:4px 0 0; }
+  .clearing-help a { display:inline-flex; align-items:center; min-height:44px; color:var(--teal); }
+  #fee-transfer-form { max-width:520px; }
   .code-field { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:8px; }
   .flag { display:flex; align-items:center; gap:8px; min-height:44px; }
   .flag input { height:20px; width:20px; accent-color:var(--teal); flex:none; }
@@ -104,7 +107,7 @@
   <h1>ผังบัญชี</h1>
   <p>ดูผังบัญชีและยอดคงเหลือของโรงเรียน</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-accounts.html" aria-current="page">ผังบัญชี</a></div>
-  <script src="../app-shell.js?v=20261214-5"></script>
+  <script src="../app-shell.js?v=20261214-7"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="card"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
@@ -175,6 +178,19 @@
       <ol id="period-log" class="period-log"></ol>
     </details>
   </section>
+  <section class="card" id="fee-transfer-card" aria-labelledby="fee-transfer-title" hidden>
+    <h2 id="fee-transfer-title">บัญชีรับค่าธรรมเนียมแบบโอน</h2>
+    <p id="fee-transfer-current" role="status"></p>
+    <form id="fee-transfer-form" hidden>
+      <div class="field">
+        <label for="fee-transfer-account">บัญชีธนาคาร</label>
+        <select id="fee-transfer-account" aria-describedby="fee-transfer-hint"></select>
+        <p class="hint" id="fee-transfer-hint">ใช้สำหรับค่าธรรมเนียมและค่าสินค้าที่รับโอนจากระบบรับเงิน</p>
+      </div>
+      <button type="submit" class="primary" id="save-fee-transfer">บันทึกบัญชีรับโอน</button>
+      <p class="notice" id="fee-transfer-error" role="alert" tabindex="-1" hidden></p>
+    </form>
+  </section>
   <section class="card" id="editor-card" aria-labelledby="editor-title" hidden>
     <div class="card-heading">
       <h2 id="editor-title" tabindex="-1"></h2>
@@ -243,10 +259,11 @@
 <script type="module">
 import { sb, addDaysStr, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261212-2";
 import {
-  ACCOUNT_TYPES, MAX_AMOUNT, accError, accToast, accountOptions, accountTree, balanceOf, calendarMonths, entryLabel, esc,
-  formatCents, inputCents, isBalanced, loadAccounts, loadAccSettings, loadAccTotals,
+  ACCOUNT_TYPES, CASH_CODE, CLEARING_BOXES, MAX_AMOUNT, accError, accToast, accountOptions, accountTree, balanceOf,
+  calendarMonths, canReceiveFeeTransfer, entryLabel, esc, feeTransferAccount, formatCents, inputCents,
+  isBalanced, loadAccounts, loadAccSettings, loadAccTotals,
   normalSide, openingLines, postVoucher, startAccPage, valueOf
-} from "./acc-core.js?v=20261214-5";
+} from "./acc-core.js?v=20261214-7";
 
 const el = id => document.getElementById(id);
 const openingTypes = ACCOUNT_TYPES.slice(0, 3);
@@ -264,11 +281,13 @@ await startAccPage("read", async ({ write }) => {
   const closeForm = el("close-period-form"), reopenForm = el("reopen-period-form");
   const closeDate = el("close-period-date"), reopenDate = el("reopen-period-date"), periodReason = el("reopen-period-reason");
   const closeButton = el("close-period-button"), reopenButton = el("reopen-period-button");
+  const feeBankForm = el("fee-transfer-form"), feeBankSelect = el("fee-transfer-account"), feeBankSave = el("save-fee-transfer");
   const draft = new Map();
   let accounts, totals, settings, opening, hasEntry;
   let selected, used, hasChildren, editorBusy = false, editorRevision = 0, editorSource;
   let openingBusy = false, openingAttempt = null, openingId = crypto.randomUUID(), chartRevision = 0;
   let periodBusy = false, periodRevision = 0;
+  let feeBankBusy = false;
 
   function setNotice(id, text = "", focus = false) {
     const node = el(id);
@@ -291,6 +310,7 @@ await startAccPage("read", async ({ write }) => {
     settings = config;
     renderSetup();
     renderPeriod();
+    renderFeeBank();
     renderChart();
   }
 
@@ -420,6 +440,45 @@ await startAccPage("read", async ({ write }) => {
     }
   }
 
+  function updateFeeBankSave() {
+    feeBankSave.disabled = feeBankBusy || (feeBankSelect.value || null) === (settings.fee_transfer_account || null);
+  }
+
+  function renderFeeBank() {
+    const bank = feeTransferAccount(settings, accounts);
+    const current = el("fee-transfer-current");
+    current.classList.toggle("warning", !bank);
+    current.textContent = bank ? `บัญชีปัจจุบัน ${bank.code} ${bank.name}`
+      : settings.fee_transfer_account ? `บัญชี ${settings.fee_transfer_account} ที่ตั้งไว้ใช้รับโอนไม่ได้ กรุณาตั้งบัญชีใหม่`
+      : "ยังไม่ได้ตั้งบัญชีธนาคารสำหรับรับค่าธรรมเนียมแบบโอน";
+    if (!write) return;
+    feeBankSelect.innerHTML = '<option value="">ไม่กำหนดบัญชีรับโอน</option>' + accountOptions(accounts, canReceiveFeeTransfer);
+    feeBankSelect.value = bank?.code || "";
+    updateFeeBankSave();
+  }
+
+  async function saveFeeBank(event) {
+    event.preventDefault();
+    if (feeBankSave.disabled) return;
+    const code = feeBankSelect.value || null;
+    feeBankBusy = feeBankSelect.disabled = true;
+    updateFeeBankSave();
+    feeBankSave.textContent = "กำลังบันทึก…";
+    setNotice("fee-transfer-error");
+    try {
+      valueOf(await sb.rpc("acc_set_fee_transfer_account", { p_code:code }));
+      settings.fee_transfer_account = code;
+      renderFeeBank();
+      accToast(code ? "บันทึกบัญชีรับค่าธรรมเนียมแบบโอนแล้ว" : "ยกเลิกการตั้งบัญชีรับโอนแล้ว");
+    } catch (error) {
+      setNotice("fee-transfer-error", accError(error, "บันทึกบัญชีรับโอนไม่สำเร็จ ลองอีกครั้ง"), true);
+    } finally {
+      feeBankBusy = feeBankSelect.disabled = false;
+      feeBankSave.textContent = "บันทึกบัญชีรับโอน";
+      updateFeeBankSave();
+    }
+  }
+
   function renderChart() {
     const query = el("chart-search").value.trim().toLocaleLowerCase("th");
     const tree = accountTree(accounts);
@@ -436,12 +495,17 @@ await startAccPage("read", async ({ write }) => {
       const matches = !query || [account.code, account.name].some(text => text.toLocaleLowerCase("th").includes(query));
       const children = account.children.map(child => branchMarkup(child, wholeBranch || matches)).join("");
       if (!matches && !wholeBranch && !children) return "";
-      const tags = [account.is_money && "บัญชีเงิน", account.contra && contraLabel(account.type), !account.active && "ปิดใช้"].filter(Boolean);
+      const clearingBox = CLEARING_BOXES[account.code];
+      const balance = balances.get(account.code);
+      const tags = [clearingBox ? "บัญชีพัก" : account.is_money && "บัญชีเงิน",
+        account.contra && contraLabel(account.type), !account.active && "ปิดใช้"].filter(Boolean);
       const label = `${esc(account.code)} ${esc(account.name)}`;
       return `<li><div class="account-row"${account.is_group ? " data-group" : ""}>
         <div class="account-name">${account.is_group ? `<strong>${label}</strong>` : label}
-          ${tags.length ? `<p class="meta">${tags.map(tag => `<span class="tag">${tag}</span>`).join("")}</p>` : ""}</div>
-        <span class="money" aria-label="${account.is_group ? "รวมกลุ่ม" : "ยอดคงเหลือ"} ${formatCents(balances.get(account.code))} บาท">${formatCents(balances.get(account.code))}</span>
+          ${tags.length ? `<p class="meta">${tags.map(tag => `<span class="tag">${tag}</span>`).join("")}</p>` : ""}
+          ${clearingBox ? `<p class="hint clearing-help">ยอดนี้คือเงินที่ยังต้องย้ายจาก${clearingBox}เข้ากล่องโรงเรียน
+            ${write && balance > 0n ? `<br><a href="acc-entry.html?tab=transfer&amp;from=${esc(account.code)}&amp;to=${CASH_CODE}">ลงใบโอนเมื่อย้ายแล้ว</a>` : ""}</p>` : ""}</div>
+        <span class="money" aria-label="${account.is_group ? "รวมกลุ่ม" : "ยอดคงเหลือ"} ${formatCents(balance)} บาท">${formatCents(balance)}</span>
         ${write ? `<div class="row-actions"><button type="button" class="ghost" data-edit="${esc(account.code)}" aria-label="แก้บัญชี ${esc(account.code)}">แก้</button></div>` : ""}
         </div>${children ? `<ul class="tree-list kind-group">${children}</ul>` : ""}</li>`;
     }
@@ -695,12 +759,15 @@ await startAccPage("read", async ({ write }) => {
   await refresh();
   el("chart-search").addEventListener("input", renderChart);
   el("reload-chart").addEventListener("click", refreshAfterWrite);
-  el("setup-card").hidden = el("period-card").hidden = el("chart-card").hidden = false;
+  el("setup-card").hidden = el("period-card").hidden = el("fee-transfer-card").hidden = el("chart-card").hidden = false;
   el("retry-period-history").addEventListener("click", loadPeriodHistory);
   void loadPeriodHistory();
   el("chart-readonly").hidden = write;
   if (!write) return;
 
+  feeBankForm.hidden = false;
+  feeBankForm.addEventListener("submit", saveFeeBank);
+  feeBankSelect.addEventListener("change", () => { setNotice("fee-transfer-error"); updateFeeBankSave(); });
   el("period-actions").hidden = false;
   closeForm.addEventListener("submit", event => { event.preventDefault(); void changePeriod(false); });
   reopenForm.addEventListener("submit", event => { event.preventDefault(); void changePeriod(true); });

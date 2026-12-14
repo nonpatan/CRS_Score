@@ -83,6 +83,7 @@ function syncFinanceKpiTones() {
     message = "",
     requireText = null,
     reasonLabel = null,
+    reasonValue = "",
     checkbox = null,
     okLabel = "ยืนยัน",
     cancelLabel = "ยกเลิก",
@@ -158,7 +159,7 @@ function syncFinanceKpiTones() {
       label.textContent = reasonLabel || (required == null ? "" : `พิมพ์ “${required}” เพื่อยืนยัน`);
       if (reasonLabel) input.maxLength = 500;
       else input.removeAttribute("maxlength");
-      input.value = "";
+      input.value = reasonLabel ? reasonValue : "";
       if (check) {
         check.parentElement.hidden = !checkbox;
         check.nextElementSibling.textContent = checkbox?.label || "";
@@ -1163,7 +1164,7 @@ function syncFinanceKpiTones() {
           const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
-          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-5", appRootUrl).href);
+          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-7", appRootUrl).href);
           const access = await getAccAccess();
           for (const link of accLinks) link.hidden = !access[link.dataset.accAccess];
         } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์บัญชีเป็นซ่อน */ }

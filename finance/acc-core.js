@@ -10,6 +10,13 @@ export const ENTRY_COLUMNS = "id,kind,entry_year,entry_no,entry_date,description
 export const ACC_BUCKET = "acc-files";
 export const MAX_AMOUNT = "999999999999.99";
 export const PURCHASE_ADVANCE_CODE = "2104";
+export const SAVINGS_CLEARING_CODE = "1105";
+export const SCHOLARSHIP_CLEARING_CODE = "1106";
+export const CASH_CODE = "1101";
+export const CLEARING_BOXES = Object.freeze({
+  [SAVINGS_CLEARING_CODE]: "กล่องออม",
+  [SCHOLARSHIP_CLEARING_CODE]: "กล่องทุน"
+});
 
 export const entryLabel = entry => `${KIND_PREFIX[entry.kind]} ${entry.entry_no}/${entry.entry_year}`;
 
@@ -275,7 +282,36 @@ export function accountOptions(accounts, include) {
 export const accFilePath = (entryId, file) => purchaseFilePath(entryId, file);
 export const isDuplicateEntry = error => error?.code === "55000" && /ใบสำคัญนี้บันทึกไปแล้ว/.test(error.message);
 export const isPurchasePosted = error => error?.code === "55000" && error.message === "ใบขอซื้อนี้ลงบัญชีแล้ว";
+export const isImportGone = error => error?.code === "55000" && (error.message || "").startsWith("ไม่มียอดรอลงบัญชี");
+export const isImportChanged = error => error?.code === "22023" && (error.message || "").startsWith("ยอดในระบบรับเงินเปลี่ยนไป");
 export const accError = (error, fallback) => /[ก-๙]/.test(error?.message || "") ? error.message : fallback;
+
+export const canReceiveFeeTransfer = account => account.active && account.is_money && !account.is_group
+  && account.code !== CASH_CODE && !Object.hasOwn(CLEARING_BOXES, account.code);
+
+export const feeTransferAccount = (settings, accounts) => accounts.find(account =>
+  account.code === settings.fee_transfer_account && canReceiveFeeTransfer(account));
+
+const importDebitLabels = new Map([
+  ["เงินสด", "เข้าเงินสด"],
+  ["หักออมทรัพย์", `เข้าบัญชีพักรอย้ายจาก${CLEARING_BOXES[SAVINGS_CLEARING_CODE]}`],
+  ["หักทุน", `เข้าบัญชีพักรอย้ายจาก${CLEARING_BOXES[SCHOLARSHIP_CLEARING_CODE]}`]
+]);
+const unsupportedImportMethod = "ช่องทางนี้ยังไม่รองรับ";
+
+export function importMethodBlock(row, settings, accounts) {
+  if (row.method === "โอน") return feeTransferAccount(settings, accounts) ? "" : "ตั้งบัญชีรับโอนก่อนลงบัญชี";
+  return importDebitLabels.has(row.method) ? "" : unsupportedImportMethod;
+}
+
+export function importDebitLabel(row, settings, accounts) {
+  if (row.method !== "โอน") return importDebitLabels.get(row.method) ?? unsupportedImportMethod;
+  const bank = feeTransferAccount(settings, accounts);
+  return bank ? `เข้า ${bank.code} ${bank.name}` : "ยังไม่ได้ตั้งบัญชีรับโอน";
+}
+
+export const importEntryDate = (groupDate, lockedUntil) =>
+  lockedUntil && groupDate <= lockedUntil ? addDaysStr(lockedUntil, 1) : groupDate;
 
 let accessRequest;
 export function getAccAccess() {
@@ -320,7 +356,7 @@ export async function startAccPage(mode, initialize) {
 }
 
 export const loadAccounts = async () => valueOf(await fetchAllRows(() => sb.from("acc_accounts").select("*"), "code"));
-export const loadAccSettings = async () => valueOf(await sb.from("acc_settings").select("books_start,locked_until").single());
+export const loadAccSettings = async () => valueOf(await sb.from("acc_settings").select("books_start,locked_until,fee_transfer_account").single());
 
 // ขอผลรวมแบบข้อความเพื่อรักษาสตางค์แม้ยอดสะสมเกินช่วงจำนวนเต็มที่ JS แทนได้ตรง
 export const loadAccTotals = async (from = null, to = null) => valueOf(await fetchAllRows(
@@ -342,12 +378,49 @@ export function accToast(message, ok = true) {
   accToast.timer = setTimeout(() => { toast.hidden = true; }, 5000);
 }
 
+async function postAccEntry(attempt, rpc, payload, kind) {
+  let response;
+  try {
+    response = await sb.rpc(rpc, payload);
+    attempt.uncertain = false;
+    if (isDuplicateEntry(response.error)) return { duplicate:true };
+    const data = valueOf(response);
+    return { entry:{ ...data[0], kind } };
+  } catch (error) {
+    // PostgREST อาจตอบ HTTP 500 แม้ฐานปฏิเสธแน่นอน ให้ดูรหัสจากผล RPC
+    const code = response?.error?.code;
+    attempt.uncertain = !code || code === "23505";
+    throw error;
+  }
+}
+
+export function postImport(attempt, onProgress = () => {}) {
+  onProgress("กำลังลงบัญชีจากระบบรับเงิน…");
+  return postAccEntry(attempt, "acc_post_import", attempt.payload, "รับ");
+}
+
+export async function postImportBatch(attempts, { shouldStop = () => false, onResult = () => {} } = {}) {
+  const summary = { posted:0, skipped:0, failed:0 };
+  for (const attempt of attempts) {
+    if (shouldStop()) break;
+    let outcome;
+    try {
+      outcome = { status:"posted", result:await postImport(attempt) };
+    } catch (error) {
+      outcome = { status:isImportGone(error) ? "skipped" : "failed", error };
+    }
+    summary[outcome.status]++;
+    onResult(attempt, outcome, summary);
+  }
+  return summary;
+}
+
 // เก็บพาธชุดเดิมไว้เมื่อยังไม่ทราบผล RPC แล้วส่ง payload เดิมซ้ำเพื่อให้ฐานตัดสินจาก id เดิม
 export async function postVoucher(attempt, onProgress = () => {}, rpc = "acc_post") {
   const { payload, files } = attempt;
   const bucket = sb.storage.from(ACC_BUCKET);
   attempt.paths ??= [];
-  let rpcStarted = false, response;
+  let rpcStarted = false;
   try {
     if (attempt.cleanupPending) {
       valueOf(await bucket.remove(attempt.paths));
@@ -367,18 +440,9 @@ export async function postVoucher(attempt, onProgress = () => {}, rpc = "acc_pos
     }
     onProgress("กำลังบันทึกใบสำคัญ…");
     rpcStarted = true;
-    response = await sb.rpc(rpc, { ...payload, p_files:attempt.paths });
-    attempt.uncertain = false;
-    if (isDuplicateEntry(response.error)) return { duplicate:true };
-    const data = valueOf(response);
-    return { entry:{ ...data[0], kind:payload.p_kind } };
+    return await postAccEntry(attempt, rpc, { ...payload, p_files:attempt.paths }, payload.p_kind);
   } catch (error) {
-    if (rpcStarted) {
-      // PostgREST อาจตอบ HTTP 500 แม้ฐานปฏิเสธแน่นอน ให้ดูรหัสจากผล RPC
-      const code = response?.error?.code;
-      attempt.uncertain = !code || code === "23505";
-      if (attempt.uncertain) throw error;
-    }
+    if (rpcStarted && attempt.uncertain) throw error;
     if (attempt.paths.length) {
       try {
         valueOf(await bucket.remove(attempt.paths));
