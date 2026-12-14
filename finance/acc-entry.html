@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>บันทึกรับ-จ่าย</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56; --teal-soft:#e1f5ee;
+    --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d; --danger-soft:#fceaea; --amber:#8a5a00; --amber-soft:#fff4df;
+  }
+  * { box-sizing:border-box; }
+  body { font:16px/1.6 "Sarabun", sans-serif; margin:0; padding:16px; color:var(--ink); background:var(--bg); }
+  .wrap { max-width:1056px; margin:0 auto; }
+  .card { padding:16px; margin:0 0 16px; }
+  h2, h3, p { margin:0 0 8px; }
+  h2 { font-size:1.22rem; }
+  h3 { font-size:1.05rem; }
+  label { display:block; }
+  input[type="text"], input[type="number"], input[type="date"], input[type="search"], select, textarea {
+    width:100%; min-width:0; min-height:44px; padding:8px 11px; border:1px solid var(--line);
+    border-radius:8px; background:var(--white); color:var(--ink); font:inherit; font-size:16px;
+  }
+  button, .action-link { min-height:44px; font:inherit; font-weight:600; padding:8px 14px; border:1px solid var(--line); border-radius:9px; cursor:pointer; }
+  button:disabled { opacity:.48; cursor:not-allowed; }
+  .actions, .card-heading { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .card-heading { justify-content:space-between; margin-bottom:12px; }
+  .card-heading h2, .card-heading .field { margin:0; }
+  .field { min-width:0; }
+  .row2 { display:grid; grid-template-columns:minmax(0,1fr); gap:0 12px; }
+  .hint, .empty, .meta { color:var(--muted); }
+  .hint { font-size:.875rem; }
+  .meta { font-size:.8125rem; }
+  .money { text-align:right; font-variant-numeric:tabular-nums; }
+  .notice, .readonly { padding:10px 12px; border-radius:8px; background:var(--danger-soft); color:var(--danger); }
+  .toast { position:sticky; bottom:12px; z-index:2; margin:8px 0; padding:10px 14px; border-radius:10px; }
+  .toast.ok { color:var(--teal); background:var(--teal-soft); }
+  .toast.err { color:var(--danger); background:var(--danger-soft); }
+  a:focus-visible, summary:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  [hidden] { display:none !important; }
+  @media (min-width:650px) { .row2 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  #entry-tabs { margin-bottom:16px; }
+  #entry-tabs button[aria-pressed="true"] { color:var(--white); background:var(--teal); border-color:var(--teal); }
+  #entry-tabs button[aria-pressed="false"] { color:var(--teal); background:var(--teal-soft); }
+  .voucher-fields { border:0; padding:0; margin:0; min-width:0; }
+  .voucher-title { margin:0 0 12px; font-size:1.15rem; }
+  .line-editor { display:grid; min-width:0; gap:0 8px; margin:8px 0; padding:10px; border:1px solid var(--line); border-radius:10px; }
+  .line-editor .field { margin-bottom:8px; }
+  .line-editor button { align-self:end; justify-self:start; margin-bottom:8px; }
+  .line-editor .money { min-width:0; }
+  .totals { margin:12px 0; padding:10px 12px; border-radius:8px; background:var(--teal-soft); color:var(--teal); font-weight:700; }
+  .totals[data-unbalanced] { background:var(--amber-soft); color:var(--amber); }
+  .upload { max-width:100%; min-height:44px; font:inherit; }
+  .upload::file-selector-button { min-height:44px; font:inherit; border:1px solid var(--line); border-radius:8px; background:var(--teal-soft); color:var(--teal); }
+  .ledger-entry { border-top:1px solid var(--line); }
+  .ledger-entry summary { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto; gap:8px; cursor:pointer; min-height:48px; padding:10px 2px; }
+  .ledger-entry summary::marker { content:""; }
+  .ledger-entry summary .entry-text { display:block; overflow-wrap:anywhere; }
+  .ledger-entry summary .entry-number::before { content:"›"; display:inline-block; margin-right:8px; color:var(--teal); font-weight:700; }
+  .ledger-entry[open] summary .entry-number::before { transform:rotate(90deg); }
+  .ledger-entry .void-tag { background:var(--danger-soft); color:var(--danger); padding:2px 7px; border-radius:6px; }
+  .ledger-entry .voided { text-decoration:line-through; }
+  .entry-detail { padding:8px 0 16px; }
+  .detail-lines { list-style:none; margin:4px 0 12px; padding:0; }
+  .detail-lines li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+  .file-actions { margin-bottom:12px; }
+  @media (min-width:800px) {
+    .line-editor { grid-template-columns:minmax(0,2fr) minmax(115px,1fr) minmax(0,1.2fr) auto; }
+    .line-editor.general { grid-template-columns:minmax(0,2fr) repeat(2,minmax(100px,.85fr)) minmax(0,1.1fr) auto; }
+  }
+</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>บันทึกรับ-จ่าย</h1>
+  <p>ลงใบสำคัญและตรวจรายการบัญชีล่าสุด</p>
+  <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-entry.html" aria-current="page">บันทึกรับ-จ่าย</a></div>
+  <script src="../app-shell.js?v=20261214-3"></script>
+</header>
+<main class="academic-content">
+  <div id="gate" class="card"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
+  <section class="card" id="entry-card" hidden>
+    <nav class="actions" id="entry-tabs" aria-label="ชนิดรายการที่จะบันทึก">
+      <button type="button" data-tab="receive" aria-pressed="false">รับเงิน</button>
+      <button type="button" data-tab="pay" aria-pressed="false">จ่ายเงิน</button>
+      <button type="button" data-tab="transfer" aria-pressed="false">โอนระหว่างบัญชี</button>
+      <button type="button" data-tab="general" aria-pressed="false">รายการทั่วไป</button>
+    </nav>
+    <div id="voucher-forms"></div>
+  </section>
+  <section class="card" id="recent-card" aria-labelledby="recent-heading" hidden>
+    <div class="card-heading">
+      <h2 id="recent-heading" tabindex="-1">รายการล่าสุด</h2>
+      <div class="field">
+        <label for="recent-kind">ชนิดใบสำคัญ</label>
+        <select id="recent-kind">
+          <option value="">ทั้งหมด</option><option value="รับ">รับเงิน</option><option value="จ่าย">จ่ายเงิน</option>
+          <option value="โอน">โอนระหว่างบัญชี</option><option value="ทั่วไป">รายการทั่วไป</option><option value="ยอดยกมา">ยอดยกมา</option>
+        </select>
+      </div>
+    </div>
+    <p id="recent-status" class="hint" role="status"></p>
+    <button type="button" id="retry-recent" class="ghost" hidden>ลองโหลดรายการใหม่</button>
+    <div id="recent-list"></div>
+  </section>
+  <div id="toast" class="toast" role="status" hidden></div>
+</main>
+</div>
+<script type="module">
+import { sb, fetchAllRows, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261212-2";
+import {
+  ACC_BUCKET, ENTRY_COLUMNS, MAX_AMOUNT, accError, accToast, accountOptions, amountLine, entryLabel,
+  esc, formatCents, inputCents, lineTotals, loadAccounts, loadAccSettings, payLines, postVoucher,
+  receiveLines, startAccPage, transferLines, valueOf
+} from "./acc-core.js?v=20261214-2";
+
+const modes = {
+  receive:{ kind:"รับ", title:"รับเงิน", partner:"รับจาก", money:"รับเข้าบัญชี", mainType:"รายได้" },
+  pay:{ kind:"จ่าย", title:"จ่ายเงิน", partner:"จ่ายให้", money:"จ่ายจากบัญชี", mainType:"ค่าใช้จ่าย" },
+  transfer:{ kind:"โอน", title:"โอนระหว่างบัญชี" },
+  general:{ kind:"ทั่วไป", title:"รายการทั่วไป" }
+};
+const el = id => document.getElementById(id);
+const amountInput = (id, name, required = false) => `<input id="${id}" name="${name}" class="money" type="number" inputmode="decimal" min="0" max="${MAX_AMOUNT}" step="0.01"${required ? " required" : ""}>`;
+const optionPlaceholder = '<option value="">เลือกบัญชี</option>';
+const ordinary = account => account.active && !account.is_group && account.code !== "3102";
+const otherTypes = new Set(["สินทรัพย์", "หนี้สิน", "ส่วนของเจ้าของ"]);
+
+await startAccPage("write", async (_, session) => {
+  const [accounts, settings] = await Promise.all([loadAccounts(), loadAccSettings()]);
+  const today = toDateStr(bangkokNow());
+  const dateKey = "crs.acc.last-date:" + session.user.id;
+  const params = new URL(location.href).searchParams;
+  const directId = /^[0-9a-f-]{36}$/i.test(params.get("id") || "") ? params.get("id") : "";
+  const accountNames = new Map(accounts.map(account => [account.code, account.name]));
+  const parentByCode = new Map(accounts.map(account => [account.code, account.parent_code]));
+  const moneyOptions = accountOptions(accounts, account => ordinary(account) && account.is_money);
+  const generalOptions = accountOptions(accounts, ordinary);
+  const forms = new Map();
+  let revision = 0, voidBusy = false, rememberedDate = today, shownTab;
+
+  try {
+    const storedDate = localStorage.getItem(dateKey);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(storedDate || "") && storedDate >= settings.books_start && storedDate <= today) {
+      rememberedDate = storedDate;
+    }
+  } catch { /* ฟอร์มยังใช้ได้เมื่อเบราว์เซอร์ปิด localStorage */ }
+
+  function rememberDate(date, source) {
+    if (!date || date < settings.books_start || date > today) return;
+    rememberedDate = date;
+    try { localStorage.setItem(dateKey, date); } catch { /* ใช้วันที่ในหน้านี้ต่อ */ }
+    for (const form of forms.values()) {
+      if (form !== source && !form.dataset.pending) form.elements.date.value = date;
+    }
+  }
+
+  function newForm(tab, mode) {
+    const general = tab === "general", transfer = tab === "transfer", cash = !!mode.money;
+    const categoryOptions = cash ? accountOptions(accounts, account => ordinary(account) && !account.is_money && account.type === mode.mainType)
+      + `<optgroup label="อื่น ๆ">${accountOptions(accounts, account => ordinary(account) && !account.is_money && otherTypes.has(account.type))}</optgroup>` : "";
+    const form = document.createElement("form");
+    form.id = "voucher-" + tab;
+    form.hidden = true;
+    form.innerHTML = `
+      <h2 class="voucher-title">${mode.title}</h2>
+      <fieldset class="voucher-fields" aria-label="ข้อมูลใบสำคัญ">
+        ${general ? '<p class="hint">สำหรับปรับปรุงบัญชี เช่น ค่าเสื่อมราคา</p>' : ""}
+        <div class="row2">
+          <div class="field">
+            <label for="${tab}-date">วันที่ <span aria-hidden="true">*</span></label>
+            <input type="date" name="date" id="${tab}-date" min="${settings.books_start}" max="${today}" required>
+          </div>
+          ${cash ? `<div class="field"><label for="${tab}-partner">${mode.partner}</label><input type="text" name="partner" id="${tab}-partner" maxlength="200"></div>` : ""}
+        </div>
+        <div class="field">
+          <label for="${tab}-description">รายละเอียด <span aria-hidden="true">*</span></label>
+          <input type="text" name="description" id="${tab}-description" maxlength="300" required aria-describedby="${tab}-description-hint">
+          <p class="hint" id="${tab}-description-hint">ลงย้อนหลังเป็นยอดรวมรายเดือนได้ เช่น ค่าไฟ มิ.ย.</p>
+        </div>
+        ${cash ? `<div class="field"><label for="${tab}-money">${mode.money} <span aria-hidden="true">*</span></label>
+          <select name="money" id="${tab}-money" required>${moneyOptions || optionPlaceholder}</select>
+          ${moneyOptions ? "" : '<p class="hint">เพิ่มหรือเปิดใช้บัญชีเงินใน <a href="acc-accounts.html">ผังบัญชี</a></p>'}</div>` : ""}
+        ${transfer ? `<div class="row2">
+          <div class="field"><label for="${tab}-from">จากบัญชี <span aria-hidden="true">*</span></label>
+            <select name="from" id="${tab}-from" required>${moneyOptions || optionPlaceholder}</select></div>
+          <div class="field"><label for="${tab}-to">ไปบัญชี <span aria-hidden="true">*</span></label>
+            <select name="to" id="${tab}-to" required>${optionPlaceholder}${moneyOptions}</select></div></div>
+          <div class="field"><label for="${tab}-amount">จำนวนเงิน (บาท) <span aria-hidden="true">*</span></label>
+            ${amountInput(tab + "-amount", "amount", true)}</div>` : ""}
+        ${!transfer ? `<h3>${general ? "บรรทัดบัญชี" : "หมวด"}</h3>
+          <div class="line-list"></div><button type="button" class="ghost" data-add>เพิ่มบรรทัด</button>
+          <p class="totals money" role="status"></p>` : ""}
+        <div class="field">
+          <label for="${tab}-files">แนบรูปใบเสร็จหรือ PDF</label>
+          <input type="file" class="upload" name="files" id="${tab}-files" multiple accept="image/jpeg,image/png,application/pdf" aria-describedby="${tab}-file-hint">
+          <p id="${tab}-file-hint" class="hint">ไม่บังคับ · สูงสุด 10 ไฟล์ · ไฟล์ละไม่เกิน 10 MB หลังย่อรูป</p>
+        </div>
+      </fieldset>
+      <div class="actions">
+        <button type="submit" class="primary" aria-describedby="${tab}-disabled">${mode.title === "รายการทั่วไป" ? "บันทึกรายการทั่วไป" : "บันทึก" + mode.title}</button>
+        <button type="button" class="ghost" data-retry hidden>ลองบันทึกใหม่</button>
+      </div>
+      <p class="hint" id="${tab}-disabled"></p>
+      <p class="hint" data-progress role="status"></p>
+      <p class="notice" data-error role="alert" tabindex="-1" hidden></p>`;
+
+    const fields = form.elements, fieldset = form.querySelector("fieldset");
+    const lineList = form.querySelector(".line-list"), totals = form.querySelector(".totals");
+    const add = form.querySelector("[data-add]"), save = form.querySelector("[type=submit]");
+    const retry = form.querySelector("[data-retry]"), progress = form.querySelector("[data-progress]");
+    const errorMessage = form.querySelector("[data-error]"), disabledHint = form.querySelector("#" + tab + "-disabled");
+    let rowId = 0, entryId = crypto.randomUUID(), busy = false, attempt = null;
+    fields.date.value = rememberedDate;
+
+    function lineEditor(focus = false) {
+      const id = `${tab}-line-${++rowId}`;
+      const row = document.createElement("div");
+      row.className = "line-editor" + (general ? " general" : "");
+      row.innerHTML = `<div class="field"><label for="${id}-account">${general ? "บัญชี" : "หมวด"}</label>
+          <select id="${id}-account" data-account>${optionPlaceholder}${general ? generalOptions : categoryOptions}</select></div>
+        ${general ? `<div class="field"><label for="${id}-dr">เดบิต (บาท)</label>${amountInput(id + "-dr", "debit")}</div>
+          <div class="field"><label for="${id}-cr">เครดิต (บาท)</label>${amountInput(id + "-cr", "credit")}</div>`
+          : `<div class="field"><label for="${id}-amount">จำนวนเงิน (บาท)</label>${amountInput(id + "-amount", "amount")}</div>`}
+        <div class="field"><label for="${id}-note">หมายเหตุ</label><input type="text" id="${id}-note" name="note" maxlength="200"></div>
+        <button type="button" class="ghost" data-remove aria-label="เอาบรรทัด ${rowId} ออก">เอาออก</button>`;
+      lineList.append(row);
+      if (focus) row.querySelector("select").focus();
+    }
+
+    function readRows() {
+      const rows = [...lineList.children].map(row => {
+        const get = name => row.querySelector(`[name="${name}"]`);
+        const account_code = row.querySelector("select").value;
+        return { account_code, note:get("note").value.trim(),
+          amount:get("amount")?.value, debit:get("debit")?.value, credit:get("credit")?.value,
+          bad:[...row.querySelectorAll('input[type="number"]')].some(input => !input.validity.valid) };
+      });
+      return rows.filter(row => row.bad || row.account_code || row.amount || row.debit || row.credit || row.note);
+    }
+
+    function updateTotals() {
+      if (!lineList) return;
+      const rows = readRows();
+      const min = general ? 2 : 1;
+      add.disabled = lineList.children.length >= (general ? 100 : 99);
+      for (const button of lineList.querySelectorAll("[data-remove]")) button.disabled = lineList.children.length <= min;
+      let debit = 0n, credit = 0n, total = 0n;
+      let complete = rows.length >= min;
+      for (const row of rows) {
+        try {
+          if (row.bad) throw new Error();
+          const dr = inputCents(row.debit), cr = inputCents(row.credit), amount = inputCents(row.amount);
+          debit += dr;
+          credit += cr;
+          total += amount;
+          complete = complete && Boolean(row.account_code) && (general ? (dr > 0n) !== (cr > 0n) : amount > 0n);
+        } catch {
+          complete = false;
+        }
+      }
+      if (!general) {
+        totals.textContent = `ยอดรวม ${formatCents(total)} บาท`;
+        return;
+      }
+      const diff = debit >= credit ? debit - credit : credit - debit;
+      totals.textContent = `ผลต่าง ${formatCents(diff)} บาท`;
+      totals.toggleAttribute("data-unbalanced", !complete || diff !== 0n);
+      disabledHint.textContent = rows.length < min ? "กรอกอย่างน้อย 2 บรรทัด"
+        : !complete ? "เลือกบัญชีและกรอกจำนวนเงินเพียงด้านเดียวในแต่ละบรรทัด"
+        : diff ? "ปรับยอดทั้งสองด้านให้เท่ากันก่อนบันทึก" : "";
+      save.disabled = Boolean(disabledHint.textContent) || busy || Boolean(attempt);
+    }
+
+    let suggestedDescription = false;
+    function updateTransfer() {
+      for (const option of fields.to.options) option.disabled = !!option.value && option.value === fields.from.value;
+      for (const option of fields.from.options) option.disabled = option.value === fields.to.value;
+      const seen = new Set();
+      let parent = parentByCode.get(fields.to.value);
+      while (parent && parent !== "1110" && !seen.has(parent)) {
+        seen.add(parent);
+        parent = parentByCode.get(parent);
+      }
+      const deposit = fields.from.value === "1101" && parent === "1110";
+      if (suggestedDescription || !fields.description.value.trim()) {
+        fields.description.value = deposit ? "ฝากเงินสดเข้าธนาคาร" : "";
+        suggestedDescription = deposit;
+      }
+    }
+
+    function showError(message = "", canRetry = false) {
+      errorMessage.textContent = message;
+      errorMessage.hidden = !message;
+      retry.hidden = !canRetry;
+      if (message) errorMessage.focus();
+    }
+
+    function resetForm() {
+      const selection = Object.fromEntries(["money", "from", "to"].filter(name => fields[name]).map(name => [name, fields[name].value]));
+      form.reset();
+      suggestedDescription = false;
+      Object.entries(selection).forEach(([name, value]) => { fields[name].value = value; });
+      fields.date.value = rememberedDate;
+      if (lineList) {
+        lineList.replaceChildren();
+        lineEditor();
+        if (general) lineEditor();
+      }
+      entryId = crypto.randomUUID();
+    }
+
+    function createAttempt() {
+      if (!form.reportValidity()) return null;
+      const date = fields.date.value, description = fields.description.value.trim();
+      if (!description) throw new Error("กรอกรายละเอียด");
+      const files = [...fields.files.files];
+      if (files.length > 10) throw new Error("แนบไฟล์ได้ไม่เกิน 10 ไฟล์");
+      let lines;
+      if (transfer) lines = transferLines(fields.from.value, fields.to.value, fields.amount.value);
+      else {
+        const rows = readRows();
+        if (!rows.length || rows.some(row => row.bad || !row.account_code)) throw new Error("เลือกบัญชีและกรอกจำนวนเงินในแต่ละบรรทัด");
+        if (general) {
+          lines = rows.map(row => amountLine(row.account_code, inputCents(row.debit), inputCents(row.credit), row.note));
+        } else {
+          lines = (tab === "receive" ? receiveLines : payLines)(fields.money.value, rows);
+        }
+      }
+      return { files, payload:{ p_id:entryId, p_kind:mode.kind, p_date:date, p_description:description,
+        p_counterparty:fields.partner?.value.trim() || null, p_lines:lines } };
+    }
+
+    async function submit() {
+      if (busy) return;
+      showError();
+      busy = true;
+      try {
+        if (!attempt) {
+          const next = createAttempt();
+          if (!next) return;
+          const date = next.payload.p_date;
+          if (date.slice(0, 7) !== today.slice(0, 7) && !await window.crsAskConfirm({
+            title:"ยืนยันวันที่ย้อนหลัง", message:`ลงวันที่ ${thaiShortDateText(date)} ย้อนหลัง`,
+            okLabel:"บันทึกใบสำคัญ", danger:false
+          })) return;
+          attempt = next;
+        }
+        save.disabled = retry.disabled = true;
+        fieldset.disabled = true;
+        form.dataset.pending = "true";
+        rememberDate(attempt.payload.p_date, form);
+        const result = await postVoucher(attempt, message => { progress.textContent = message; });
+        attempt = null;
+        delete form.dataset.pending;
+        resetForm();
+        accToast(result.duplicate ? "ใบสำคัญนี้บันทึกไปแล้ว แสดงในรายการล่าสุด" : `บันทึก ${entryLabel(result.entry)} แล้ว`);
+        if (el("recent-kind").value && el("recent-kind").value !== mode.kind) el("recent-kind").value = mode.kind;
+        await loadRecent();
+      } catch (error) {
+        if (!attempt?.uncertain && !attempt?.cleanupPending) attempt = null;
+        showError(attempt?.uncertain ? "ยังยืนยันผลการบันทึกไม่ได้ กดลองบันทึกใหม่เพื่อใช้เลขอ้างอิงเดิม"
+          : accError(error, "บันทึกใบสำคัญไม่สำเร็จ"), Boolean(attempt || form.dataset.pending));
+      } finally {
+        busy = false;
+        fieldset.disabled = Boolean(attempt);
+        save.disabled = Boolean(attempt);
+        retry.disabled = false;
+        if (!attempt) delete form.dataset.pending;
+        progress.textContent = "";
+        updateTotals();
+        if (transfer) updateTransfer();
+      }
+    }
+
+    form.addEventListener("submit", event => { event.preventDefault(); void submit(); });
+    retry.addEventListener("click", submit);
+    fields.date.addEventListener("change", () => rememberDate(fields.date.value, form));
+    form.addEventListener("input", updateTotals);
+    form.addEventListener("change", updateTotals);
+    add?.addEventListener("click", () => { lineEditor(true); updateTotals(); });
+    lineList?.addEventListener("click", event => {
+      const remove = event.target.closest("[data-remove]");
+      if (!remove) return;
+      const row = remove.closest(".line-editor");
+      const next = row.nextElementSibling || row.previousElementSibling;
+      row.remove();
+      next?.querySelector("select").focus();
+      updateTotals();
+    });
+    if (transfer) {
+      fields.description.addEventListener("input", () => { suggestedDescription = false; });
+      fields.from.addEventListener("change", updateTransfer);
+      fields.to.addEventListener("change", updateTransfer);
+      updateTransfer();
+    } else {
+      lineEditor();
+      if (general) lineEditor();
+    }
+    updateTotals();
+    return form;
+  }
+
+  function selectTab(tab, navigate = false) {
+    const next = Object.hasOwn(modes, tab) ? tab : "receive";
+    if (next === shownTab) return;
+    shownTab = next;
+    if (!forms.has(next)) {
+      const form = newForm(next, modes[next]);
+      forms.set(next, form);
+      el("voucher-forms").append(form);
+    }
+    for (const [key, form] of forms) form.hidden = key !== next;
+    for (const button of el("entry-tabs").querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.tab === next));
+    if (navigate) {
+      const url = new URL(location.href);
+      url.searchParams.set("tab", next);
+      history.pushState(null, "", url);
+    }
+  }
+
+  const accountText = code => `${code} ${accountNames.get(code) || ""}`.trim();
+  async function loadFiles(entry, target) {
+    try {
+      const files = valueOf(await fetchAllRows(() => sb.from("acc_files").select("id,file_path").eq("entry_id", entry.id)));
+      target.textContent = "";
+      for (const [i, file] of files.entries()) {
+        const button = document.createElement("button");
+        button.className = "ghost";
+        button.type = "button";
+        const label = `ไฟล์แนบ ${i + 1} · ${file.file_path.split(".").at(-1).toUpperCase()}`;
+        button.textContent = label;
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          button.textContent = "กำลังเปิดไฟล์…";
+          try {
+            const { signedUrl } = valueOf(await sb.storage.from(ACC_BUCKET).createSignedUrl(file.file_path, 300));
+            const link = document.createElement("a");
+            link.className = "action-link ghost";
+            link.href = signedUrl;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.textContent = "เปิด " + label;
+            button.replaceWith(link);
+            link.focus();
+          } catch (error) {
+            accToast(accError(error, "เปิดไฟล์แนบไม่สำเร็จ ลองอีกครั้ง"), false);
+            button.disabled = false;
+            button.textContent = label;
+          }
+        });
+        target.append(button);
+      }
+      return true;
+    } catch (error) {
+      target.textContent = accError(error, "โหลดไฟล์แนบไม่สำเร็จ ปิดแล้วขยายใบเพื่อโหลดใหม่");
+      return false;
+    }
+  }
+
+  async function voidEntry(entry, button) {
+    if (voidBusy) return;
+    voidBusy = true;
+    const label = entryLabel(entry);
+    try {
+      const answer = await window.crsAskConfirm({
+        title:`ยกเลิก ${label}`, message:"ยอดของใบนี้จะไม่นำไปรวมในสมุดบัญชี เลขนี้จะไม่ถูกใช้ซ้ำ",
+        reasonLabel:"เหตุผลที่ยกเลิก (บังคับ)", okLabel:"ยืนยันยกเลิกใบสำคัญ"
+      });
+      if (!answer) return;
+      button.disabled = true;
+      button.textContent = "กำลังยกเลิก…";
+      valueOf(await sb.rpc("acc_void", { p_entry:entry.id, p_reason:answer.reason }));
+      accToast(`ยกเลิก ${label} แล้ว`);
+      await loadRecent(entry.id);
+      el("recent-list").querySelector(`[data-id="${entry.id}"] summary`)?.focus();
+    } catch (error) {
+      accToast(accError(error, "ยกเลิกใบสำคัญไม่สำเร็จ ลองอีกครั้ง"), false);
+    } finally {
+      button.disabled = false;
+      button.textContent = "ยกเลิกใบสำคัญ";
+      voidBusy = false;
+    }
+  }
+
+  function renderRecent(entries, lines, openId) {
+    const list = el("recent-list");
+    list.innerHTML = entries.map(entry => {
+      const rows = lines.get(entry.id) || [];
+      const total = lineTotals(rows).debit;
+      const detail = rows.map(row => {
+        const debit = inputCents(row.debit);
+        const side = entry.kind === "ทั่วไป" ? (debit ? "เดบิต " : "เครดิต ") : "";
+        return `<li><span>${esc(accountText(row.account_code))}${row.note ? `<br><span class="meta">${esc(row.note)}</span>` : ""}</span>
+          <span class="money">${side}${formatCents(debit || inputCents(row.credit))}</span></li>`;
+      }).join("");
+      return `<details class="ledger-entry" data-id="${esc(entry.id)}"${entry.id === openId ? " open" : ""}>
+        <summary><span class="entry-text"><b class="entry-number${entry.voided_at ? " voided" : ""}">${entryLabel(entry)}</b>
+          ${entry.voided_at ? '<span class="void-tag">ยกเลิกแล้ว</span>' : ""}
+          <span class="entry-text${entry.voided_at ? " voided" : ""}">${esc(entry.description)}</span>
+          <span class="meta">${thaiShortDateText(entry.entry_date)}${entry.counterparty ? ` · ${entry.kind === "รับ" ? "รับจาก" : entry.kind === "จ่าย" ? "จ่ายให้" : ""} ${esc(entry.counterparty)}` : ""}
+          ${entry.created_by_name ? ` · ผู้บันทึก ${esc(entry.created_by_name)}` : ""}</span></span>
+          <b class="money${entry.voided_at ? " voided" : ""}">${formatCents(total)}</b>
+        </summary>
+        <div class="entry-detail">
+          ${entry.voided_at ? `<p class="notice">ยกเลิกแล้ว · ${esc(entry.void_reason)}${entry.voided_by_name ? ` · ${esc(entry.voided_by_name)}` : ""}</p>` : ""}
+          <ul class="detail-lines">${detail}</ul>
+          <div class="actions file-actions" role="status"></div>
+          ${entry.voided_at ? "" : '<button type="button" class="danger" data-void>ยกเลิกใบสำคัญ</button>'}
+        </div></details>`;
+    }).join("");
+    for (const [i, details] of [...list.children].entries()) {
+      const entry = entries[i], target = details.querySelector(".file-actions");
+      let loading = false, loaded = false;
+      async function showFiles() {
+        if (!details.open || loading || loaded) return;
+        loading = true;
+        target.textContent = "กำลังโหลดไฟล์แนบ…";
+        loaded = await loadFiles(entry, target);
+        loading = false;
+      }
+      details.addEventListener("toggle", showFiles);
+      void showFiles();
+      const button = details.querySelector("[data-void]");
+      button?.addEventListener("click", () => voidEntry(entry, button));
+    }
+  }
+
+  async function loadRecent(openId = "") {
+    const request = ++revision;
+    const status = el("recent-status"), retry = el("retry-recent"), kind = el("recent-kind").value;
+    status.textContent = "กำลังโหลดรายการล่าสุด…";
+    retry.hidden = true;
+    try {
+      let query = sb.from("acc_entries").select(ENTRY_COLUMNS).order("created_at", { ascending:false }).order("id", { ascending:false }).limit(50);
+      if (kind) query = query.eq("kind", kind);
+      const entries = valueOf(await query);
+      if (openId && !entries.some(entry => entry.id === openId)) {
+        const selected = valueOf(await sb.from("acc_entries").select(ENTRY_COLUMNS).eq("id", openId).maybeSingle());
+        if (selected) entries.unshift(selected);
+      }
+      const lines = new Map();
+      if (entries.length) {
+        const rows = valueOf(await fetchAllRows(() => sb.from("acc_lines").select("id,entry_id,line_no,account_code,debit,credit,note")
+          .in("entry_id", entries.map(entry => entry.id)), ["entry_id", "line_no"]));
+        for (const row of rows) {
+          if (!lines.has(row.entry_id)) lines.set(row.entry_id, []);
+          lines.get(row.entry_id).push(row);
+        }
+      }
+      if (request !== revision) return;
+      renderRecent(entries, lines, openId);
+      status.textContent = entries.length ? "" : "ยังไม่มีใบสำคัญในตัวกรองนี้";
+    } catch (error) {
+      if (request !== revision) return;
+      el("recent-list").replaceChildren();
+      status.textContent = accError(error, "โหลดรายการล่าสุดไม่สำเร็จ");
+      retry.hidden = false;
+    }
+  }
+
+  el("entry-tabs").addEventListener("click", event => {
+    const button = event.target.closest("[data-tab]");
+    if (button) selectTab(button.dataset.tab, true);
+  });
+  window.addEventListener("popstate", () => selectTab(new URL(location.href).searchParams.get("tab")));
+  el("recent-kind").addEventListener("change", () => loadRecent());
+  el("retry-recent").addEventListener("click", () => loadRecent(directId));
+  if (params.get("kind") === "opening") el("recent-kind").value = "ยอดยกมา";
+  selectTab(params.get("tab"));
+  el("entry-card").hidden = false;
+  el("recent-card").hidden = false;
+  await loadRecent(directId);
+  if (directId) {
+    const selected = el("recent-list").querySelector(`[data-id="${directId}"] summary`);
+    selected?.focus();
+    selected?.scrollIntoView({ block:"center" });
+  }
+});
+
+</script>
+</body>
+</html>

@@ -727,6 +727,14 @@ function syncFinanceKpiTones() {
           ]
         },
         {
+          label: "บัญชีโรงเรียน",
+          items: [
+            ["acc-entry.html", "บันทึกรับ-จ่าย", { accAccess:"write" }],
+            ["acc-book.html", "สมุดเงินสด/ธนาคาร", { accAccess:"read" }],
+            ["acc-accounts.html", "ผังบัญชี", { accAccess:"read" }]
+          ]
+        },
+        {
           label: "กำหนดค่า",
           items: [
             ["savings-opening.html", "ยอดยกมาออมทรัพย์"],
@@ -751,6 +759,9 @@ function syncFinanceKpiTones() {
       workflows: {
         "purchase-request.html": { title:"ขอซื้อของ", card:"#my-requests", description:"แจ้งของที่ต้องการและติดตามใบขอซื้อ", steps:["ระบุรายการ","ส่งให้ผู้จัดการ","รับของ"] },
         "purchase-approve.html": { title:"อนุมัติและจัดซื้อ", card:"#purchase-queue", description:"พิจารณาใบขอซื้อและบันทึกการจัดซื้อ", steps:["พิจารณา","จัดซื้อ","บันทึกยอด"] },
+        "acc-entry.html": { title:"บันทึกรับ-จ่าย", card:"#entry-card", description:"ลงใบสำคัญและตรวจรายการบัญชีล่าสุด", steps:["เลือกชนิด","ระบุรายการ","บันทึก"] },
+        "acc-book.html": { title:"สมุดเงินสด/ธนาคาร", card:"#book-filters", description:"ตรวจรับ จ่าย และยอดคงเหลือรายบัญชี", steps:["เลือกบัญชี","เลือกช่วงวันที่","ตรวจยอด"] },
+        "acc-accounts.html": { title:"ผังบัญชี", card:"#chart-card", description:"ดูผังบัญชีและยอดคงเหลือของโรงเรียน", steps:["ตรวจยอดตั้งต้น","ดูผังบัญชี"] },
         "savings-entry.html": {
           title: "รับฝากออมทรัพย์",
           description: "เลือกห้อง ตรวจการเช็คชื่อ และบันทึกยอดฝากของนักเรียนที่มาโรงเรียนวันนี้",
@@ -944,7 +955,8 @@ function syncFinanceKpiTones() {
     const kgAccess = metadata?.kgEntry ? ' data-kg-entry hidden'
       : metadata?.kgBook ? ' data-kg-book hidden' : metadata?.kgHealth ? ` data-kg-health="${metadata.kgHealth}" hidden` : "";
     const purchaseAccess = metadata?.purchaseApproval ? ' data-purchase-approval hidden' : "";
-    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${purchaseAccess}>${label}</a>`;
+    const accAccess = metadata?.accAccess ? ` data-acc-access="${metadata.accAccess}" hidden` : "";
+    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${purchaseAccess}${accAccess}>${label}</a>`;
   };
 
   const dashboardLink = `<a href="${dashboardUrl}" class="dashboard-link">${dashboardIcon}ภาพรวม</a>`;
@@ -1005,7 +1017,16 @@ function syncFinanceKpiTones() {
     };
     desktop.addEventListener("change", moveNav);
     moveNav();
+    // applyRestrictedMenuAccess() ลบกลุ่มว่างเฉพาะใน "header .nav" เมื่อเมนูอยู่ใน sidebar ต้องลบเองที่นี่
+    new MutationObserver(() => {
+      nav.querySelectorAll(".nav-group").forEach(group => {
+        if (!group.querySelector(".nav-group-links a")) group.remove();
+      });
+    }).observe(nav, { childList:true, subtree:true });
   };
+  // สร้าง sidebar ทันทีระหว่างอ่านหน้า (header กับ .wrap มีอยู่แล้ว) ไม่รอ DOMContentLoaded
+  // เพราะ DOMContentLoaded ต้องรอ module script ของหน้าก่อน จอคอมจึงเคยเห็นเมนูด้านบนแวบหนึ่ง
+  initializeSidebar();
 
   // บนมือถือ/แท็บเล็ต เมนูเป็นแถบเลื่อนแนวนอน จึงเลื่อนปุ่มหน้าปัจจุบันให้เห็นเอง
   const active = nav.querySelector("a.active");
@@ -1107,17 +1128,20 @@ function syncFinanceKpiTones() {
   }
 
   if (moduleKey === "finance") {
-    const approvalLink = nav.querySelector("[data-purchase-approval]");
-    const group = approvalLink?.closest(".nav-group");
-    if (group) {
+    const keepVisibleLinks = group => {
       const separator = group.previousElementSibling;
       const updateGroup = () => {
         const isEmpty = !group.querySelector("a:not([hidden])");
         group.style.display = separator.style.display = isEmpty ? "none" : "";
       };
       updateGroup();
-      // หน้าเดิมจัดการ data-restricted เอง ส่วนลิงก์ขอซื้อเปิดได้ด้วยสิทธิ์ผู้จัดการด้วย
       new MutationObserver(updateGroup).observe(group, { childList:true, subtree:true, attributes:true, attributeFilter:["hidden"] });
+    };
+    const approvalLink = nav.querySelector("[data-purchase-approval]");
+    const group = approvalLink?.closest(".nav-group");
+    if (group) {
+      keepVisibleLinks(group);
+      // หน้าเดิมจัดการ data-restricted เอง ส่วนลิงก์ขอซื้อเปิดได้ด้วยสิทธิ์ผู้จัดการด้วย
       void (async () => {
         try {
           const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
@@ -1127,6 +1151,20 @@ function syncFinanceKpiTones() {
           const { finance, manager } = await getPurchaseAccess();
           approvalLink.hidden = !finance && !manager;
         } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์นี้เป็นซ่อน */ }
+      })();
+    }
+    const accLinks = [...nav.querySelectorAll("[data-acc-access]")];
+    if (accLinks.length) {
+      keepVisibleLinks(accLinks[0].closest(".nav-group"));
+      void (async () => {
+        try {
+          const { sb } = await import(new URL("supabase-client.js?v=20261212-2", appRootUrl).href);
+          const { data:{ session } } = await sb.auth.getSession();
+          if (!session) return;
+          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-2", appRootUrl).href);
+          const access = await getAccAccess();
+          for (const link of accLinks) link.hidden = !access[link.dataset.accAccess];
+        } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์บัญชีเป็นซ่อน */ }
       })();
     }
   }
@@ -1233,7 +1271,7 @@ function syncFinanceKpiTones() {
     if (existing) return;
 
     const movable = Array.from(wrap.children).filter(element =>
-      element !== header && element.tagName !== "SCRIPT"
+      element !== header && element.tagName !== "SCRIPT" && !element.classList.contains("shell-sidebar")
     );
     if (movable.length === 0) return;
 
@@ -1268,7 +1306,6 @@ function syncFinanceKpiTones() {
   const initializeWorkspace = () => {
     wrapAcademicContent();
     decorateWorkspace();
-    initializeSidebar();
     preparePageReveal();
   };
   if (document.readyState === "loading") {
