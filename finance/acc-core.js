@@ -1,12 +1,13 @@
 import {
-  sb, requireAuth, signOut, applyRestrictedMenuAccess, financeMenuKeepHrefs, fetchAllRows, addDaysStr
-} from "../supabase-client.js?v=20261212-2";
-import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261214-1";
+  sb, requireAuth, signOut, applyRestrictedMenuAccess, financeVisibleHrefs, financePageAccess,
+  getFinanceRoles, applyFinanceReadOnly, fetchAllRows, addDaysStr
+} from "../supabase-client.js?v=20261214-11";
+import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261214-5";
 
 export { esc, valueOf };
 export const ACCOUNT_TYPES = ["สินทรัพย์", "หนี้สิน", "ส่วนของเจ้าของ", "รายได้", "ค่าใช้จ่าย"];
 export const KIND_PREFIX = Object.freeze({ รับ:"RV", จ่าย:"PV", โอน:"TV", ทั่วไป:"JV", ยอดยกมา:"OB" });
-export const ENTRY_COLUMNS = "id,kind,entry_year,entry_no,entry_date,description,counterparty,created_at,created_by_name,voided_at,voided_by_name,void_reason,ref_type,ref_id";
+export const ENTRY_COLUMNS = "id,kind,entry_year,entry_no,entry_date,description,counterparty,created_at,created_by,created_by_name,voided_at,voided_by_name,void_reason,ref_type,ref_id";
 export const ACC_BUCKET = "acc-files";
 export const MAX_AMOUNT = "999999999999.99";
 export const PURCHASE_ADVANCE_CODE = "2104";
@@ -313,16 +314,12 @@ export function importDebitLabel(row, settings, accounts) {
 export const importEntryDate = (groupDate, lockedUntil) =>
   lockedUntil && groupDate <= lockedUntil ? addDaysStr(lockedUntil, 1) : groupDate;
 
-let accessRequest;
-export function getAccAccess() {
-  accessRequest ??= Promise.all([
-    sb.rpc("acc_can_write").then(valueOf), sb.rpc("acc_can_read").then(valueOf)
-  ]).then(([write, read]) => ({ write:write === true, read:read === true || write === true }))
-    .catch(error => { accessRequest = undefined; throw error; });
-  return accessRequest;
+export function canVoidAccEntry(roles, entry, userId, lockedUntil) {
+  if (roles.failed || !entry || entry.voided_at) return false;
+  return roles.head || (roles.acc && entry.created_by === userId && (!lockedUntil || entry.entry_date > lockedUntil));
 }
 
-export async function startAccPage(mode, initialize) {
+export async function startAccPage(page, initialize) {
   const session = await requireAuth();
   if (!session) return;
   const gate = document.getElementById("gate");
@@ -336,15 +333,15 @@ export async function startAccPage(mode, initialize) {
     retry.hidden = true;
     gateMessage.textContent = "กำลังโหลดข้อมูลบัญชี…";
     try {
-      const access = await getAccAccess();
-      const keep = await financeMenuKeepHrefs(access.write, session.user.id);
-      applyRestrictedMenuAccess(access.write, keep);
-      if (!access[mode]) {
-        gateMessage.textContent = mode === "write"
-          ? "หน้านี้สำหรับฝ่ายการเงิน" : "หน้านี้สำหรับฝ่ายการเงินและผู้จัดการ";
+      const roles = await getFinanceRoles();
+      const access = financePageAccess(roles, page);
+      applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+      if (!access.view) {
+        gateMessage.textContent = "หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง";
         return;
       }
-      await initialize(access, session);
+      if (access.readOnly) applyFinanceReadOnly();
+      await initialize(access, session, roles);
       gate.hidden = true;
     } catch (error) {
       gateMessage.textContent = accError(error, "โหลดข้อมูลบัญชีไม่สำเร็จ");

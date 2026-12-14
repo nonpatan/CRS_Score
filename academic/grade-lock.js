@@ -1,4 +1,4 @@
-import { sb, fetchAllRows } from "../supabase-client.js?v=20261210-2";
+import { sb, fetchAllRows } from "../supabase-client.js?v=20261214-11";
 
 export const pendingGradeRequests = ["รอวิชาการ", "รอผอ.", "ส่งกลับ"];
 export const gradeRequestUrl = "./grade-edit-requests.html";

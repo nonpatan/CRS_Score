@@ -87,7 +87,7 @@
     .student-row > .reason-wrap { grid-column:1/-1; grid-row:3; }
   }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -95,7 +95,7 @@
     <h1>หนี้ค่ารถยกมา</h1>
     <p>บันทึกเฉพาะหนี้ค่ารถที่ระบบคำนวณจากข้อมูลเดิมไม่ได้</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
 
   <main data-kpi-tones class="academic-content">
@@ -117,7 +117,7 @@
     <section id="opening-card" class="card" hidden>
       <div class="section-head"><div><h2 id="room-title">รายชื่อนักเรียน</h2><p>ยอดจากระบบไม่รวมหนี้ยกมา · กรอก 0 เพื่อลบแถวเดิม (เฉพาะผู้ดูแลระบบ)</p></div><span id="progress" class="progress">ตั้งหนี้ยกมาแล้ว 0 คน · รวม 0.00 บาท</span></div>
       <div id="student-list" class="student-list"></div>
-      <div class="save-bar"><span id="save-note">ตรวจยอดและเหตุผลของทุกคนก่อนบันทึก</span><button id="save-button" class="primary" type="button">บันทึกทั้งห้อง</button></div>
+      <div class="save-bar" data-fin-write><span id="save-note">ตรวจยอดและเหตุผลของทุกคนก่อนบันทึก</span><button id="save-button" data-fin-write class="primary" type="button">บันทึกทั้งห้อง</button></div>
     </section>
     <div id="toast" class="toast"></div>
   </main>
@@ -125,11 +125,11 @@
 
 <script type="module">
 import {
-  sb, requireAuth, signOut, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs,
+  sb, requireAuth, signOut, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, applyRestrictedMenuAccess,
   getAcademicYears, academicYearOf, academicYearRange, getStudentPlacements,
   roomsFromPlacements, activePlacements, bangkokNow, toDateStr, fetchAllRows,
   computeTransportCharges, computeTransportOutstanding, formatMoney
-} from "../supabase-client.js?v=20261214-8";
+} from "../supabase-client.js?v=20261214-11";
 
 const el = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[ch]);
@@ -182,9 +182,10 @@ function renderRoster() {
     return `<div class="student-row" data-student-id="${esc(placement.student_id)}">
       <div class="student-name">${esc(student.name || "ไม่พบชื่อนักเรียน")}<span class="meta">รหัส ${esc(student.student_no || "—")}${existing ? ` · มีหนี้ยกมาเดิม ${formatMoney(existing.amount)}` : " · ยังไม่มีหนี้ยกมา"}</span></div>
       <div class="system-debt"><span>ยอดค้างจากระบบตอนนี้</span><b>${formatMoney(calculatedByStudent.get(placement.student_id) || 0)}</b></div>
-      <div class="input-wrap amount-wrap"><label for="debt-${esc(placement.student_id)}">หนี้ยกมา (บาท)</label><input id="debt-${esc(placement.student_id)}" class="debt-input" type="number" min="0" step="0.01" inputmode="decimal" value="${existing ? Number(existing.amount).toFixed(2) : ""}" data-original="${esc(existing?.amount || "")}" placeholder="0.00"></div>
-      <div class="input-wrap reason-wrap"><label for="reason-${esc(placement.student_id)}">เหตุผล</label><input id="reason-${esc(placement.student_id)}" class="reason-input" type="text" value="${esc(existing?.reason || "")}" data-original="${esc(existing?.reason || "")}" placeholder="เช่น ค้างก่อนเข้าระบบ"></div>
-      ${existing && canAdmin ? `<button class="icon-btn" type="button" data-delete-id="${esc(existing.id)}" data-student-name="${esc(student.name || "นักเรียน")}" aria-label="ลบหนี้ยกมาของ ${esc(student.name || "นักเรียน")}">🗑</button>` : '<span aria-hidden="true"></span>'}
+      ${canFinance ? `<div class="input-wrap amount-wrap" data-fin-write><label for="debt-${esc(placement.student_id)}">หนี้ยกมา (บาท)</label><input id="debt-${esc(placement.student_id)}" class="debt-input" type="number" min="0" step="0.01" inputmode="decimal" value="${existing ? Number(existing.amount).toFixed(2) : ""}" data-original="${esc(existing?.amount || "")}" placeholder="0.00"></div>
+      <div class="input-wrap reason-wrap" data-fin-write><label for="reason-${esc(placement.student_id)}">เหตุผล</label><input id="reason-${esc(placement.student_id)}" class="reason-input" type="text" value="${esc(existing?.reason || "")}" data-original="${esc(existing?.reason || "")}" placeholder="เช่น ค้างก่อนเข้าระบบ"></div>` : `<div class="amount-wrap"><span class="meta">หนี้ยกมา</span><b>${existing ? formatMoney(existing.amount) : "—"}</b></div>
+      <div class="reason-wrap"><span class="meta">เหตุผล</span>${esc(existing?.reason || "—")}</div>`}
+      ${existing && canAdmin ? `<button class="icon-btn" type="button" data-fin-write data-delete-id="${esc(existing.id)}" data-student-name="${esc(student.name || "นักเรียน")}" aria-label="ลบหนี้ยกมาของ ${esc(student.name || "นักเรียน")}">🗑</button>` : '<span aria-hidden="true"></span>'}
     </div>`;
   }).join("") || '<div class="empty">ห้องนี้ยังไม่มีรายชื่อนักเรียน</div>';
   el("save-button").disabled = !canFinance || roster.length === 0;
@@ -339,13 +340,16 @@ session = await requireAuth();
 if (session) {
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   try {
-    canFinance = await checkDepartment("การเงิน");
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
+    const roles = await getFinanceRoles();
+    const access = financePageAccess(roles, "transport-opening.html");
+    canFinance = access.write;
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
     const profileRes = await sb.from("profiles").select("role").eq("id", session.user.id).maybeSingle();
-    canAdmin = profileRes.data?.role === "admin";
-    if (!canFinance) {
+    canAdmin = canFinance && profileRes.data?.role === "admin";
+    if (!access.view) {
       el("readonly-note").hidden = false;
-      el("readonly-note").innerHTML = "<b>เปิดหน้าหนี้ค่ารถยกมาไม่ได้</b><br>หน้านี้ใช้ได้เฉพาะผู้ที่ได้รับสิทธิ์ฝ่ายการเงิน";
+      el("readonly-note").innerHTML = "<b>เปิดหน้าหนี้ค่ารถยกมาไม่ได้</b><br>หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง";
     } else await loadContext();
   } catch (error) {
     el("error-card").hidden = false;

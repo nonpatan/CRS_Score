@@ -709,8 +709,6 @@ function syncFinanceKpiTones() {
       kicker: "การเงิน",
       home: "index.html",
       moduleHome: ["index.html", "ภาพรวมการเงิน"],
-      // งานที่เห็นภาพรวม/ถือเงินสด — ซ่อนก่อนแล้วให้หน้าเว็บเปิดเฉพาะฝ่ายการเงิน
-      financeOnly: ["savings-payout.html", "savings-remit.html", "savings-opening.html", "savings-report.html", "transport-settings.html", "transport-opening.html", "transport-remit.html", "transport-report.html", "fee-assign.html", "fee-payment.html", "fee-settings.html", "fee-stock.html", "special-orders.html", "fee-profit.html", "scholarship-grant.html", "scholarship-sources.html"],
       groups: [
         {
           label: "บันทึก",
@@ -731,16 +729,16 @@ function syncFinanceKpiTones() {
             ["fee-payment.html", "รับเงินค่าใช้จ่าย"],
             ["special-orders.html", "สั่งพิเศษ"],
             ["scholarship-grant.html", "บันทึกทุนการศึกษา"],
-            ["purchase-approve.html", "อนุมัติและจัดซื้อ", { purchaseApproval:true }]
+            ["purchase-approve.html", "อนุมัติและจัดซื้อ"]
           ]
         },
         {
           label: "บัญชีโรงเรียน",
           items: [
-            ["acc-entry.html", "บันทึกรับ-จ่าย", { accAccess:"write" }],
-            ["acc-book.html", "สมุดเงินสด/ธนาคาร", { accAccess:"read" }],
-            ["acc-report.html", "รายงานบัญชี", { accAccess:"read" }],
-            ["acc-accounts.html", "ผังบัญชี", { accAccess:"read" }]
+            ["acc-entry.html", "บันทึกรับ-จ่าย"],
+            ["acc-book.html", "สมุดเงินสด/ธนาคาร"],
+            ["acc-report.html", "รายงานบัญชี"],
+            ["acc-accounts.html", "ผังบัญชี"]
           ]
         },
         {
@@ -961,14 +959,13 @@ function syncFinanceKpiTones() {
     const classes = [extraClass, href === current ? "active" : ""].filter(Boolean).join(" ");
     // รายงานรายคนตรวจสิทธิ์ครูประจำชั้นแยกจากสิทธิ์รายงานทั่วไปในเมนูกลาง
     const attendanceReport = metadata?.attendanceReport ? ' data-attendance-report hidden' : "";
-    const restricted = [...(mod.hrOnly || []), ...(mod.financeOnly || []), ...(mod.reportOnly || []), ...(mod.adminOnly || [])].includes(href)
+    const restricted = [...(mod.hrOnly || []), ...(mod.reportOnly || []), ...(mod.adminOnly || [])].includes(href)
       ? (attendanceReport || ' data-restricted="1" hidden')
       : "";
     const kgAccess = metadata?.kgEntry ? ' data-kg-entry hidden'
       : metadata?.kgBook ? ' data-kg-book hidden' : metadata?.kgHealth ? ` data-kg-health="${metadata.kgHealth}" hidden` : "";
-    const purchaseAccess = metadata?.purchaseApproval ? ' data-purchase-approval hidden' : "";
-    const accAccess = metadata?.accAccess ? ` data-acc-access="${metadata.accAccess}" hidden` : "";
-    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${purchaseAccess}${accAccess}>${label}</a>`;
+    const finance = moduleKey === "finance" ? ` data-finance-href="${href}" hidden` : "";
+    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${finance}>${label}</a>`;
   };
 
   const dashboardLink = `<a href="${dashboardUrl}" class="dashboard-link">${dashboardIcon}ภาพรวม</a>`;
@@ -1048,7 +1045,7 @@ function syncFinanceKpiTones() {
     const bookLink = nav.querySelector("[data-kg-book]");
     if (bookLink) void (async () => {
       try {
-        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
+        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-11", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         // ผู้มีห้องประจำชั้นอาจไม่ได้เป็นเจ้าของวิชา จึงจำสิทธิ์เมนูสมุดแยกจากหน้ากรอก
@@ -1081,7 +1078,7 @@ function syncFinanceKpiTones() {
     } else if (kgLinks.length) {
       void (async () => {
         try {
-          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
+          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-11", appRootUrl).href);
           const { data: { session } } = await sb.auth.getSession();
           if (!session) return;
           const userId = session.user.id;
@@ -1126,10 +1123,10 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261214-11", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
-            const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=6", appRootUrl).href);
+            const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=7", appRootUrl).href);
             await gradeQueueCounts();
           } catch { /* ตัวนับขัดข้องยังเปิดเมนูได้ */ }
         };
@@ -1139,54 +1136,34 @@ function syncFinanceKpiTones() {
     }
   }
 
-  if (moduleKey === "finance") {
-    const keepVisibleLinks = group => {
-      const separator = group.previousElementSibling;
-      const updateGroup = () => {
-        const isEmpty = !group.querySelector("a:not([hidden])");
-        group.style.display = separator.style.display = isEmpty ? "none" : "";
-      };
-      updateGroup();
-      new MutationObserver(updateGroup).observe(group, { childList:true, subtree:true, attributes:true, attributeFilter:["hidden"] });
-    };
-    const approvalLink = nav.querySelector("[data-purchase-approval]");
-    const group = approvalLink?.closest(".nav-group");
-    if (group) {
-      keepVisibleLinks(group);
-      // หน้าเดิมจัดการ data-restricted เอง ส่วนลิงก์ขอซื้อเปิดได้ด้วยสิทธิ์ผู้จัดการด้วย
-      void (async () => {
-        try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
-          const { data:{ session } } = await sb.auth.getSession();
-          if (!session) return;
-          const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261214-1", appRootUrl).href);
-          const { finance, manager } = await getPurchaseAccess();
-          approvalLink.hidden = !finance && !manager;
-        } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์นี้เป็นซ่อน */ }
-      })();
+  if (moduleKey === "finance") void (async () => {
+    const { FINANCE_PAGES, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, sb } =
+      await import(new URL("supabase-client.js?v=20261214-11", appRootUrl).href);
+    const links = [...nav.querySelectorAll("[data-finance-href]")];
+    const approval = links.find(link => link.dataset.financeHref === "purchase-approve.html");
+    for (const link of links) {
+      if (link !== approval && !Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.hidden = false;
     }
-    const accLinks = [...nav.querySelectorAll("[data-acc-access]")];
-    if (accLinks.length) {
-      keepVisibleLinks(accLinks[0].closest(".nav-group"));
-      void (async () => {
-        try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
-          const { data:{ session } } = await sb.auth.getSession();
-          if (!session) return;
-          const { getAccAccess } = await import(new URL("finance/acc-core.js?v=20261214-7", appRootUrl).href);
-          const access = await getAccAccess();
-          for (const link of accLinks) link.hidden = !access[link.dataset.accAccess];
-        } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์บัญชีเป็นซ่อน */ }
-      })();
+    const { data:{ session } } = await sb.auth.getSession();
+    if (!session) return;
+    const roles = await getFinanceRoles();
+    const visible = await financeVisibleHrefs(roles, session.user.id);
+    for (const link of links) {
+      if (Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.dataset.restricted = "1";
     }
-  }
+    applyRestrictedMenuAccess(false, visible, nav);
+    if (approval) {
+      const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261214-5", appRootUrl).href);
+      approval.hidden = !(await getPurchaseAccess(roles)).view;
+    }
+  })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์ที่ตรวจไม่ได้เป็นซ่อน */ });
 
   if (moduleKey === "general-affairs") {
     const attendanceLink = nav.querySelector("[data-attendance-report]");
     if (attendanceLink && current !== "attendance-report.html") void (async () => {
       try {
         const { sb, checkDepartment, loadMyHomeroomRooms } =
-          await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
+          await import(new URL("supabase-client.js?v=20261214-11", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const canGeneral = await checkDepartment("บริหารทั่วไป");
@@ -1205,7 +1182,7 @@ function syncFinanceKpiTones() {
       document.head.appendChild(accessStyle);
       void (async () => {
         try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
+          const { sb } = await import(new URL("supabase-client.js?v=20261214-11", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
           const { data } = await sb.rpc("saraban_is_clerk");
@@ -1220,7 +1197,7 @@ function syncFinanceKpiTones() {
     if (healthLinks.length) void (async () => {
       try {
         const { sb, getKgHealthAccess, loadMyHomeroomRooms, toDateStr, bangkokNow } =
-          await import(new URL("supabase-client.js?v=20261214-8", appRootUrl).href);
+          await import(new URL("supabase-client.js?v=20261214-11", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const userId = session.user.id;

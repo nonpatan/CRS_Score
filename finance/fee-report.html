@@ -338,7 +338,7 @@ button{
   [data-kpi-tone="danger"] { --kpi-color:var(--danger); --kpi-bg:var(--danger-soft,#fceaea); }
   .metric[data-kpi-tone],.stat[data-kpi-tone],.summary-grid > .summary[data-kpi-tone],.term-box[data-kpi-tone],.ledger-summary > div[data-kpi-tone],.balance[data-kpi-tone],.expected[data-kpi-tone],.system-debt[data-kpi-tone] { background:var(--kpi-bg)!important; }
   [data-kpi-tone] > b,[data-kpi-tone] > strong,#fee-outstanding[data-kpi-tone],.revenue-value[data-kpi-tone] { color:var(--kpi-color)!important; }
-</style><link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+</style><link rel="stylesheet" href="../app-shell.css?v=20261214-1">
   </head>
   <body>
     <div class="wrap">
@@ -347,7 +347,7 @@ button{
         <p>ดูยอดตั้งหนี้ ส่วนลด และยอดค้างจากระดับห้องถึงรายการของนักเรียน</p>
         <div class="nav">
         </div>
-        <script src="../app-shell.js?v=20261214-8">
+        <script src="../app-shell.js?v=20261214-12">
         </script>
       </header>
       <main data-kpi-tones class="academic-content">
@@ -445,9 +445,8 @@ import {
   sb,
   requireAuth,
   signOut,
-  checkDepartment,
+  getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, isHomeroomTeacherNow,
   applyRestrictedMenuAccess,
-  financeMenuKeepHrefs,
   getAcademicYears,
   academicYearOf,
   bangkokNow,
@@ -459,7 +458,7 @@ import {
   chargeLineRemaining,
   formatMoney,
   fetchAllRows
-} from "../supabase-client.js?v=20261214-8";
+} from "../supabase-client.js?v=20261214-11";
 
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({
@@ -500,7 +499,7 @@ function summarizeFeeRevenue(rows,start,end){
   return totals
 }
 
-let currentYear="",placements=[],charges=[],payments=[],visibleCharges=[],rooms=[],selectedRoom=null,selectedStudentId=null,canFinance=false,reportTab="debt";
+let currentYear="",placements=[],charges=[],payments=[],visibleCharges=[],rooms=[],selectedRoom=null,selectedStudentId=null,canFinance=false,canViewReceipts=false,reportTab="debt";
 
 function filterCharges(rows,year,scope){
   return(rows||[]).filter(row=>!row.voided_at&&(scope==="all"||row.year===year&&(scope==="year"||Number(row.term)===Number(scope))))
@@ -543,14 +542,14 @@ function renderLines(student){
   const total=computeFeeOutstanding(rows,studentPayments);
   const periods=[...new Map(rows.filter(c=>c.year&&c.term).map(c=>[`${c.year}\u0000${c.term}`,{year:c.year,term:c.term}])).values()]
     .sort((a,b)=>String(b.year).localeCompare(String(a.year),"th",{numeric:true})||Number(b.term)-Number(a.term));
-  const printLinks=canFinance&&periods.length?`<div class="actions">${periods.map(period=>`<a class="button-link" href="fee-receipt.html?student=${encodeURIComponent(student.placement.student_id)}&year=${encodeURIComponent(period.year)}&term=${encodeURIComponent(period.term)}">พิมพ์ใบแจ้งหนี้ ${esc(period.term)}/${esc(period.year)}</a>`).join("")}</div>`:"";
+  const printLinks=canViewReceipts&&periods.length?`<div class="actions">${periods.map(period=>`<a class="button-link" href="fee-receipt.html?student=${encodeURIComponent(student.placement.student_id)}&year=${encodeURIComponent(period.year)}&term=${encodeURIComponent(period.term)}">พิมพ์ใบแจ้งหนี้ ${esc(period.term)}/${esc(period.year)}</a>`).join("")}</div>`:"";
   const receiptMap=new Map();
   if(canFinance)for(const payment of studentPayments){
     if(payment.voided_at||!payment.receipt_id||!payment.receipt?.receipt_no)continue;
     if(!receiptMap.has(payment.receipt_id))receiptMap.set(payment.receipt_id,{receipt:payment.receipt,total:0});
     receiptMap.get(payment.receipt_id).total+=Number(payment.amount||0)
   }
-  const receiptList=receiptMap.size?`<section class="history"><h3>ใบเสร็จรับเงิน</h3><div class="actions">${[...receiptMap.entries()].sort((a,b)=>String(b[1].receipt.issued_at||"").localeCompare(String(a[1].receipt.issued_at||""))).map(([id,row])=>`<a class="button-link" href="fee-receipt.html?receipt=${encodeURIComponent(id)}">เลขที่ ${esc(row.receipt.receipt_no)} · ${esc(bangkokDateOf(row.receipt.issued_at))} · ${money(row.total)}</a>`).join("")}</div></section>`:"";
+  const receiptList=canViewReceipts&&receiptMap.size?`<section class="history"><h3>ใบเสร็จรับเงิน</h3><div class="actions">${[...receiptMap.entries()].sort((a,b)=>String(b[1].receipt.issued_at||"").localeCompare(String(a[1].receipt.issued_at||""))).map(([id,row])=>`<a class="button-link" href="fee-receipt.html?receipt=${encodeURIComponent(id)}">เลขที่ ${esc(row.receipt.receipt_no)} · ${esc(bangkokDateOf(row.receipt.issued_at))} · ${money(row.total)}</a>`).join("")}</div></section>`:"";
   return`<div class="section-head"><div><h2>${esc(studentName(student))}</h2><p>${esc(roomLabel(student.placement))} · รวมรายการด้านล่างต้องเท่ากับยอดค้าง</p></div><div><b class="${total.outstanding>0?"due":"zero"}">${money(total.outstanding)}</b>${printLinks}</div></div>${rows.length?`
     <div class="table-wrap">
       <table>
@@ -666,6 +665,14 @@ async function load(){
   // เหตุผล: RLS คืน student_charges เฉพาะเด็กที่ครูอ่านได้ จึงใช้ readableIds จำกัดทะเบียนให้ตรงกับสิทธิ์นั้น
   placements=activePlacements(placementRes.data||[]).filter(p=>canFinance||readableIds.has(p.student_id));
   const ids=new Set(placements.map(p=>p.student_id));
+  if(!canFinance&&!placements.length&&!await isHomeroomTeacherNow(session.user.id)){
+    el("access-card").hidden=false;
+    el("access-card").textContent="หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้องและครูที่มีสิทธิ์ดูรายห้อง";
+    el("report").hidden=true;
+    return
+  }
+  el("access-card").hidden=true;
+  el("report").hidden=false;
   charges=returned.filter(c=>ids.has(c.student_id)||canFinance&&(c.student?.graduated||c.student?.left_school));
   payments=(paymentRes.data||[]).map(row=>{
     const linked=Array.isArray(row.receipt)?row.receipt[0]:row.receipt;
@@ -708,8 +715,12 @@ if(session){
     signOut()
   });
   try{
-    canFinance=await checkDepartment("การเงิน");
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
+    const roles = await getFinanceRoles();
+    const access = financePageAccess(roles, "fee-report.html");
+    canFinance = access.view;
+    canViewReceipts = financePageAccess(roles, "fee-receipt.html").view;
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
     if(!canFinance){
       el("overview-title").textContent="ห้องของคุณ";
       el("overview-note").textContent="ฐานข้อมูลและสิทธิ์รายห้องเป็นผู้กำหนดรายการที่เห็น"
@@ -727,7 +738,6 @@ if(session){
     el("year").value=currentYear;
     updateScopeLabels();
     el("year").disabled=false;
-    el("report").hidden=false;
     await load()
   }catch(e){
     el("access-card").hidden=false;

@@ -108,7 +108,7 @@
     .student-row > .reason-wrap { grid-column:1/-1; grid-row:3; }
   }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -116,7 +116,7 @@
     <h1>ยอดยกมาออมทรัพย์</h1>
     <p>นำเข้ายอดคงเหลือจากสมุดเดิมครั้งเดียวต่อคน</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
 
   <main data-kpi-tones class="academic-content">
@@ -146,9 +146,9 @@
         <span id="progress" class="progress">ตั้งแล้ว 0 / 0 คน</span>
       </div>
       <div id="student-list" class="student-list"></div>
-      <div class="save-bar">
+      <div class="save-bar" data-fin-write>
         <span id="save-note">กรอกยอดจากสมุดเดิมให้ตรงก่อนบันทึก</span>
-        <button id="save-button" class="primary" type="button">บันทึกยอดยกมาทั้งห้อง</button>
+        <button id="save-button" data-fin-write class="primary" type="button">บันทึกยอดยกมาทั้งห้อง</button>
       </div>
     </section>
     <div id="toast" class="toast"></div>
@@ -157,10 +157,10 @@
 
 <script type="module">
 import {
-  sb, requireAuth, signOut, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs, getAcademicYears, academicYearOf,
+  sb, requireAuth, signOut, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, applyRestrictedMenuAccess, getAcademicYears, academicYearOf,
   getStudentPlacements, roomsFromPlacements, activePlacements, bangkokNow, toDateStr,
   fetchAllRows, formatMoney
-} from "../supabase-client.js?v=20261214-8";
+} from "../supabase-client.js?v=20261214-11";
 
 const el = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
@@ -213,13 +213,13 @@ function renderRoster() {
         <span class="meta">รหัส ${esc(student.student_no || "—")}</span>
         ${existing ? `<span class="meta">ยอดเดิม ${formatMoney(existing.amount)}</span>` : '<span class="meta">ยังไม่ตั้งยอดยกมา</span>'}
       </div>
-      <div class="amount-wrap">
+      <div class="amount-wrap" data-fin-write>
         <label for="opening-${esc(placement.student_id)}">ยอดยกมา (บาท)</label>
         <input id="opening-${esc(placement.student_id)}" class="opening-input" type="number" min="0.01" step="0.01"
           inputmode="decimal" data-student-id="${esc(placement.student_id)}" data-existing-id="${esc(existing?.id || "")}" data-original="${esc(existing?.amount || "")}" 
           value="${existing ? Number(existing.amount).toFixed(2) : ""}" placeholder="กรอกยอดจากสมุดเดิม"${editable ? "" : " disabled"}>
       </div>
-      ${existing && canFinance ? `<button class="icon-btn" type="button" data-edit-id="${esc(existing.id)}" data-student-name="${esc(student.name || "นักเรียน")}" aria-label="แก้ยอดยกมาของ ${esc(student.name || "นักเรียน")}"${unlocked ? " disabled" : ""}>✎</button>` : '<span aria-hidden="true"></span>'}
+      ${existing && canFinance ? `<button class="icon-btn" type="button" data-fin-write data-edit-id="${esc(existing.id)}" data-student-name="${esc(student.name || "นักเรียน")}" aria-label="แก้ยอดยกมาของ ${esc(student.name || "นักเรียน")}"${unlocked ? " disabled" : ""}>✎</button>` : '<span aria-hidden="true"></span>'}
     </div>`;
   }).join("");
   el("save-button").disabled = !canFinance;
@@ -383,13 +383,15 @@ session = await requireAuth();
 if (session) {
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   try {
-    canFinance = await checkDepartment("การเงิน");
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
-    if (!canFinance) {
+    const roles = await getFinanceRoles();
+    const access = financePageAccess(roles, "savings-opening.html");
+    canFinance = access.write;
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
+    if (!access.view) {
       el("readonly-note").hidden = false;
-      el("readonly-note").innerHTML = "<b>คุณมีสิทธิ์ดูอย่างเดียว</b><br>การตั้งหรือแก้ยอดยกมาทำได้เฉพาะผู้ที่ได้รับสิทธิ์ฝ่ายการเงิน";
-    }
-    await loadContext();
+      el("readonly-note").innerHTML = "<b>เปิดหน้ายอดยกมาไม่ได้</b><br>หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง";
+    } else await loadContext();
   } catch (error) {
     el("error-card").hidden = false;
     el("error-card").innerHTML = `<div class="banner bad"><b>เปิดหน้ายอดยกมาไม่สำเร็จ</b><br>${esc(friendlyError(error))}</div>`;

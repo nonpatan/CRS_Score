@@ -58,7 +58,7 @@
   [data-kpi-tone] > b,[data-kpi-tone] > strong,#fee-outstanding[data-kpi-tone],.revenue-value[data-kpi-tone] { color:var(--kpi-color)!important; }
   .source-row .icon-btn { width:44px; min-width:44px; min-height:44px!important; padding:0!important; }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -66,12 +66,12 @@
     <h1>ทะเบียนแหล่งทุน</h1>
     <p>เพิ่มและดูแลรายชื่อผู้ให้ทุนที่ใช้ตอนบันทึกทุนการศึกษา</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
   <main data-kpi-tones class="academic-content">
     <section id="access-card" class="card" hidden></section>
     <div id="content" hidden>
-      <details id="source-editor" class="card"><summary>+ เพิ่มแหล่งทุน</summary>
+      <details id="source-editor" data-fin-write class="card"><summary>+ เพิ่มแหล่งทุน</summary>
         <div class="section-head"><div><h2 id="form-title">เพิ่มแหล่งทุน</h2><p>ชื่อเดียวกันซ้ำได้เมื่ออยู่คนละประเภท</p></div></div>
         <div class="row2">
           <div class="field"><label for="source-name">ชื่อแหล่งทุน</label><input id="source-name" type="text" maxlength="200" autocomplete="off" placeholder="เช่น มูลนิธิเด็กดี"></div>
@@ -79,7 +79,7 @@
         </div>
         <div class="field"><label for="source-note">หมายเหตุ</label><textarea id="source-note" maxlength="500" placeholder="ชื่อผู้ติดต่อ เบอร์โทร หรือรายละเอียดเพิ่มเติม (ถ้ามี)"></textarea></div>
         <div class="field"><label><input id="source-active" type="checkbox" checked> เปิดใช้งานสำหรับรายการรับทุนใหม่</label></div>
-        <div class="actions"><button id="cancel-edit" class="ghost" type="button" hidden>ยกเลิกการแก้</button><button id="save-source" class="primary" type="button">เพิ่มแหล่งทุน</button></div>
+        <div class="actions"><button id="cancel-edit" class="ghost" type="button" hidden>ยกเลิกการแก้</button><button id="save-source" data-fin-write class="primary" type="button">เพิ่มแหล่งทุน</button></div>
       </details>
       <section class="card">
         <div class="section-head"><div><h2>แหล่งทุนทั้งหมด</h2><p>ปิดใช้งานแทนการลบเมื่อไม่ต้องการเลือกในรายการใหม่</p></div></div>
@@ -90,11 +90,12 @@
   </main>
 </div>
 <script type="module">
-import { sb, requireAuth, signOut, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs, fetchAllRows }
-  from "../supabase-client.js?v=20261214-8";
+import { sb, requireAuth, signOut, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, applyRestrictedMenuAccess, fetchAllRows }
+  from "../supabase-client.js?v=20261214-11";
 
 const el = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
+let canWrite = false;
 let session = null, sources = [], editingId = null, canAdmin = false, toastTimer;
 
 function toast(message, isError = false) {
@@ -124,7 +125,7 @@ function renderSources() {
   el("source-list").innerHTML = sources.map(source => `<div class="source-row${source.active ? "" : " inactive"}" data-source-id="${escapeHtml(source.id)}">
     <div><div class="source-name">${escapeHtml(source.name)}<span class="badge${source.active ? "" : " off"}">${source.active ? "เปิดใช้" : "ปิดใช้"}</span></div>
       <span class="meta">${escapeHtml(source.kind)}${source.note ? " · " + escapeHtml(source.note) : ""}</span></div>
-    <div class="actions"><button class="ghost icon-btn edit-source" type="button" aria-label="แก้แหล่งทุน">✎</button>${canAdmin ? '<button class="danger icon-btn delete-source" type="button" aria-label="ลบแหล่งทุน">🗑</button>' : ""}</div>
+    ${canWrite ? `<div class="actions" data-fin-write><button class="ghost icon-btn edit-source" type="button" aria-label="แก้แหล่งทุน">✎</button>${canAdmin ? '<button class="danger icon-btn delete-source" type="button" aria-label="ลบแหล่งทุน">🗑</button>' : ""}</div>` : ""}
   </div>`).join("") || '<div class="empty">ยังไม่มีแหล่งทุน · เพิ่มรายการแรกจากฟอร์มด้านบน</div>';
 }
 async function loadSources() {
@@ -137,6 +138,7 @@ async function loadSources() {
 new MutationObserver(() => { if (el("form-title").textContent === "แก้แหล่งทุน") el("source-editor").open = true; }).observe(el("form-title"), {childList:true});
 el("cancel-edit").addEventListener("click", resetForm);
 el("save-source").addEventListener("click", async () => {
+  if (!canWrite) return;
   const name = el("source-name").value.trim();
   const kind = el("source-kind").value;
   const note = el("source-note").value.trim();
@@ -158,6 +160,7 @@ el("save-source").addEventListener("click", async () => {
   try { await loadSources(); } catch (loadError) { toast(loadError.message, true); }
 });
 el("source-list").addEventListener("click", async event => {
+  if (!canWrite) return;
   const row = event.target.closest("[data-source-id]");
   const source = sources.find(item => item.id === row?.dataset.sourceId);
   if (!source) return;
@@ -193,15 +196,18 @@ session = await requireAuth();
 if (session) {
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   try {
-    const [canFinance, profileRes] = await Promise.all([
-      checkDepartment("การเงิน"),
+    const [roles, profileRes] = await Promise.all([
+      getFinanceRoles(),
       sb.from("profiles").select("role").eq("id", session.user.id).maybeSingle()
     ]);
-    canAdmin = profileRes.data?.role === "admin";
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
-    if (!canFinance) {
+    const access = financePageAccess(roles, "scholarship-sources.html");
+    canWrite = access.write;
+    canAdmin = canWrite && profileRes.data?.role === "admin";
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
+    if (!access.view) {
       el("access-card").hidden = false;
-      el("access-card").innerHTML = '<div class="readonly"><b>คุณไม่มีสิทธิ์จัดการแหล่งทุน</b><br>หน้านี้ใช้สำหรับผู้ที่ได้รับสิทธิ์ฝ่ายการเงินเท่านั้น</div>';
+      el("access-card").innerHTML = '<div class="readonly"><b>คุณไม่มีสิทธิ์จัดการแหล่งทุน</b><br>หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง</div>';
     } else {
       el("content").hidden = false;
       await loadSources();

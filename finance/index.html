@@ -158,7 +158,7 @@
   .metric[data-kpi-tone],.stat[data-kpi-tone],.summary-grid > .summary[data-kpi-tone],.term-box[data-kpi-tone],.ledger-summary > div[data-kpi-tone],.balance[data-kpi-tone],.expected[data-kpi-tone],.system-debt[data-kpi-tone] { background:var(--kpi-bg)!important; }
   [data-kpi-tone] > b,[data-kpi-tone] > strong,#fee-outstanding[data-kpi-tone],.revenue-value[data-kpi-tone] { color:var(--kpi-color)!important; }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -171,7 +171,7 @@
       <a href="savings-withdraw.html">แจ้งเบิกออมทรัพย์</a><a href="transport-entry.html">รับเงินค่ารถ</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
   <main data-kpi-tones class="academic-content">
     <section class="holiday-banner" id="holiday-banner" hidden>
@@ -198,14 +198,14 @@
         <div class="panel-body" id="week-rows"></div>
       </section>
       <section class="card panel" id="unremitted-card">
-        <div class="panel-head"><h2 class="panel-title"><span class="symbol">⇢</span>เงินที่ครูยังไม่ส่ง</h2><a class="panel-link" href="savings-remit.html">รับเงินส่ง →</a></div>
+        <div class="panel-head"><h2 class="panel-title"><span class="symbol">⇢</span>เงินที่ครูยังไม่ส่ง</h2><a class="panel-link" href="savings-remit.html" data-restricted hidden>รับเงินส่ง →</a></div>
         <div class="panel-body"><div id="unremitted-content">กำลังโหลด…</div></div>
       </section>
       <section class="card panel" id="fee-card">
         <div class="panel-head"><h2 class="panel-title"><span class="symbol">◫</span>ค่าใช้จ่ายนักเรียนค้างชำระ</h2><a class="panel-link" href="fee-report.html">รายงาน →</a></div>
         <div class="panel-body"><div class="big-number money" id="fee-outstanding">—</div><div class="field-note" id="fee-year"></div>
           <div class="term-grid"><div class="term-box"><span>ภาคเรียนที่ 1</span><b class="money" id="fee-term-1">—</b></div><div class="term-box"><span>ภาคเรียนที่ 2</span><b class="money" id="fee-term-2">—</b></div></div>
-          <a class="panel-link slip-link" href="fee-slips.html">ตรวจสลิปโอน <span id="slip-count" class="count-chip" role="status" hidden></span></a>
+          <a class="panel-link slip-link" href="fee-slips.html" data-restricted hidden>ตรวจสลิปโอน <span id="slip-count" class="count-chip" role="status" hidden></span></a>
         </div>
       </section>
     </div>
@@ -220,8 +220,8 @@ import {
   pickSchoolDays, pickNextSchoolDay, remitDeadlineFor, summarizeUnremittedRooms, pickFinanceAlerts,
   parseRemitWeekdayRules, remitWeekdayFor, remitWeekdayLabel,
   summarizeFinanceDay, summarizeFinanceWeek, loadRoomTransportDebtors, summarizeSavingsByStudent,
-  computeFeeOutstanding, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs
-} from "../supabase-client.js?v=20261214-8";
+  computeFeeOutstanding, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, applyRestrictedMenuAccess
+} from "../supabase-client.js?v=20261214-11";
 import { countPaymentSlips, loadPaymentSlips } from "./payment-slips.js?v=20261210-1";
 const el = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
@@ -336,21 +336,22 @@ async function loadSlipCount(today) {
   }
 }
 
-async function loadFinance(today, year, workdays, holidays, holiday, rules) {
+async function loadFinance(today, year, workdays, holidays, holiday, rules, viewCash) {
   const dates = pickSchoolDays({holidays,workdays,endDate:today,days:5});
   const start = dates[0] || today;
+  const noRows = { data:[] };
   const [placementRes,savingsRes,transportRes,daySavingsRes,dayTransportRes,withdrawRes,departedRes,chargeRes,feeRes,waitingRes,arrivedRes] = await Promise.all([
     getStudentPlacements(year),
-    fetchAllRows(() => sb.from("savings_txns").select("id,year,grade_level,classroom,txn_date,kind,amount,remittance_id").eq("kind","ฝาก").is("remittance_id",null),["year","grade_level","classroom","id"]),
-    fetchAllRows(() => sb.from("transport_payments").select("id,year,grade_level,classroom,pay_date,method,amount,remittance_id").eq("method","เงินสด").is("remittance_id",null),["year","grade_level","classroom","pay_date","id"]),
-    fetchAllRows(() => sb.from("savings_txns").select("id,year,grade_level,classroom,txn_date,kind,amount").gte("txn_date",start).lte("txn_date",today),["txn_date","id"]),
-    fetchAllRows(() => sb.from("transport_payments").select("id,pay_date,method,amount").gte("pay_date",start).lte("pay_date",today),["pay_date","id"]),
-    fetchAllRows(() => sb.from("savings_withdrawals").select("id,status,amount").eq("status","รอจ่าย"),"id"),
-    fetchAllRows(() => sb.from("students").select("id,graduated,left_school").or("graduated.eq.true,left_school.eq.true"),"id"),
+    viewCash ? fetchAllRows(() => sb.from("savings_txns").select("id,year,grade_level,classroom,txn_date,kind,amount,remittance_id").eq("kind","ฝาก").is("remittance_id",null),["year","grade_level","classroom","id"]) : noRows,
+    viewCash ? fetchAllRows(() => sb.from("transport_payments").select("id,year,grade_level,classroom,pay_date,method,amount,remittance_id").eq("method","เงินสด").is("remittance_id",null),["year","grade_level","classroom","pay_date","id"]) : noRows,
+    viewCash ? fetchAllRows(() => sb.from("savings_txns").select("id,year,grade_level,classroom,txn_date,kind,amount").gte("txn_date",start).lte("txn_date",today),["txn_date","id"]) : noRows,
+    viewCash ? fetchAllRows(() => sb.from("transport_payments").select("id,pay_date,method,amount").gte("pay_date",start).lte("pay_date",today),["pay_date","id"]) : noRows,
+    viewCash ? fetchAllRows(() => sb.from("savings_withdrawals").select("id,status,amount").eq("status","รอจ่าย"),"id") : noRows,
+    viewCash ? fetchAllRows(() => sb.from("students").select("id,graduated,left_school").or("graduated.eq.true,left_school.eq.true"),"id") : noRows,
     fetchAllRows(() => sb.from("student_charges").select("id,student_id,year,term,amount,voided_at").eq("year",year),["student_id","id"]),
     fetchAllRows(() => sb.from("fee_payments").select("id,receipt_id,charge_id,amount,method,paid_at,voided_at,receipt:receipt_id(student_id,voided_at)"),["paid_at","id"]),
-    sb.from("special_orders").select("id",{count:"exact",head:true}).eq("status","รอสั่ง"),
-    sb.from("special_orders").select("id",{count:"exact",head:true}).eq("status","ของมาแล้ว")
+    viewCash ? sb.from("special_orders").select("id",{count:"exact",head:true}).eq("status","รอสั่ง") : noRows,
+    viewCash ? sb.from("special_orders").select("id",{count:"exact",head:true}).eq("status","ของมาแล้ว") : noRows
   ]);
   const placements = ensure("รายชื่อห้อง",placementRes), pendingSavings = ensure("เงินออมค้างส่ง",savingsRes);
   const pendingTransport = ensure("ค่ารถค้างส่ง",transportRes), daySavings = ensure("เงินออมรายวัน",daySavingsRes);
@@ -361,6 +362,11 @@ async function loadFinance(today, year, workdays, holidays, holiday, rules) {
     return {...row,receipt_voided_at:receipt?.voided_at};
   });
   const active = activePlacements(placements), activeIds = new Set(active.map(row => row.student_id));
+  // รายงานค่าใช้จ่ายใช้ active placement และตัดใบเสร็จที่ยกเลิก
+  renderFees(charges.filter(row => activeIds.has(row.student_id)),feeRows,year);
+  el("finance-view").hidden = false;
+  el("action-card").hidden = el("unremitted-card").hidden = !viewCash;
+  if (!viewCash) return;
   const schoolRooms = roomsFromPlacements(active,year);
   const rooms = summarizeUnremittedRooms({savingsRows:pendingSavings,transportRows:pendingTransport,today,workdays,holidays,rules,currentYear:year});
   let departed = 0;
@@ -373,8 +379,6 @@ async function loadFinance(today, year, workdays, holidays, holiday, rules) {
   if(waitingRes.error||arrivedRes.error)throw waitingRes.error||arrivedRes.error;
   renderAlerts(rooms,withdrawals,departed,year,{waiting:waitingRes.count,arrived:arrivedRes.count});
   renderUnremitted(rooms,holiday,year,today,rules);
-  // fee-report ช่วง "ทั้งปี" ใช้เฉพาะ active placement ปัจจุบัน และตัดใบเสร็จที่ยกเลิก
-  renderFees(charges.filter(row => activeIds.has(row.student_id)),feeRows,year);
   const financeWeek = summarizeFinanceWeek({savingsRows:daySavings,transportRows:dayTransport,feeRows,dates});
   if (holiday) { el("week-card").hidden = false; renderWeek(financeWeek); }
   else {
@@ -382,7 +386,6 @@ async function loadFinance(today, year, workdays, holidays, holiday, rules) {
     const day = financeWeek.find(row => row.date === today) || summarizeFinanceDay();
     renderRevenue(day,schoolRooms,daySavings.filter(row => row.txn_date === today),year);
   }
-  el("finance-view").hidden = false;
 }
 function teacherRow(label,value,note,link,warning) {
   return '<div class="mrow'+(warning ? " warn" : "")+'"><div class="mrow-copy"><b>'+esc(label)+'</b><small>'+esc(note)+'</small></div><div class="mrow-value money">'+esc(value)+(link ? '<a href="'+link[0]+'">'+link[1]+'</a>' : "")+"</div></div>";
@@ -457,8 +460,10 @@ if (session) {
     const today = toDateStr(bangkokNow()), years = await getAcademicYears(), year = academicYearOf(today,years);
     if (!year) throw new Error("ยังไม่พบปีการศึกษาที่ครอบคลุมวันที่วันนี้");
     setFreshness(today);
-    const canFinance = await checkDepartment("การเงิน");
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
+    const roles = await getFinanceRoles();
+    const access = financePageAccess(roles, "index.html");
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
     const [scheduleRes,holidayRes,remitRulesRes] = await Promise.all([
       sb.from("work_schedule").select("weekday,is_working_day"),
       fetchAllRows(() => sb.from("work_holidays").select("holiday_date").lte("holiday_date",addDaysStr(today,30)),"holiday_date"),
@@ -474,8 +479,9 @@ if (session) {
       const next = pickNextSchoolDay({holidays,workdays,afterDate:today});
       el("holiday-note").textContent = "ไม่มีการรับเงินจากห้องเรียน · ทำงานอีกครั้ง "+(next ? shortDate(next) : "เมื่อเปิดเรียน");
     }
-    if (canFinance) void loadSlipCount(today);
-    if (canFinance) await loadFinance(today,year,workdays,holidays,holiday,rules);
+    const viewCash = financePageAccess(roles, "fee-slips.html").view;
+    if (viewCash) void loadSlipCount(today);
+    if (access.view) await loadFinance(today,year,workdays,holidays,holiday,rules,viewCash);
     else await loadTeacher(today,year,years,workdays,holidays,holiday,session.user.id,rules);
   } catch (error) { toast(error); }
 }

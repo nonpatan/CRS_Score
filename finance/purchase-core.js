@@ -1,6 +1,6 @@
 import {
-  sb, checkDepartment, fetchAllRows, formatMoney, thaiShortDateText
-} from "../supabase-client.js?v=20261212-2";
+  sb, fetchAllRows, formatMoney, thaiShortDateText
+} from "../supabase-client.js?v=20261214-11";
 
 export const STATUS_TEXT = Object.freeze({
   draft:"ร่าง", waiting:"รออนุมัติ", returned:"ส่งกลับให้แก้", approved:"อนุมัติแล้ว รอซื้อ",
@@ -77,13 +77,13 @@ export function isPurchaseManager() {
   return managerAccess;
 }
 
-let financeAccess;
-export async function getPurchaseAccess() {
-  financeAccess ??= checkDepartment("การเงิน");
-  const [manager, finance] = await Promise.allSettled([isPurchaseManager(), financeAccess]);
+export async function getPurchaseAccess(roles) {
+  const result = await isPurchaseManager().catch(() => null);
+  const manager = result === true;
   return {
-    manager:manager.value === true, finance:finance.value === true,
-    failed:manager.status === "rejected" || finance.status === "rejected"
+    manager,
+    view:manager || (!roles.failed && roles.read === true),
+    failed:result === null || roles.failed === true
   };
 }
 

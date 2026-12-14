@@ -48,6 +48,16 @@
   .clerk-picker select { flex:1 1 240px; min-width:0; max-width:100%; }
   #clerk-card button { min-width:44px; }
   #clerk-card .danger { padding:10px 14px; border:1px solid var(--danger); border-radius:8px; }
+  #finance-roles { margin-top:24px; }
+  #finance-role-cards { display:grid; gap:16px; grid-template-columns:minmax(0,1fr); }
+  #finance-role-cards .card { margin:0; }
+  #finance-role-cards h3 { margin:0 0 8px; font-size:19px; }
+  #finance-role-cards h3:focus { outline:2px solid var(--teal); outline-offset:2px; }
+  #finance-role-cards form { margin-top:16px; }
+  #finance-role-cards .danger { min-width:44px; padding:10px 14px; border:1px solid var(--danger); border-radius:8px; }
+  @media (min-width:700px) {
+    #finance-role-cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
   #crs-confirm-message { overflow-wrap:anywhere; }
   .permissions-table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:14px; margin-top:16px; }
   .permissions-table th { padding:10px 5px; background:var(--bg); color:var(--muted); text-align:left; font-weight:600; }
@@ -72,7 +82,7 @@
   }
 
 </style>
-<link rel="stylesheet" href="app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="app-shell.css?v=20261214-1">
 </head>
 <body>
 
@@ -80,7 +90,7 @@
 <header>
   <h1>จัดการสิทธิ์ผู้ใช้</h1><p>จัดการสิทธิ์รายฝ่ายและกำหนดงานเฉพาะรายคน</p>
   <div class="nav"><a href="dashboard.html">ภาพรวม</a><a href="academic/index.html">ฝ่ายวิชาการ</a><a href="finance/index.html">ฝ่ายการเงิน</a><a href="personnel/index.html">ฝ่ายบุคคล</a><a href="general-affairs/index.html">บริหารทั่วไป</a><a href="permissions.html" data-restricted hidden>จัดการสิทธิ์ผู้ใช้</a><a href="handover.html" data-restricted hidden>ส่งมอบงานครู</a><a href="profile.html">ข้อมูลส่วนตัว</a></div>
-  <script src="app-shell.js?v=20261214-8"></script>
+  <script src="app-shell.js?v=20261214-12"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="note" style="display:none"><div id="gate-msg">กำลังตรวจสอบสิทธิ์…</div></div>
@@ -102,6 +112,7 @@
       </details>
       <p class="hint">— ไม่อยู่ฝ่ายนี้ · รอ = อยู่ฝ่ายนี้ ยังไม่อนุญาต · อนุญาต = ทำงานในฝ่ายนี้ได้</p>
       <div id="list"></div>
+      <p class="hint">สิทธิ์ฝ่ายการเงินกำลังเปลี่ยนเป็นบทบาทการเงินด้านล่าง</p>
     </div>
     <section class="card" id="clerk-card" aria-labelledby="clerk-title">
       <h2 id="clerk-title" tabindex="-1">งานเฉพาะ · สารบรรณ</h2>
@@ -131,13 +142,34 @@
         </div>
       </form>
     </section>
+    <section id="finance-roles" aria-labelledby="finance-roles-title">
+      <h2 id="finance-roles-title">บทบาทการเงิน</h2>
+      <p class="hint">แยกคนรับเงินสดออกจากคนลงบัญชี · คนเดียวมีได้หลายบทบาท · admin ไม่ได้บทบาทอัตโนมัติ (มีผลรอบหน้า)</p>
+      <div id="finance-role-cards"></div>
+    </section>
+    <template id="finance-role-template">
+      <section class="card" data-field="card">
+        <h3 data-field="title" tabindex="-1"></h3>
+        <p class="hint" data-hint></p>
+        <p class="empty" data-field="status" role="status"></p>
+        <button type="button" class="ghost" data-field="retry" hidden>โหลดรายการใหม่</button>
+        <ul class="approval-list" data-field="list" hidden></ul>
+        <form data-field="form" hidden>
+          <label>บัญชีครู</label>
+          <div class="clerk-picker">
+            <select data-field="user" required></select>
+            <button type="submit" class="ghost" data-field="add" disabled>เพิ่ม</button>
+          </div>
+        </form>
+      </section>
+    </template>
   </div>
   <div id="toast" class="toast" role="status"></div>
 </main></div>
 
 <script type="module">
   import { sb, requireAuth, getProfile, DEPARTMENTS, getStaffNamesByUser, fetchAllRows,
-           listAllUserDepartments, setUserDepartment, removeUserDepartment, signOut, applyRestrictedMenuAccess } from "./supabase-client.js?v=20261214-8";
+           listAllUserDepartments, setUserDepartment, removeUserDepartment, signOut, applyRestrictedMenuAccess } from "./supabase-client.js?v=20261214-11";
 
   const elGate = document.getElementById("gate");
   const elGateMsg = document.getElementById("gate-msg");
@@ -431,7 +463,7 @@
       let submitted = false;
       try {
         if (revokeButton) {
-          const lastWarning = dutyGrants.length === 1 ? "\n" + lastHolder : "";
+          const lastWarning = dutyGrants.length === 1 && lastHolder ? "\n" + lastHolder : "";
           if (!await window.crsAskConfirm({
             title: `ถอนสิทธิ์${duty}`,
             message: `${dutyName(userId, user)} ${revokeImpact}${lastWarning}`,
@@ -483,6 +515,52 @@
     return { load, refreshOptions() { if (dutyGrants && !savingDuty) renderOptions(); } };
   }
 
+  const financeRoles = [
+    {
+      prefix:"fin-head", duty:"การเงิน-หัวหน้า", assigneeLabel:"หัวหน้าการเงิน",
+      title:"บทบาทการเงิน · หัวหน้าการเงิน",
+      hint:"ทำได้ทุกอย่างในฝ่ายการเงิน รวมตั้งค่า ยอดยกมา ผังบัญชี ปิด/เปิดงวด",
+      revokeImpact:"จะตั้งค่าและปิดงวดบัญชีไม่ได้อีก", lastHolder:"จะไม่มีใครตั้งค่าการเงินหรือปิดงวดบัญชีได้",
+      emptyText:"ยังไม่มีหัวหน้าการเงิน — ไม่มีใครตั้งค่าหรือปิดงวดได้"
+    },
+    {
+      prefix:"fin-cash", duty:"การเงิน-รับจ่ายเงินสด", assigneeLabel:"ผู้รับ-จ่ายเงินสด",
+      title:"บทบาทการเงิน · รับ-จ่ายเงินสด",
+      hint:"รับเงิน ออกใบเสร็จ ตรวจสลิป จ่ายคืนนักเรียน รับเงินส่งจากครู · ไม่เห็นหน้าบัญชี",
+      revokeImpact:"จะรับเงินและออกใบเสร็จไม่ได้อีก", lastHolder:"เหลือแค่หัวหน้าการเงินที่รับเงินได้",
+      emptyText:"ยังไม่มีผู้รับ-จ่ายเงินสด (หัวหน้าการเงินทำแทนได้)"
+    },
+    {
+      prefix:"fin-acc", duty:"การเงิน-บัญชี", assigneeLabel:"ผู้ลงบัญชี",
+      title:"บทบาทการเงิน · บัญชี",
+      hint:"ดึงรายรับ บันทึกรับ-จ่าย ดูสมุดเงินสดและรายงานบัญชี · ไม่เห็นหน้ารับเงิน",
+      revokeImpact:"จะลงบัญชีโรงเรียนไม่ได้อีก", lastHolder:"เหลือแค่หัวหน้าการเงินที่ลงบัญชีได้",
+      emptyText:"ยังไม่มีผู้ลงบัญชี (หัวหน้าการเงินทำแทนได้)"
+    },
+    {
+      prefix:"fin-audit", duty:"การเงิน-ผู้ตรวจ", assigneeLabel:"ผู้ตรวจ",
+      title:"บทบาทการเงิน · ผู้ตรวจ",
+      hint:"ดูได้ทุกหน้าการเงิน แก้ไม่ได้ · ผู้จัดการเป็นผู้ตรวจอยู่แล้วโดยไม่ต้องเพิ่ม",
+      revokeImpact:"จะเปิดดูหน้าการเงินไม่ได้อีก", lastHolder:"",
+      emptyText:"ยังไม่มีผู้ตรวจที่เพิ่มเอง (ผู้จัดการดูได้อยู่แล้ว)"
+    }
+  ];
+
+  const financeRoleTemplate = document.getElementById("finance-role-template");
+  const financeRoleCards = document.getElementById("finance-role-cards");
+  for (const { prefix, title, hint, assigneeLabel } of financeRoles) {
+    const fragment = financeRoleTemplate.content.cloneNode(true);
+    for (const field of fragment.querySelectorAll("[data-field]")) {
+      field.id = `${prefix}-${field.dataset.field}`;
+    }
+    fragment.querySelector("section").setAttribute("aria-labelledby", `${prefix}-title`);
+    fragment.querySelector("h3").textContent = title;
+    fragment.querySelector("[data-hint]").textContent = hint;
+    fragment.querySelector("ul").setAttribute("aria-label", assigneeLabel);
+    fragment.querySelector("label").htmlFor = `${prefix}-user`;
+    financeRoleCards.append(fragment);
+  }
+
   const dutyCards = [
     setupDutyCard({
       prefix:"clerk", duty:"สารบรรณ", assigneeLabel:"ผู้ทำงานสารบรรณ",
@@ -493,7 +571,8 @@
       prefix:"manager", duty:"ผู้จัดการ", assigneeLabel:"ผู้จัดการ",
       emptyText:"ยังไม่มีผู้จัดการ — ใบขอซื้อจะค้างที่รออนุมัติ",
       revokeImpact:"จะอนุมัติใบขอซื้อและบันทึกการซื้อไม่ได้อีก", lastHolder:"ใบขอซื้อจะค้างที่รออนุมัติ"
-    })
+    }),
+    ...financeRoles.map(setupDutyCard)
   ];
 
   async function loadDepartedUserIds() {

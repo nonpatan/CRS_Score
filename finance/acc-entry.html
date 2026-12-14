@@ -129,7 +129,7 @@
     .line-editor.general { grid-template-columns:minmax(0,2fr) repeat(2,minmax(100px,.85fr)) minmax(0,1.1fr) auto; }
   }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -137,11 +137,11 @@
   <h1>บันทึกรับ-จ่าย</h1>
   <p>ลงใบสำคัญและตรวจรายการบัญชีล่าสุด</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-entry.html" aria-current="page">บันทึกรับ-จ่าย</a></div>
-  <script src="../app-shell.js?v=20261214-8"></script>
+  <script src="../app-shell.js?v=20261214-12"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="card"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
-  <section class="card" id="entry-card" hidden>
+  <section class="card" id="entry-card" data-fin-write hidden>
     <nav class="actions" id="entry-tabs" aria-label="ชนิดรายการที่จะบันทึก">
       <button type="button" data-tab="receive" aria-pressed="false">รับเงิน</button>
       <button type="button" data-tab="pay" aria-pressed="false">จ่ายเงิน</button>
@@ -229,14 +229,14 @@
 </main>
 </div>
 <script type="module">
-import { sb, fetchAllRows, addDaysStr, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261214-8";
+import { sb, fetchAllRows, fetchAllRowsByIds, addDaysStr, bangkokNow, toDateStr, thaiShortDateText } from "../supabase-client.js?v=20261214-11";
 import {
   ACC_BUCKET, CASH_CODE, CLEARING_BOXES, ENTRY_COLUMNS, MAX_AMOUNT, PURCHASE_ADVANCE_CODE, accError, accToast,
   accountOptions, amountLine, entryLabel, esc, feeTransferAccount, formatCents, importDebitLabel, importEntryDate,
   importMethodBlock, inputCents, isImportChanged, isPurchasePosted, lineTotals, loadAccounts, loadAccSettings, payLines, postImportBatch,
-  postVoucher, purchaseLines, receiveLines, startAccPage, toCents, transferLines, valueOf
-} from "./acc-core.js?v=20261214-7";
-import { UUID, bindReceipts, itemText, reqLabel } from "./purchase-core.js?v=20261214-1";
+  canVoidAccEntry, postVoucher, purchaseLines, receiveLines, startAccPage, toCents, transferLines, valueOf
+} from "./acc-core.js?v=20261214-12";
+import { UUID, bindReceipts, itemText, reqLabel } from "./purchase-core.js?v=20261214-5";
 
 const modes = {
   receive:{ kind:"รับ", title:"รับเงิน", partner:"รับจาก", money:"รับเข้าบัญชี", mainType:"รายได้" },
@@ -260,7 +260,7 @@ const importSourceLabel = entry => entry.ref_type === "import_transport_scholars
 const linkedReceiveCategories = new Set(["4101", "4103", "4104"]);
 const importAmounts = [["service", "ค่าบริการ"], ["goods", "ค่าสินค้า"], ["transport", "ค่ารถ"]];
 
-await startAccPage("write", async (_, session) => {
+await startAccPage("acc-entry.html", async ({ write }, session, roles) => {
   const [accounts, settings] = await Promise.all([loadAccounts(), loadAccSettings()]);
   const today = toDateStr(bangkokNow());
   const locked = settings.locked_until;
@@ -817,12 +817,18 @@ await startAccPage("write", async (_, session) => {
         const problems = issuesByEntry.get(row.entry_id).problems;
         problems.set(row.problem, (problems.get(row.problem) || 0) + 1);
       }
+      if (!roles.head && issuesByEntry.size) {
+        const entries = valueOf(await fetchAllRowsByIds(ids => sb.from("acc_entries")
+          .select("id,created_by,voided_at").in("id", ids), [...issuesByEntry.keys()]));
+        for (const entry of entries) Object.assign(issuesByEntry.get(entry.id), entry);
+      }
       importIssues.innerHTML = [...issuesByEntry.values()].map(entry => {
-        const closed = importSettings.locked_until && entry.entry_date <= importSettings.locked_until;
+        const lockDate = importSettings.locked_until;
+        const canVoid = canVoidAccEntry(roles, entry, session.user.id, lockDate);
         const problems = [...entry.problems].map(([problem, count]) => `${esc(problem)} ${count} รายการ`).join(" · ");
         return `<li><p><strong>${entryLabel(entry)}</strong> (${thaiShortDateText(entry.entry_date)})${importSourceLabel(entry)} — ${problems}</p>
-          <button type="button" class="ghost" data-void-import="${esc(entry.id)}"${closed ? " disabled" : ""}>ยกเลิกใบนี้แล้วลงใหม่</button>
-          ${closed ? `<p>งวดถึง ${thaiShortDateText(importSettings.locked_until)} ปิดแล้ว <a href="acc-accounts.html#period-card">เปิดงวดคืนที่หน้าผังบัญชีก่อน</a></p>` : ""}</li>`;
+          ${canVoid ? `<button type="button" class="ghost" data-fin-write data-void-import="${esc(entry.id)}">ยกเลิกใบนี้แล้วลงใหม่</button>`
+            : '<p class="meta">บัญชียกเลิกได้เฉพาะใบที่ตนบันทึกในงวดที่ยังเปิด หากต้องยกเลิกใบนี้ให้ติดต่อหัวหน้าการเงิน</p>'}</li>`;
       }).join("");
       el("import-issues").hidden = !rows.length;
       el("import-issues-error").hidden = true;
@@ -1034,7 +1040,9 @@ await startAccPage("write", async (_, session) => {
   }
 
   async function voidEntry(entry, button) {
-    if (voidBusy || importBusy || (isImported(entry) && importLoading)) return;
+    const lockDate = entry && (isImported(entry) ? importSettings.locked_until : locked);
+    if (!canVoidAccEntry(roles, entry, session.user.id, lockDate) || voidBusy || importBusy ||
+        (isImported(entry) && importLoading)) return;
     voidBusy = true;
     const label = entryLabel(entry);
     const action = button.textContent;
@@ -1096,7 +1104,9 @@ await startAccPage("write", async (_, session) => {
           ${entry.voided_at ? `<p class="notice">ยกเลิกแล้ว · ${esc(entry.void_reason)}${entry.voided_by_name ? ` · ${esc(entry.voided_by_name)}` : ""}</p>` : ""}
           <ul class="detail-lines">${detail}</ul>
           <div class="actions file-actions" role="status"></div>
-          ${entry.voided_at || periodClosed ? "" : '<button type="button" class="danger" data-void>ยกเลิกใบสำคัญ</button>'}
+          ${canVoidAccEntry(roles, entry, session.user.id, lockDate)
+            ? '<button type="button" class="danger" data-fin-write data-void>ยกเลิกใบสำคัญ</button>'
+            : write && !entry.voided_at ? '<p class="meta">บัญชียกเลิกได้เฉพาะใบที่ตนบันทึกในงวดที่ยังเปิด</p>' : ""}
         </div></details>`;
     }).join("");
     for (const [i, details] of [...list.children].entries()) {
@@ -1252,10 +1262,14 @@ await startAccPage("write", async (_, session) => {
     el("import-progress-text").textContent += " · จะหยุดหลังกลุ่มปัจจุบัน";
   });
   if (params.get("kind") === "opening") el("recent-kind").value = "ยอดยกมา";
-  route();
-  el("entry-card").hidden = false;
   el("recent-card").hidden = false;
-  await Promise.all([loadRecent(directId), loadPurchaseQueue(), loadImports()]);
+  if (write) {
+    route();
+    el("entry-card").hidden = false;
+    await Promise.all([loadRecent(directId), loadPurchaseQueue(), loadImports()]);
+  } else {
+    await loadRecent(directId);
+  }
   if (directId) {
     const selected = el("recent-list").querySelector(`[data-id="${directId}"] summary`);
     selected?.focus();

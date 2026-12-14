@@ -645,8 +645,8 @@ export async function loadKgGrowthData(year, studentIds) {
 // keepHrefs = ลิงก์ที่ยังให้เห็นแม้ไม่ได้สิทธิ์เต็มของฝ่าย (เช่น ครูประจำชั้นเห็น "ตั้งค่าค่ารถ"
 // ลิงก์เดียว) · ⚠ ต้องส่งตอนเรียก เพราะฟังก์ชันนี้ "ลบ" ทิ้งจาก DOM ไม่ใช่แค่ซ่อน
 // จึงเอากลับมาทีหลังไม่ได้ · ครอบทั้งลิงก์ในเมนูและการ์ดในหน้า (คิวรีทั้งเอกสาร)
-export function applyRestrictedMenuAccess(allowed, keepHrefs = []) {
-  const links = document.querySelectorAll('a[data-restricted]');
+export function applyRestrictedMenuAccess(allowed, keepHrefs = [], root = document) {
+  const links = root.querySelectorAll('a[data-restricted]');
   links.forEach(a => {
     const href = a.getAttribute("href") || "";
     if (allowed || keepHrefs.some(keep => href.includes(keep))) a.removeAttribute("hidden");
@@ -654,7 +654,7 @@ export function applyRestrictedMenuAccess(allowed, keepHrefs = []) {
   });
   if (allowed) return;
   // กลุ่มเมนูที่ไม่เหลือลิงก์แล้ว ต้องซ่อนด้วย ไม่งั้นจะเห็นหัวข้อกลุ่มลอย ๆ
-  document.querySelectorAll("header .nav .nav-group").forEach(group => {
+  root.querySelectorAll("header .nav .nav-group").forEach(group => {
     if (!group.querySelector(".nav-group-links a")) group.remove();
   });
 }
@@ -682,11 +682,6 @@ export const HOMEROOM_FINANCE_LINKS = [
   "transport-settings.html", "savings-report.html", "transport-report.html", "fee-report.html"
 ];
 
-export async function financeMenuKeepHrefs(canFinance, userId) {
-  if (canFinance) return [];
-  return (await isHomeroomTeacherNow(userId)) ? HOMEROOM_FINANCE_LINKS : [];
-}
-
 export function applyPersonnelMenuAccess(canManageHr) {
   applyRestrictedMenuAccess(canManageHr);
 }
@@ -704,6 +699,88 @@ export async function checkDepartment(department) {
   const { data, error } = await sb.rpc("has_department", { p_department: department });
   if (error) return false;
   return data === true;
+}
+
+let financeRolesPromise;
+
+// อ่านผลตัดสินจากฐานและใช้คำตอบเดียวกันตลอดการเปิดหน้านี้
+export async function getFinanceRoles() {
+  financeRolesPromise ??= (async () => {
+    try {
+      const { data, error } = await sb.rpc("my_finance_roles");
+      const { cash, acc, head, audit, read } = data ?? {};
+      if (!error && [cash, acc, head, audit, read].every(value => typeof value === "boolean")) {
+        return { cash, acc, head, audit, read };
+      }
+    } catch { /* เครือข่ายผิดพลาด ให้ถือว่ายังตรวจสอบสิทธิ์ไม่ได้ */ }
+    return { cash: false, acc: false, head: false, audit: false, read: false, failed: true };
+  })();
+  return financeRolesPromise;
+}
+
+// สิทธิ์เปิดและแก้ไขรายหน้า ตรงกับตารางใน finance/PLAN.md
+export const FINANCE_PAGES = {
+  "savings-payout.html": { view:["cash","audit"], write:["cash"] },
+  "savings-remit.html": { view:["cash","audit"], write:["cash"] },
+  "transport-remit.html": { view:["cash","audit"], write:["cash"] },
+  "fee-assign.html": { view:["cash","audit"], write:["cash"] },
+  "fee-payment.html": { view:["cash","audit"], write:["cash"] },
+  "fee-receipt.html": { view:["cash","audit"], write:["cash"] },
+  "fee-slips.html": { view:["cash","audit"], write:["cash"] },
+  "special-orders.html": { view:["cash","audit"], write:["cash"] },
+  "scholarship-grant.html": { view:["cash","audit"], write:["cash"] },
+  "acc-entry.html": { view:["acc","audit"], write:["acc"] },
+  "acc-book.html": { view:["acc","audit"], write:[] },
+  "acc-report.html": { view:["acc","audit"], write:[] },
+  "acc-accounts.html": { view:["acc","audit"], write:["head"] },
+  "savings-opening.html": { view:["head","audit"], write:["head"] },
+  "transport-opening.html": { view:["head","audit"], write:["head"] },
+  "fee-settings.html": { view:["head","audit"], write:["head"] },
+  "fee-stock.html": { view:["head","audit"], write:["head"] },
+  "scholarship-sources.html": { view:["head","audit"], write:["head"] },
+  "transport-settings.html": { view:["cash","audit"], write:["head"] },
+  "savings-report.html": { view:["read"], write:[] },
+  "transport-report.html": { view:["read"], write:[] },
+  "fee-report.html": { view:["read"], write:[] },
+  "scholarship-report.html": { view:["read"], write:[] },
+  "fee-profit.html": { view:["read"], write:[] },
+  "index.html": { view:["read"], write:[] }
+};
+
+// ใช้หัวหน้าการเงินระหว่างรอมติข้อ 6
+export const FINANCE_VOID_ROLE = "head";
+
+export function financePageAccess(roles, page) {
+  if (!roles || roles.failed || !Object.hasOwn(FINANCE_PAGES, page)) return { view:false, write:false, readOnly:false };
+  const rule = FINANCE_PAGES[page];
+  const view = rule.view.some(role => roles[role] === true);
+  const write = view && rule.write.some(role => roles[role] === true);
+  return { view, write, readOnly:view && rule.write.length > 0 && !write };
+}
+
+export async function financeVisibleHrefs(roles, userId) {
+  const visible = Object.keys(FINANCE_PAGES).filter(page => financePageAccess(roles, page).view);
+  if (HOMEROOM_FINANCE_LINKS.every(page => visible.includes(page))) return visible;
+  if (await isHomeroomTeacherNow(userId).catch(() => false)) {
+    return [...new Set([...visible, ...HOMEROOM_FINANCE_LINKS])];
+  }
+  return visible;
+}
+
+export function applyFinanceReadOnly(root = document.querySelector("main")) {
+  if (!root || document.body.hasAttribute("data-fin-readonly")) return;
+  document.body.setAttribute("data-fin-readonly", "");
+  const notice = document.createElement("p");
+  notice.className = "finance-readonly";
+  notice.setAttribute("role", "status");
+  notice.textContent = "ดูอย่างเดียว — บทบาทของคุณแก้ไขหน้านี้ไม่ได้";
+  root.prepend(notice);
+}
+
+export function explainFinanceVoidAccess(target) {
+  const role = FINANCE_VOID_ROLE === "head" ? "หัวหน้าการเงิน" : "ผู้รับ-จ่ายเงินสด";
+  target.textContent = `เฉพาะ${role}ยกเลิกรายการที่รับเงินแล้วได้`;
+  target.hidden = false;
 }
 
 // สำหรับหน้าจัดการสิทธิ์ (admin): ดึงสิทธิ์ทุกคนมาแสดง

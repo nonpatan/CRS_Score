@@ -87,7 +87,7 @@
   .metric[data-kpi-tone],.stat[data-kpi-tone],.summary-grid > .summary[data-kpi-tone],.term-box[data-kpi-tone],.ledger-summary > div[data-kpi-tone],.balance[data-kpi-tone],.expected[data-kpi-tone],.system-debt[data-kpi-tone] { background:var(--kpi-bg)!important; }
   [data-kpi-tone] > b,[data-kpi-tone] > strong,#fee-outstanding[data-kpi-tone],.revenue-value[data-kpi-tone] { color:var(--kpi-color)!important; }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -95,7 +95,7 @@
     <h1>จ่ายเงินคืนนักเรียน</h1>
     <p>ฝ่ายการเงินตรวจคิว ยืนยันผู้รับ และจ่ายเงินออกจากสมุดออมทรัพย์</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
 
   <main data-kpi-tones class="academic-content">
@@ -134,9 +134,9 @@
 
 <script type="module">
 import {
-  sb, requireAuth, signOut, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs, bangkokNow, toDateStr,
+  sb, requireAuth, signOut, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, applyRestrictedMenuAccess, bangkokNow, toDateStr,
   fetchAllRows, fetchAllRowsByIds, summarizeSavingsByStudent, computeScholarshipBalance, formatMoney
-} from "../supabase-client.js?v=20261214-8";
+} from "../supabase-client.js?v=20261214-11";
 
 const el = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
@@ -164,6 +164,7 @@ function friendlyError(error) {
   return message;
 }
 
+let canWrite = false;
 let session = null;
 let queue = [];
 let balanceByStudent = new Map();
@@ -221,14 +222,14 @@ function renderQueue() {
       <div class="money${insufficient ? " insufficient" : ""}"><span class="meta">คงเหลือปัจจุบัน</span><b>${formatMoney(balance)}</b>${insufficient ? '<span class="meta">ยอดไม่พอ กรุณาตรวจสมุด</span>' : ""}</div>
       <div class="payout-box">
         ${retryTxnId ? '<div class="retry-note">เงินตัดจากสมุดแล้ว แต่คำขอยังค้าง · กดซ้ำเพื่อผูกคำขอเดิม ห้ามสร้างรายการถอนใหม่</div>' : ""}
-        ${isParent ? '<label class="check-line"><input class="student-confirmed" type="checkbox"> ยืนยันว่าตรวจสอบความยินยอมของนักเรียนแล้ว</label>' : ""}
+        ${canWrite && isParent ? '<label class="check-line" data-fin-write><input class="student-confirmed" type="checkbox"> ยืนยันว่าตรวจสอบความยินยอมของนักเรียนแล้ว</label>' : ""}
         ${isTransfer ? `<span class="meta">โอนเข้าบัญชี</span>
         <b>${esc(row.bank_name || "—")}</b>
         <span class="meta">ชื่อบัญชี ${esc(row.bank_account_name || "—")}</span>
         <span class="meta">เลขที่ ${esc(row.bank_account_no || "—")}</span>` : isParent ? `<span class="meta">รับเป็นเงินสด</span>
-        <label class="meta" for="receiver-${esc(row.id)}">ชื่อผู้รับเงินจริง</label>
-        <input id="receiver-${esc(row.id)}" class="receiver-name" type="text" maxlength="200" value="${esc(row.requester_name || "")}" autocomplete="name">` : `<span class="meta">รับเป็นเงินสด</span><span class="meta">ผู้รับเงินจริง: ${esc(student.name || "นักเรียน")}</span>`}
-        <button class="primary payout-button" type="button"${insufficient ? " disabled" : ""}>${retryTxnId ? "ผูกคำขออีกครั้ง" : primaryLabel}</button>
+        ${canWrite ? `<label class="meta" data-fin-write for="receiver-${esc(row.id)}">ชื่อผู้รับเงินจริง</label>
+        <input id="receiver-${esc(row.id)}" data-fin-write class="receiver-name" type="text" maxlength="200" value="${esc(row.requester_name || "")}" autocomplete="name">` : ""}` : `<span class="meta">รับเป็นเงินสด</span><span class="meta">ผู้รับเงินจริง: ${esc(student.name || "นักเรียน")}</span>`}
+        ${canWrite ? `<button class="primary payout-button" type="button" data-fin-write${insufficient ? " disabled" : ""}>${retryTxnId ? "ผูกคำขออีกครั้ง" : primaryLabel}</button>` : ""}
       </div>
     </div>`;
   }).join("") || '<div class="empty">ไม่มีคำขอรอจ่ายตามตัวกรองนี้</div>';
@@ -277,10 +278,10 @@ function renderDepartedAccounts() {
           ? `<span class="amount">${formatMoney(balance)}</span>`
           : '<span class="amount none">ไม่มียอดค้าง</span>'}
         <span class="meta">${esc(state.note)}</span>
-        ${state.enabled ? `
+        ${canWrite && state.enabled ? `
         <label class="meta" for="${kind}-receiver-${esc(row.id)}">ชื่อผู้รับเงินคืน</label>
         <input id="${kind}-receiver-${esc(row.id)}" class="${inputClass}" type="text" maxlength="200" autocomplete="name">
-        <button class="primary ${buttonClass}" type="button">${esc(buttonLabel)}</button>` : ""}
+        <button data-fin-write class="primary ${buttonClass}" type="button">${esc(buttonLabel)}</button>` : ""}
       </div>`;
     return `<div class="departed-row" data-departed-id="${esc(row.id)}">
       <div class="student-name">${esc(student.name || "ไม่พบชื่อนักเรียน")}
@@ -376,6 +377,7 @@ el("clear-filter").addEventListener("click", () => {
   renderQueue();
 });
 el("queue-list").addEventListener("click", async event => {
+  if (!canWrite) return;
   const button = event.target.closest(".payout-button");
   if (!button) return;
   const rowEl = button.closest(".queue-row");
@@ -439,6 +441,7 @@ el("queue-list").addEventListener("click", async event => {
 });
 
 el("departed-list").addEventListener("click", async event => {
+  if (!canWrite) return;
   const button = event.target.closest(".close-account-button");
   if (!button) return;
   const rowEl = button.closest(".departed-row");
@@ -503,6 +506,7 @@ el("departed-list").addEventListener("click", async event => {
 // ⛔ แยกจากปุ่มออมทรัพย์โดยตั้งใจ — คนละบัญชี คนละกติกา คนละยอด
 //    ถ้ารวมเป็นปุ่มเดียวแล้วพลาดกลางทาง จะไม่รู้ว่าคืนอันไหนไปแล้ว
 el("departed-list").addEventListener("click", async event => {
+  if (!canWrite) return;
   const button = event.target.closest(".close-scholarship-button");
   if (!button) return;
   const rowEl = button.closest(".departed-row");
@@ -573,11 +577,14 @@ session = await requireAuth();
 if (session) {
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   try {
-    const canFinance = await checkDepartment("การเงิน");
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
-    if (!canFinance) {
+    const roles = await getFinanceRoles();
+    const access = financePageAccess(roles, "savings-payout.html");
+    canWrite = access.write;
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
+    if (!access.view) {
       el("access-card").hidden = false;
-      el("access-card").innerHTML = '<div class="readonly"><b>คุณไม่มีสิทธิ์จ่ายเงินคืนนักเรียน</b><br>หน้านี้ใช้สำหรับผู้ที่ได้รับสิทธิ์ฝ่ายการเงินเท่านั้น</div>';
+      el("access-card").innerHTML = '<div class="readonly"><b>คุณไม่มีสิทธิ์จ่ายเงินคืนนักเรียน</b><br>หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง</div>';
     } else {
       el("finance-content").hidden = false;
       await loadQueue();

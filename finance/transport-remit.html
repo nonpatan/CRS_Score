@@ -116,7 +116,7 @@
   .history-filters select { width:100%; min-height:44px; }
   .room-card[data-kpi-tone] > b { color:var(--ink)!important; }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -124,7 +124,7 @@
     <h1>รับเงินค่ารถจากครู</h1>
     <p>ตรวจรายการรับเงินสดค่ารถ นับเงินจริง และยืนยันรับเงินเข้าฝ่ายการเงิน</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
   <main data-kpi-tones class="academic-content" data-kpi-remit-rooms="true">
     <section id="access-card" class="card" hidden></section>
@@ -134,6 +134,7 @@
     </section>
     <section id="detail-card" class="card" hidden>
       <div class="section-head"><div><h2 id="detail-title">ตรวจรับเงิน</h2><p id="detail-note"></p></div></div>
+      <p id="void-access-note" class="meta" hidden></p>
       <div id="cash-detail" class="detail-grid">
         <details class="txn-details"><summary>รายการรายคน / รายวันของห้องนี้ · ดูรายละเอียด</summary>
           <div class="view-head">
@@ -145,12 +146,12 @@
           </div>
           <div id="txn-list" class="table-wrap"></div>
         </details>
-        <div class="count-box">
+        <div class="count-box" data-fin-write>
           <div class="expected"><span>ยอดตามระบบ</span><b id="expected-total">0.00 บาท</b><span id="expected-count">0 รายการ</span></div>
           <div class="field"><label for="counted-total">นับเงินได้จริง</label><input id="counted-total" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00"></div>
           <div id="match-note" class="match">กรอกยอดเงินสดที่นับได้</div>
           <div class="field"><label for="remit-note">หมายเหตุ (ถ้ามี)</label><textarea id="remit-note" maxlength="500"></textarea></div>
-          <button id="confirm-button" class="primary" type="button" disabled>ยืนยันรับเงิน</button>
+          <button id="confirm-button" data-fin-write class="primary" type="button" disabled>ยืนยันรับเงิน</button>
           <a class="edit-link" href="#txn-list">ยอดไม่ตรง? เลื่อนไปแก้รายการที่ยังไม่ส่ง</a>
         </div>
       </div>
@@ -178,22 +179,22 @@
         <div id="amount-field" class="field"><label for="action-amount">ยอดค่ารถที่ถูกต้อง</label><input id="action-amount" type="number" min="0.01" step="0.01" inputmode="decimal"></div>
         <div class="field"><label for="action-reason" id="action-reason-label">เหตุผลที่แก้ไข</label><textarea id="action-reason" maxlength="500" placeholder="ระบุเหตุผลให้ตรวจย้อนหลังได้"></textarea></div>
         <p id="action-error" class="form-error" role="alert"></p>
-        <div class="modal-actions"><button id="action-cancel" class="ghost" type="button">ยกเลิก</button><button id="action-submit" class="primary" type="button">บันทึกยอดที่แก้</button></div>
+        <div class="modal-actions"><button id="action-cancel" class="ghost" type="button">ยกเลิก</button><button id="action-submit" data-fin-write class="primary" type="button">บันทึกยอดที่แก้</button></div>
       </section>
     </div>
     <div id="toast" class="toast"></div>
   </main>
 </div>
 <script type="module">
-import { sb, requireAuth, signOut, getProfile, getStaffNamesByUser, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs, fetchAllRows, formatMoney }
-  from "../supabase-client.js?v=20261214-8";
+import { sb, requireAuth, signOut, getProfile, getStaffNamesByUser, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, explainFinanceVoidAccess, FINANCE_VOID_ROLE, applyRestrictedMenuAccess, fetchAllRows, formatMoney }
+  from "../supabase-client.js?v=20261214-11";
 
 const el = id => document.getElementById(id);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
 const roomKey = row => [row.year, row.grade_level, row.classroom].join("\u0000");
 const thaiDate = value => new Intl.DateTimeFormat("th-TH", { day:"numeric", month:"short", year:"numeric", timeZone:"Asia/Bangkok" }).format(new Date(value + "T00:00:00+07:00"));
 const thaiDateTime = value => new Intl.DateTimeFormat("th-TH", { day:"numeric", month:"short", year:"numeric", hour:"2-digit", minute:"2-digit", timeZone:"Asia/Bangkok" }).format(new Date(value));
-let pending = [], savingsRows = [], scholarshipRows = [], remittances = [], groups = [], selected = null, canFinance = false, canAdmin = false, toastTimer;
+let pending = [], savingsRows = [], scholarshipRows = [], remittances = [], groups = [], selected = null, canFinance = false, canAdmin = false, canVoid = false, toastTimer;
 let detailView = "person";
 let actionMode = "", activeTxn = null, activeRemittance = null;
 let voidBusy = false;
@@ -306,7 +307,7 @@ function renderHistory() {
       ? `<div class="history-trail">ปลดโดย ${esc(unlocker)} · ${thaiDateTime(row.unlocked_at)} · เหตุผล: ${esc(row.unlock_reason)}</div>`
       : "";
     const unlockButton = canAdmin && !unlocked
-      ? `<button type="button" class="danger" data-unlock-remittance="${esc(row.id)}">ปลดล็อกรอบนี้</button>`
+      ? `<button type="button" class="danger" data-fin-write data-unlock-remittance="${esc(row.id)}">ปลดล็อกรอบนี้</button>`
       : "";
     return `<div class="history-row"><b>${thaiDateTime(row.confirmed_at)}</b><span><b>${esc(row.grade_level)} · ${esc(row.classroom)}</b><span class="meta">ปีการศึกษา ${esc(row.year)} · ${row.txn_count} รายการ${row.note ? ` · ${esc(row.note)}` : ""}</span></span><span>${formatMoney(row.expected_total)}</span><span>นับได้ ${formatMoney(row.counted_total)}</span><span><span class="history-status${unlocked ? " unlocked" : ""}">${esc(status)}</span>${unlockButton}</span>${trail}</div>`;
   }).join("") || '<div class="empty">ยังไม่มีประวัติการรับเงิน</div>';
@@ -351,15 +352,15 @@ function renderTxnList() {
   }
   if (detailView === "day") {
     const rows = [...selected.rows].sort((a,b) => a.pay_date.localeCompare(b.pay_date) || String(a.student?.student_no || "").localeCompare(String(b.student?.student_no || ""), "th", { numeric:true }));
-    const actionHead = canFinance || canAdmin ? "<th>แก้ไข</th>" : "";
-    el("txn-list").innerHTML = `<table><thead><tr><th>วันที่รับ</th><th>นักเรียน</th><th class="money">จำนวน</th>${actionHead}</tr></thead><tbody>${rows.map(txn => `<tr><td>${thaiDate(txn.pay_date)}</td><td>${esc(txn.student?.name || "ไม่พบชื่อนักเรียน")}<span class="meta">รหัส ${esc(txn.student?.student_no || "—")}</span></td><td class="money">${formatMoney(txn.amount)}</td>${canFinance || canAdmin ? `<td><div class="txn-actions">${canFinance ? `<button type="button" class="txn-edit" data-edit-txn="${esc(txn.id)}">แก้ยอด</button>` : ""}${canAdmin && txn.remittance_id == null ? `<button type="button" class="txn-void danger" data-void-txn="${esc(txn.id)}">ลบรายการ</button>` : ""}</div></td>` : ""}</tr>`).join("")}</tbody></table>`;
+    const actionHead = canFinance || canVoid ? "<th>แก้ไข</th>" : "";
+    el("txn-list").innerHTML = `<table><thead><tr><th>วันที่รับ</th><th>นักเรียน</th><th class="money">จำนวน</th>${actionHead}</tr></thead><tbody>${rows.map(txn => `<tr><td>${thaiDate(txn.pay_date)}</td><td>${esc(txn.student?.name || "ไม่พบชื่อนักเรียน")}<span class="meta">รหัส ${esc(txn.student?.student_no || "—")}</span></td><td class="money">${formatMoney(txn.amount)}</td>${canFinance || canVoid ? `<td><div class="txn-actions">${canFinance ? `<button type="button" class="txn-edit" data-fin-write data-edit-txn="${esc(txn.id)}">แก้ยอด</button>` : ""}${canVoid && txn.remittance_id == null ? `<button type="button" class="txn-void danger" data-fin-write data-void-txn="${esc(txn.id)}">ลบรายการ</button>` : ""}</div></td>` : ""}</tr>`).join("")}</tbody></table>`;
     return;
   }
   const students = summarizeByStudent(selected.rows);
   el("txn-list").innerHTML = `<table><thead><tr><th>นักเรียน</th><th class="money">จำนวนครั้ง</th><th class="money">ยอดรวม</th></tr></thead><tbody>${students.map(group => {
     const expanded = expandedStudents.has(group.student_id);
     const dailyRows = [...group.rows].sort((a,b) => a.pay_date.localeCompare(b.pay_date));
-    return `<tr><td><button type="button" class="person-toggle" data-student-id="${esc(group.student_id)}" aria-expanded="${expanded}"><span class="expand-icon" aria-hidden="true">${expanded ? "−" : "+"}</span><span><b>${esc(group.student?.name || "ไม่พบชื่อนักเรียน")}</b><span class="meta">รหัส ${esc(group.student?.student_no || "—")} · กดเพื่อดูรายวัน</span></span></button></td><td class="money">${group.rows.length} ครั้ง</td><td class="money"><b>${formatMoney(group.total)}</b></td></tr><tr class="person-days"${expanded ? "" : " hidden"}><td colspan="3">${dailyRows.map(txn => `<div class="daily-row"><span>${thaiDate(txn.pay_date)}</span><strong>${formatMoney(txn.amount)}</strong><div class="txn-actions">${canFinance ? `<button type="button" class="txn-edit" data-edit-txn="${esc(txn.id)}">แก้ยอด</button>` : ""}${canAdmin && txn.remittance_id == null ? `<button type="button" class="txn-void danger" data-void-txn="${esc(txn.id)}">ลบรายการ</button>` : ""}</div></div>`).join("")}</td></tr>`;
+    return `<tr><td><button type="button" class="person-toggle" data-student-id="${esc(group.student_id)}" aria-expanded="${expanded}"><span class="expand-icon" aria-hidden="true">${expanded ? "−" : "+"}</span><span><b>${esc(group.student?.name || "ไม่พบชื่อนักเรียน")}</b><span class="meta">รหัส ${esc(group.student?.student_no || "—")} · กดเพื่อดูรายวัน</span></span></button></td><td class="money">${group.rows.length} ครั้ง</td><td class="money"><b>${formatMoney(group.total)}</b></td></tr><tr class="person-days"${expanded ? "" : " hidden"}><td colspan="3">${dailyRows.map(txn => `<div class="daily-row"><span>${thaiDate(txn.pay_date)}</span><strong>${formatMoney(txn.amount)}</strong><div class="txn-actions">${canFinance ? `<button type="button" class="txn-edit" data-fin-write data-edit-txn="${esc(txn.id)}">แก้ยอด</button>` : ""}${canVoid && txn.remittance_id == null ? `<button type="button" class="txn-void danger" data-fin-write data-void-txn="${esc(txn.id)}">ลบรายการ</button>` : ""}</div></div>`).join("")}</td></tr>`;
   }).join("")}</tbody></table>`;
 }
 function renderSavingsList() {
@@ -376,9 +377,9 @@ function renderSavingsList() {
     : "ยังไม่เคยมีรอบนำส่ง — แสดงทั้งหมด";
   const sortedRows = [...rows].sort((a,b) => a.pay_date.localeCompare(b.pay_date)
     || String(a.student?.student_no || "").localeCompare(String(b.student?.student_no || ""), "th", { numeric:true }));
-  const actionHead = canAdmin ? "<th>ลบ</th>" : "";
+  const actionHead = canVoid ? "<th>ลบ</th>" : "";
   const total = sortedRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-  el("savings-list").innerHTML = `<table><thead><tr><th>วันที่</th><th>นักเรียน</th><th class="money">ยอด</th>${actionHead}</tr></thead><tbody>${sortedRows.map(txn => `<tr><td>${thaiDate(txn.pay_date)}</td><td>${esc(txn.student?.name || "ไม่พบชื่อนักเรียน")}<span class="meta">รหัส ${esc(txn.student?.student_no || "—")}</span></td><td class="money">${formatMoney(txn.amount)}</td>${canAdmin ? `<td><button type="button" class="txn-void danger" data-void-txn="${esc(txn.id)}">ลบรายการ</button></td>` : ""}</tr>`).join("")}</tbody></table><p class="savings-total">รวม ${sortedRows.length} รายการ · ${formatMoney(total)}</p>`;
+  el("savings-list").innerHTML = `<table><thead><tr><th>วันที่</th><th>นักเรียน</th><th class="money">ยอด</th>${actionHead}</tr></thead><tbody>${sortedRows.map(txn => `<tr><td>${thaiDate(txn.pay_date)}</td><td>${esc(txn.student?.name || "ไม่พบชื่อนักเรียน")}<span class="meta">รหัส ${esc(txn.student?.student_no || "—")}</span></td><td class="money">${formatMoney(txn.amount)}</td>${canVoid ? `<td><button type="button" class="txn-void danger" data-fin-write data-void-txn="${esc(txn.id)}">ลบรายการ</button></td>` : ""}</tr>`).join("")}</tbody></table><p class="savings-total">รวม ${sortedRows.length} รายการ · ${formatMoney(total)}</p>`;
 }
 function renderScholarshipList() {
   const rows = selected?.scholarships || [];
@@ -394,9 +395,9 @@ function renderScholarshipList() {
     : "ยังไม่เคยมีรอบนำส่ง — แสดงทั้งหมด";
   const sortedRows = [...rows].sort((a,b) => a.pay_date.localeCompare(b.pay_date)
     || String(a.student?.student_no || "").localeCompare(String(b.student?.student_no || ""), "th", { numeric:true }));
-  const actionHead = canAdmin ? "<th>ลบ</th>" : "";
+  const actionHead = canVoid ? "<th>ลบ</th>" : "";
   const total = sortedRows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
-  el("scholarship-list").innerHTML = `<table><thead><tr><th>วันที่</th><th>นักเรียน</th><th class="money">ยอด</th>${actionHead}</tr></thead><tbody>${sortedRows.map(txn => `<tr><td>${thaiDate(txn.pay_date)}</td><td>${esc(txn.student?.name || "ไม่พบชื่อนักเรียน")}<span class="meta">รหัส ${esc(txn.student?.student_no || "—")}</span></td><td class="money">${formatMoney(txn.amount)}</td>${canAdmin ? `<td><button type="button" class="txn-void danger" data-void-txn="${esc(txn.id)}">ลบรายการ</button></td>` : ""}</tr>`).join("")}</tbody></table><p class="savings-total">รวม ${sortedRows.length} รายการ · ${formatMoney(total)}</p>`;
+  el("scholarship-list").innerHTML = `<table><thead><tr><th>วันที่</th><th>นักเรียน</th><th class="money">ยอด</th>${actionHead}</tr></thead><tbody>${sortedRows.map(txn => `<tr><td>${thaiDate(txn.pay_date)}</td><td>${esc(txn.student?.name || "ไม่พบชื่อนักเรียน")}<span class="meta">รหัส ${esc(txn.student?.student_no || "—")}</span></td><td class="money">${formatMoney(txn.amount)}</td>${canVoid ? `<td><button type="button" class="txn-void danger" data-fin-write data-void-txn="${esc(txn.id)}">ลบรายการ</button></td>` : ""}</tr>`).join("")}</tbody></table><p class="savings-total">รวม ${sortedRows.length} รายการ · ${formatMoney(total)}</p>`;
 }
 function renderDetail() {
   if (!selected) { el("detail-card").hidden = true; renderHistory(); return; }
@@ -470,7 +471,7 @@ function openEditModal(txn) {
   setTimeout(() => el("action-amount").focus(), 0);
 }
 function openVoidModal(txn) {
-  if (!txn || !canAdmin || txn.remittance_id != null || voidBusy) return;
+  if (!txn || !canVoid || txn.remittance_id != null || voidBusy) return;
   actionMode = "void";
   activeTxn = txn;
   activeRemittance = null;
@@ -592,7 +593,7 @@ el("action-submit").addEventListener("click", async () => {
   }
 
   if (actionMode === "void") {
-    if (!activeTxn || !canAdmin || activeTxn.remittance_id != null) return;
+    if (!activeTxn || !canVoid || activeTxn.remittance_id != null) return;
     const txn = activeTxn;
     const preferred = roomKey(txn);
     const impact = `${txn.student?.name || "ไม่พบชื่อนักเรียน"} · ${thaiDate(txn.pay_date)}\n`
@@ -685,12 +686,18 @@ const session = await requireAuth();
 if (session) {
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   try {
-    const [financeAllowed, profile] = await Promise.all([checkDepartment("การเงิน"), getProfile(session.user.id)]);
-    canFinance = financeAllowed;
-    canAdmin = profile?.role === "admin";
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
-    if (!canFinance) { el("access-card").hidden = false; el("access-card").innerHTML = '<div class="readonly"><b>คุณมีสิทธิ์ดูอย่างเดียว</b><br>การยืนยันรับเงินใช้ได้เฉพาะผู้ที่ได้รับสิทธิ์ฝ่ายการเงิน</div>'; }
-    await loadData();
+    const [roles, profile] = await Promise.all([getFinanceRoles(), getProfile(session.user.id)]);
+    const access = financePageAccess(roles, "transport-remit.html");
+    canFinance = access.write;
+    canVoid = canFinance && roles[FINANCE_VOID_ROLE];
+    if (canFinance && !canVoid) explainFinanceVoidAccess(el("void-access-note"));
+    canAdmin = canFinance && profile?.role === "admin";
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
+    if (!access.view) {
+      el("access-card").hidden = false;
+      el("access-card").textContent = "หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง";
+    } else await loadData();
   } catch (error) { el("access-card").hidden = false; el("access-card").innerHTML = `<div class="banner bad"><b>เปิดหน้ารับเงินค่ารถจากครูไม่สำเร็จ</b><br>${esc(friendlyError(error))}</div>`; el("room-grid").innerHTML = '<div class="empty">โหลดข้อมูลไม่สำเร็จ</div>'; }
 }
 </script>

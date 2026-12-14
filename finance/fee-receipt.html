@@ -128,7 +128,7 @@
       a[href]::after { content:""; }
     }
   </style>
-  <link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+  <link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -136,7 +136,7 @@
     <h1>ใบแจ้งหนี้และใบเสร็จรับเงิน</h1>
     <p>พิมพ์จากยอดที่ตั้งและรับเงินจริงของนักเรียนในภาคเรียนนี้</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
 
   <main class="academic-content">
@@ -147,7 +147,8 @@
           <a id="payment-link" class="button-link" href="#">กลับไปรับเงิน</a>
           <a class="button-link" href="fee-report.html">กลับไปรายงาน</a>
         </div>
-        <div class="actions"><button id="print-button" class="primary no-print" type="button">พิมพ์เอกสาร</button><button id="void-receipt-button" class="danger no-print" type="button">ยกเลิกเอกสารทั้งใบ</button></div>
+        <p id="void-access-note" class="meta" hidden></p>
+        <div class="actions"><button id="print-button" class="primary no-print" type="button">พิมพ์เอกสาร</button><button id="void-receipt-button" data-fin-write class="danger no-print" type="button">ยกเลิกเอกสารทั้งใบ</button></div>
       </section>
 
       <article id="receipt-document" class="card document">
@@ -182,7 +183,7 @@
       </article>
     </div>
     <div id="toast" class="toast no-print"></div>
-    <div id="void-receipt-overlay" class="overlay no-print" hidden>
+    <div id="void-receipt-overlay" data-fin-write class="overlay no-print" hidden>
       <form id="void-receipt-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="void-receipt-title" aria-describedby="void-receipt-detail">
         <h2 id="void-receipt-title">ยกเลิกเอกสารทั้งใบ</h2>
         <p id="void-receipt-detail"></p>
@@ -197,9 +198,9 @@
 
 <script type="module">
 import {
-  sb, requireAuth, signOut, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs,
+  sb, requireAuth, signOut, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, explainFinanceVoidAccess, FINANCE_VOID_ROLE, applyRestrictedMenuAccess,
   computeFeeOutstanding, formatMoney, bahtText, fetchAllRows, getStaffNamesByUser
-} from "../supabase-client.js?v=20261214-8";
+} from "../supabase-client.js?v=20261214-11";
 import { buildInvoiceRows as buildReceiptRows, MANUAL_NOTE_PLACEHOLDER } from "../shared/money.js?v=20261121-2";
 
 const el=id=>document.getElementById(id);
@@ -291,6 +292,7 @@ function toast(message,isError=false){
 
 function friendly(error){return error?.message||String(error||"")}
 
+let canWrite = false, canVoid = false;
 let receipt=null,printing=false,voiding=false,voidBlocked=false;
 
 function renderReceiptState(){
@@ -298,7 +300,7 @@ function renderReceiptState(){
   el("void-document").hidden=!receipt||!voided;
   if(voided)el("void-document").textContent=`ยกเลิกแล้ว\nเหตุผล: ${receipt.void_reason||"ไม่พบเหตุผล"}`;
   el("print-button").hidden=Boolean(receipt)&&voided;
-  el("void-receipt-button").hidden=!receipt||voided
+  el("void-receipt-button").hidden=!canVoid||!receipt||voided
 }
 
 function renderDocument({student,charges,receipts,payments,settings,staffNames,year,term}){
@@ -321,7 +323,8 @@ function renderDocument({student,charges,receipts,payments,settings,staffNames,y
   el("receipt-number-line").hidden=invoice;
   el("receipt-no").textContent=invoice?"":receipt.receipt_no;
   el("issued-date").textContent=formatThaiDate(invoice?new Date():receipt.issued_at);
-  el("copy-mark").hidden=invoice||Number(receipt.printed_count||0)<1;
+  el("copy-mark").hidden=canWrite&&(invoice||Number(receipt.printed_count||0)<1);
+  el("copy-mark").textContent=canWrite?"สำเนา":"สำเนาสำหรับตรวจสอบ";
   el("student-name").textContent=student.name||"ไม่พบชื่อ";
   el("student-grade").textContent=invoice?(charges.find(row=>!row.voided_at)?.grade_level||charges[0]?.grade_level||"—"):receipt.grade_level;
   el("student-no").textContent=student.student_no||"—";
@@ -334,7 +337,7 @@ function renderDocument({student,charges,receipts,payments,settings,staffNames,y
   el("paid-words-line").hidden=invoice;
   el("receipt-outstanding").hidden=invoice;
   el("receipt-footer").classList.toggle("avoid-break",!invoice);
-  el("signature").hidden=invoice;
+  el("signature").hidden=invoice||!canWrite;
   el("invoice-payments").hidden=!invoice;
   el("outstanding-label").textContent=invoice?"ยอดค้างชำระ":"ยอดค้างชำระหลังรับเงินครั้งนี้";
   if(invoice){
@@ -401,7 +404,7 @@ el("print-button").onclick=async()=>{
   printing=true;
   el("print-button").disabled=true;
   try{
-    if(receipt){
+    if(receipt&&canWrite){
       const result=await sb.rpc("mark_fee_receipt_printed",{p_receipt_id:receipt.id});
       if(result.error)throw result.error;
       const count=Number(Array.isArray(result.data)?result.data[0]:result.data);
@@ -421,6 +424,7 @@ function closeVoidReceipt(){
 }
 
 el("void-receipt-button").onclick=()=>{
+  if (!canVoid) return;
   if(!receipt||receipt.voided_at||voiding||voidBlocked)return;
   el("void-receipt-detail").textContent=`ใบเสร็จเลขที่ ${receipt.receipt_no} จะถูกยกเลิก เลขนี้จะไม่ถูกนำกลับมาใช้\nรายการรับเงินทั้งหมดในใบนี้จะถูกยกเลิก และยอดหักออมทรัพย์จะคืนเข้าสมุดโดยอัตโนมัติ`;
   el("void-receipt-reason").value="";
@@ -435,6 +439,7 @@ el("void-receipt-overlay").onclick=event=>{if(event.target===el("void-receipt-ov
 document.addEventListener("keydown",event=>{if(event.key==="Escape"&&!el("void-receipt-overlay").hidden)closeVoidReceipt()});
 el("void-receipt-form").onsubmit=async event=>{
   event.preventDefault();
+  if (!canVoid) return;
   if(voiding||voidBlocked||!receipt||receipt.voided_at)return;
   const reason=el("void-receipt-reason").value.trim(),paperReturned=el("paper-returned").checked;
   const validation=receiptVoidError(receipt.printed_count,paperReturned,reason);
@@ -471,11 +476,16 @@ const session=await requireAuth();
 if(session){
   el("btn-signout")?.addEventListener("click",event=>{event.preventDefault();signOut()});
   try{
-    const canFinance=await checkDepartment("การเงิน");
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
-    if(!canFinance){
+    const roles = await getFinanceRoles();
+    const access = financePageAccess(roles, "fee-receipt.html");
+    canWrite = access.write;
+    canVoid = canWrite && roles[FINANCE_VOID_ROLE];
+    if (canWrite && !canVoid) explainFinanceVoidAccess(el("void-access-note"));
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
+    if (!access.view){
       el("access-card").hidden=false;
-      el("access-card").innerHTML='<div class="readonly"><b>เปิดเอกสารไม่ได้</b><br>หน้านี้สำหรับฝ่ายการเงินและผู้ดูแลระบบเท่านั้น</div>'
+      el("access-card").innerHTML='<div class="readonly"><b>เปิดเอกสารไม่ได้</b><br>หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง</div>'
     }else{
       const params=new URLSearchParams(location.search),receiptId=params.get("receipt");
       let studentId=params.get("student"),year=params.get("year"),term=Number(params.get("term"));

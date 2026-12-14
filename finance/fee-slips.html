@@ -64,7 +64,7 @@
     [hidden] { display:none!important; }
     @media (min-width:1600px) { .slip-list { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   </style>
-  <link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+  <link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -72,7 +72,7 @@
     <h1>ตรวจสลิปโอน</h1>
     <p>ตรวจยอดเงินเข้าบัญชีโรงเรียนก่อนยืนยันสลิปค่าธรรมเนียมและออกใบเสร็จ</p>
     <div class="nav"></div>
-    <script src="../app-shell.js?v=20261214-8"></script>
+    <script src="../app-shell.js?v=20261214-12"></script>
   </header>
   <main class="academic-content">
     <section id="access-card" class="card readonly" role="alert" hidden></section>
@@ -103,8 +103,8 @@
       <img id="full-slip-image" alt="" hidden>
     </dialog>
 
-    <dialog id="reject-dialog" class="modal" aria-labelledby="reject-title">
-      <form id="reject-form">
+    <dialog id="reject-dialog" data-fin-write class="modal" aria-labelledby="reject-title">
+      <form id="reject-form" data-fin-write>
         <h2 id="reject-title">ระบุเหตุผลที่สลิปไม่ผ่าน</h2>
         <div class="field">
           <label for="reject-reason">เหตุผล (ผู้ปกครองจะเห็นข้อความนี้)</label>
@@ -121,9 +121,9 @@
 </div>
 <script type="module">
 import {
-  sb, requireAuth, signOut, checkDepartment, applyRestrictedMenuAccess, financeMenuKeepHrefs,
+  sb, requireAuth, signOut, getFinanceRoles, financeVisibleHrefs, financePageAccess, applyFinanceReadOnly, applyRestrictedMenuAccess,
   bangkokNow, toDateStr, addDaysStr
-} from "../supabase-client.js?v=20261214-8";
+} from "../supabase-client.js?v=20261214-11";
 import {
   countPaymentSlips, filterPaymentSlips, loadPaymentSlips, needsSlipReceipt, signPaymentSlipImage
 } from "./payment-slips.js?v=20261210-1";
@@ -136,6 +136,7 @@ const thaiDateTime = new Intl.DateTimeFormat("th-TH", {day:"numeric", month:"sho
 const dateTime = value => value ? thaiDateTime.format(new Date(value)) : "—";
 const emptyText = {pending:"ไม่มีสลิปรอตรวจ", receipts:"ไม่มีสลิปที่ออกใบเสร็จยังไม่ครบ", recent:"ไม่มีสลิปในช่วงนี้"};
 const statusClass = {"รอตรวจ":"pending", "ยืนยันแล้ว":"approved", "ไม่ผ่าน":"rejected"};
+let canWrite = false;
 let filter = "pending", queue = null, recent = null, queueError = "", recentError = "";
 let queueVersion = 0, loadingRecent = false, reviewing = false, rejectTarget = null;
 let fullImageVersion = 0, fullImageSlip = null, toastTimer;
@@ -157,14 +158,15 @@ function slipStudents(slip) {
 }
 
 function renderActions(slip) {
+  if (!canWrite) return "";
   if (slip.status === "รอตรวจ") {
-    return '<button type="button" class="primary" data-action="approve">ยืนยันเงินเข้า</button><button type="button" class="danger" data-action="reject">ไม่ผ่าน</button>';
+    return '<button type="button" class="primary" data-fin-write data-action="approve">ยืนยันเงินเข้า</button><button type="button" class="danger" data-fin-write data-action="reject">ไม่ผ่าน</button>';
   }
   if (!needsSlipReceipt(slip)) return "";
   const links = (slip.students ?? []).map(student =>
-    `<a class="button-link" href="fee-payment.html?student=${encodeURIComponent(student.id)}&amp;slip=${encodeURIComponent(slip.id)}">ออกใบเสร็จ ${esc(student.name)}</a>`);
+    `<a class="button-link" data-fin-write href="fee-payment.html?student=${encodeURIComponent(student.id)}&amp;slip=${encodeURIComponent(slip.id)}">ออกใบเสร็จ ${esc(student.name)}</a>`);
   if (Number(slip.receipted_amount ?? 0) === 0) {
-    links.push('<button type="button" class="ghost" data-action="reject">เปลี่ยนเป็นไม่ผ่าน</button>');
+    links.push('<button type="button" class="ghost" data-fin-write data-action="reject">เปลี่ยนเป็นไม่ผ่าน</button>');
   }
   return links.join("");
 }
@@ -323,6 +325,7 @@ function showToast(message) {
 }
 
 async function sendReview(slip, decision, reason = null) {
+  if (!canWrite) return;
   const { error } = await sb.rpc("review_payment_slip", {p_id:slip.id, p_decision:decision, p_reason:reason});
   if (error) throw error;
   if (el("reject-dialog").open) el("reject-dialog").close();
@@ -397,6 +400,7 @@ el("reject-reason").oninput = () => {
 };
 el("reject-form").onsubmit = async event => {
   event.preventDefault();
+  if (!canWrite) return;
   if (reviewing || !rejectTarget) return;
   const {slip, cardError} = rejectTarget;
   const input = el("reject-reason"), reason = input.value.trim(), button = el("reject-submit");
@@ -424,14 +428,17 @@ const session = await requireAuth();
 if (session) {
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   try {
-    const canFinance = await checkDepartment("การเงิน");
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
-    if (canFinance) {
+    const roles = await getFinanceRoles();
+    const access = financePageAccess(roles, "fee-slips.html");
+    canWrite = access.write;
+    applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+    if (access.readOnly) applyFinanceReadOnly();
+    if (access.view) {
       el("app").hidden = false;
       await reloadQueue();
     } else {
       el("access-card").hidden = false;
-      el("access-card").textContent = "หน้านี้สำหรับฝ่ายการเงินและผู้ดูแลระบบเท่านั้น";
+      el("access-card").textContent = "หน้านี้เปิดให้เฉพาะผู้มีบทบาทการเงินที่เกี่ยวข้อง";
     }
   } catch (error) {
     el("access-card").hidden = false;

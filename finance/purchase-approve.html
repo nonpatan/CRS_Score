@@ -81,7 +81,7 @@
   @media (min-width:600px) { .row2 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
   @media (min-width:1600px) { .queue-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
-<link rel="stylesheet" href="../app-shell.css?v=20261202-1">
+<link rel="stylesheet" href="../app-shell.css?v=20261214-1">
 </head>
 <body>
 <div class="wrap">
@@ -89,11 +89,10 @@
   <h1>อนุมัติและจัดซื้อ</h1>
   <p>พิจารณาใบขอซื้อของครู และบันทึกยอดที่จ่ายพร้อมใบเสร็จ</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="purchase-request.html">ขอซื้อของ</a></div>
-  <script src="../app-shell.js?v=20261214-8"></script>
+  <script src="../app-shell.js?v=20261214-12"></script>
 </header>
 <main class="academic-content">
   <p id="gate" class="card" role="status">กำลังตรวจสิทธิ์…</p>
-  <p id="read-only" class="readonly" hidden>ฝ่ายการเงินดูอย่างเดียว</p>
   <section class="card" id="purchase-queue" aria-labelledby="queue-title" hidden>
     <h2 id="queue-title" tabindex="-1">ใบขอซื้อ</h2>
     <nav class="queue-bar" aria-label="สถานะใบขอซื้อ">
@@ -126,7 +125,7 @@
   <p id="operation-status" class="status-line" role="status"></p>
   <div id="toast" class="toast" role="status"></div>
   <dialog id="buy-dialog" aria-labelledby="buy-title">
-    <form id="buy-form">
+    <form id="buy-form" data-fin-write>
       <h2 id="buy-title">บันทึกว่าซื้อแล้ว</h2>
       <p id="buy-label" class="meta"></p>
       <div class="field">
@@ -158,14 +157,14 @@
 </div>
 <script type="module">
 import {
-  sb, requireAuth, applyRestrictedMenuAccess, financeMenuKeepHrefs, signOut, fetchAllRows, fetchAllRowsByIds,
+  sb, requireAuth, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, financePageAccess, applyFinanceReadOnly, signOut, fetchAllRows, fetchAllRowsByIds,
   getAcademicYears, academicYearOf, academicYearRange, addDaysStr, bangkokNow, toDateStr, formatMoney
-} from "../supabase-client.js?v=20261214-8";
+} from "../supabase-client.js?v=20261214-11";
 import {
   PURCHASE_BUCKET, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemText, itemsMarkup,
   loadDetails, neededMarkup, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel, statusChip, valueOf
-} from "./purchase-core.js?v=20261214-1";
-import { entryLabel, getAccAccess } from "./acc-core.js?v=20261214-7";
+} from "./purchase-core.js?v=20261214-5";
+import { entryLabel } from "./acc-core.js?v=20261214-12";
 
 const session = await requireAuth();
 if (session) {
@@ -177,8 +176,10 @@ if (session) {
   const historyDates = { bought:"bought_at", received:"bought_at", rejected:"decided_at", cancelled:"cancelled_at" };
   const requestQuery = () => sb.from("purchase_requests");
   const wasBought = row => row.status === "bought" || row.status === "received";
-  let manager = false, activeTab = "waiting", buyView = "items";
+  let activeTab = "waiting", buyView = "items";
   let queues = { waiting:[], buy:[] }, queueItems = new Map();
+  const roles = await getFinanceRoles();
+  const { manager, view, failed } = await getPurchaseAccess(roles);
   let initialRange, buyRequest, busy = false, revision = 0, toastTimer = 0;
 
   document.getElementById("btn-signout").addEventListener("click", event => { event.preventDefault(); signOut(); });
@@ -232,14 +233,20 @@ if (session) {
 
   function queueCard(row) {
     const yours = row.requester_user === session.user.id ? '<span class="chip">ใบของคุณ</span>' : "";
-    const buttons = row.status === "waiting"
-      ? '<button type="button" class="primary" data-action="approve">อนุมัติ</button><button type="button" class="ghost" data-action="return">ส่งกลับให้แก้</button><button type="button" class="danger" data-action="reject">ไม่อนุมัติ</button>'
-      : '<button type="button" class="primary" data-action="buy">บันทึกว่าซื้อแล้ว</button><button type="button" class="danger" data-action="cancel">ยกเลิก (ซื้อไม่ได้)</button>';
+    let buttons = "";
+    if (manager) {
+      buttons = row.status === "waiting"
+        ? `<button type="button" class="primary" data-fin-write data-action="approve">อนุมัติ</button>
+           <button type="button" class="ghost" data-fin-write data-action="return">ส่งกลับให้แก้</button>
+           <button type="button" class="danger" data-fin-write data-action="reject">ไม่อนุมัติ</button>`
+        : `<button type="button" class="primary" data-fin-write data-action="buy">บันทึกว่าซื้อแล้ว</button>
+           <button type="button" class="danger" data-fin-write data-action="cancel">ยกเลิก (ซื้อไม่ได้)</button>`;
+    }
     return `<article class="queue-entry" data-request="${row.id}">
       <h3>${reqLabel(row)}</h3>
       <p class="chips">${esc(row.requester_name)} ${yours} ${statusChip(row)}</p>
       <p class="purpose multiline">${esc(row.purpose)}</p>${neededMarkup(row, today)}
-      ${itemsMarkup(queueItems.get(row.id))}${manager ? `<div class="actions">${buttons}</div>` : ""}
+      ${itemsMarkup(queueItems.get(row.id))}${buttons ? `<div class="actions">${buttons}</div>` : ""}
     </article>`;
   }
 
@@ -261,7 +268,7 @@ if (session) {
     const ids = rows.filter(wasBought).map(row => row.id);
     if (!ids.length) return null;
     try {
-      if (!(await getAccAccess()).read) return null;
+      if (!financePageAccess(roles, "acc-book.html").view) return null;
       const entries = valueOf(await fetchAllRowsByIds(batch => sb.from("acc_entries")
         .select("id,ref_id,kind,entry_year,entry_no").eq("ref_type", "purchase").in("ref_id", batch)
         .is("voided_at", null), ids));
@@ -510,7 +517,7 @@ if (session) {
       setRoute("history", button.dataset.open, "push");
       void followRoute();
     }
-    if (!manager || !button.dataset.action) return;
+    if (!button.dataset.action) return;
     const row = queues[activeTab]?.find(item => item.id === button.closest("[data-request]")?.dataset.request);
     if (!row) return;
     if (button.dataset.action === "buy") openBuy(row);
@@ -525,18 +532,13 @@ if (session) {
   el("reload-queue").onclick = () => refreshQueues();
   window.addEventListener("popstate", () => { if (!busy && gate.hidden) void followRoute(); });
 
-  const access = await getPurchaseAccess();
-  manager = access.manager;
-  const canFinance = access.finance;
-  try {
-    applyRestrictedMenuAccess(canFinance, await financeMenuKeepHrefs(canFinance, session.user.id));
-  } catch { applyRestrictedMenuAccess(canFinance, []); }
-  if (!manager && !access.finance) {
-    gate.textContent = access.failed ? "ตรวจสิทธิ์ไม่สำเร็จ กรุณาโหลดหน้าใหม่" : "หน้านี้สำหรับผู้จัดการ";
+  applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
+  if (!view) {
+    gate.textContent = failed ? "ตรวจสิทธิ์ไม่สำเร็จ กรุณาโหลดหน้าใหม่" : "หน้านี้เปิดให้ผู้จัดการและผู้มีบทบาทการเงิน";
   } else {
+    if (!manager) applyFinanceReadOnly();
     gate.hidden = false;
     gate.textContent = "กำลังโหลดใบขอซื้อ…";
-    el("read-only").hidden = manager;
     await refreshQueues();
     gate.hidden = true;
   }
