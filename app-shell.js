@@ -84,6 +84,8 @@ function syncFinanceKpiTones() {
     requireText = null,
     reasonLabel = null,
     reasonValue = "",
+    reasonOptional = false,
+    reasonMaxLength = 500,
     checkbox = null,
     okLabel = "ยืนยัน",
     cancelLabel = "ยกเลิก",
@@ -157,7 +159,7 @@ function syncFinanceKpiTones() {
       messageEl.textContent = message;
       field.hidden = required == null && !reasonLabel;
       label.textContent = reasonLabel || (required == null ? "" : `พิมพ์ “${required}” เพื่อยืนยัน`);
-      if (reasonLabel) input.maxLength = 500;
+      if (reasonLabel) input.maxLength = reasonMaxLength;
       else input.removeAttribute("maxlength");
       input.value = reasonLabel ? reasonValue : "";
       if (check) {
@@ -171,7 +173,7 @@ function syncFinanceKpiTones() {
       // ที่จะทับปุ่มนี้ให้กลายเป็นพื้นอ่อน ทำให้ปุ่มยืนยันการลบไม่เด่นกว่าปุ่มยกเลิก
       ok.classList.toggle("crs-confirm-danger", Boolean(danger));
       const syncButton = () => {
-        ok.disabled = reasonLabel ? !input.value.trim() : required != null && input.value !== required;
+        ok.disabled = reasonLabel ? !reasonOptional && !input.value.trim() : required != null && input.value !== required;
       };
       syncButton();
       const finish = result => {
@@ -493,7 +495,9 @@ function syncFinanceKpiTones() {
         {
           label: "บันทึก",
           items: [
-            ["leave.html", "บันทึกการลา"],
+            ["leave-request.html", "ยื่นใบลา"],
+            ["leave-approve.html", "อนุมัติใบลา", { leaveApproval: true }],
+            ["leave.html", "บันทึกการลา (ใบกระดาษ)"],
             ["field-duty.html", "ออกปฏิบัติหน้าที่"],
             ["late-permission.html", "ขอเข้าสาย"],
             ["coverage.html", "จัดคนแทนประจำวัน"]
@@ -546,6 +550,23 @@ function syncFinanceKpiTones() {
           title: "พิมพ์ผลประเมิน",
           description: "ตรวจเอกสารและพิมพ์แบบลงนาม",
           steps: ["ตรวจผล", "พิมพ์แบบลงนาม"]
+        },
+        "leave-request.html": {
+          title: "ยื่นใบลา",
+          description: "ระบุวันลา ส่งใบลา และติดตามความคืบหน้า",
+          steps: ["กรอกใบลา", "ยื่นใบลา", "ติดตามสถานะ"],
+          card: "#request-card"
+        },
+        "leave-approve.html": {
+          title: "อนุมัติใบลา",
+          description: "ตรวจรายละเอียด สถิติ และความเห็นก่อนดำเนินการ",
+          steps: ["เปิดใบลา", "ตรวจรายละเอียด", "บันทึกผล"],
+          card: "#queue"
+        },
+        "leave-print.html": {
+          title: "พิมพ์ใบลา",
+          description: "ตรวจรายละเอียดและพิมพ์ใบสำหรับลงนาม",
+          steps: ["ตรวจใบลา", "พิมพ์ใบลา"]
         },
         "leave.html": {
           title: "บันทึกการลา",
@@ -965,7 +986,8 @@ function syncFinanceKpiTones() {
     const kgAccess = metadata?.kgEntry ? ' data-kg-entry hidden'
       : metadata?.kgBook ? ' data-kg-book hidden' : metadata?.kgHealth ? ` data-kg-health="${metadata.kgHealth}" hidden` : "";
     const finance = moduleKey === "finance" ? ` data-finance-href="${href}" hidden` : "";
-    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${finance}>${label}</a>`;
+    const leaveApproval = metadata?.leaveApproval ? " data-leave-approval hidden" : "";
+    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${finance}${leaveApproval}>${label}</a>`;
   };
 
   const dashboardLink = `<a href="${dashboardUrl}" class="dashboard-link">${dashboardIcon}ภาพรวม</a>`;
@@ -1045,7 +1067,7 @@ function syncFinanceKpiTones() {
     const bookLink = nav.querySelector("[data-kg-book]");
     if (bookLink) void (async () => {
       try {
-        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-13", appRootUrl).href);
+        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         // ผู้มีห้องประจำชั้นอาจไม่ได้เป็นเจ้าของวิชา จึงจำสิทธิ์เมนูสมุดแยกจากหน้ากรอก
@@ -1078,7 +1100,7 @@ function syncFinanceKpiTones() {
     } else if (kgLinks.length) {
       void (async () => {
         try {
-          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261214-13", appRootUrl).href);
+          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
           const { data: { session } } = await sb.auth.getSession();
           if (!session) return;
           const userId = session.user.id;
@@ -1123,7 +1145,7 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261214-13", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
             const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=9", appRootUrl).href);
@@ -1138,7 +1160,7 @@ function syncFinanceKpiTones() {
 
   if (moduleKey === "finance") void (async () => {
     const { FINANCE_PAGES, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, sb } =
-      await import(new URL("supabase-client.js?v=20261214-13", appRootUrl).href);
+      await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
     const links = [...nav.querySelectorAll("[data-finance-href]")];
     const approval = links.find(link => link.dataset.financeHref === "purchase-approve.html");
     for (const link of links) {
@@ -1158,12 +1180,26 @@ function syncFinanceKpiTones() {
     }
   })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์ที่ตรวจไม่ได้เป็นซ่อน */ });
 
+  if (moduleKey === "personnel") void (async () => {
+    const link = nav.querySelector("[data-leave-approval]");
+    if (!link) return;
+    const { sb, getLeaveApprovalRoles, applyRestrictedMenuAccess } =
+      await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) return;
+    const roles = await getLeaveApprovalRoles();
+    if (roles.view) link.hidden = false;
+    if (["leave-request.html", "leave-approve.html", "leave-print.html"].includes(current)) {
+      applyRestrictedMenuAccess(roles.hr, [], nav);
+    }
+  })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้ซ่อนลิงก์ตามเดิม */ });
+
   if (moduleKey === "general-affairs") {
     const attendanceLink = nav.querySelector("[data-attendance-report]");
     if (attendanceLink && current !== "attendance-report.html") void (async () => {
       try {
         const { sb, checkDepartment, loadMyHomeroomRooms } =
-          await import(new URL("supabase-client.js?v=20261214-13", appRootUrl).href);
+          await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const canGeneral = await checkDepartment("บริหารทั่วไป");
@@ -1182,7 +1218,7 @@ function syncFinanceKpiTones() {
       document.head.appendChild(accessStyle);
       void (async () => {
         try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261214-13", appRootUrl).href);
+          const { sb } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
           const { data } = await sb.rpc("saraban_is_clerk");
@@ -1197,7 +1233,7 @@ function syncFinanceKpiTones() {
     if (healthLinks.length) void (async () => {
       try {
         const { sb, getKgHealthAccess, loadMyHomeroomRooms, toDateStr, bangkokNow } =
-          await import(new URL("supabase-client.js?v=20261214-13", appRootUrl).href);
+          await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const userId = session.user.id;

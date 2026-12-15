@@ -6418,20 +6418,27 @@ export function summarizeStaff(staff, from, to, ctx) {
 //    ก่อนจะดูใบลา ใบที่ลงล่วงหน้าจึงหายไปจากยอด
 //    มติผู้ใช้ 2026-08-13: สิทธิ์ที่ผูกไปแล้วต้องตัดโควตาทันที
 //    เหตุผลเต็ม: personnel/PLAN.md หัวข้อ "⭐ นิยาม วันลาที่ตัดโควตา"
-export async function loadLeaveContext(from, to) {
-  const [leaveRes, holRes, schedRes] = await Promise.all([
-    sb.from("staff_leaves").select("staff_id,leave_type,day_portion,start_date,end_date")
-      .lte("start_date", to).gte("end_date", from),
+export async function loadLeaveContext(from, to, staffId = null) {
+  const query = () => sb.from("staff_leaves").select("id,staff_id,leave_type,day_portion,start_date,end_date")
+    .lte("start_date", to).gte("end_date", from);
+  const [leaveRes, calendar] = await Promise.all([
+    staffId ? fetchAllRows(() => query().eq("staff_id", staffId)) : query(),
+    loadLeaveWorkCalendar(from, to)
+  ]);
+  if (leaveRes.error) throw new Error("โหลดใบลาไม่สำเร็จ: " + leaveRes.error.message);
+  return { ...calendar, leaves: leaveRes.data || [] };
+}
+
+async function loadLeaveWorkCalendar(from, to) {
+  const [holRes, schedRes] = await Promise.all([
     sb.from("work_holidays").select("holiday_date").gte("holiday_date", from).lte("holiday_date", to),
     sb.from("work_schedule").select("weekday,is_working_day")
   ]);
-  if (leaveRes.error) throw new Error("โหลดใบลาไม่สำเร็จ: " + leaveRes.error.message);
   if (holRes.error)   throw new Error("โหลดวันหยุดไม่สำเร็จ: " + holRes.error.message);
   if (schedRes.error) throw new Error("โหลดตารางงานไม่สำเร็จ: " + schedRes.error.message);
   const schedule = new Map();
   (schedRes.data || []).forEach(r => schedule.set(r.weekday, r));
   return {
-    leaves: leaveRes.data || [],
     holidays: new Set((holRes.data || []).map(r => r.holiday_date)),
     schedule
   };
@@ -6698,6 +6705,111 @@ export async function getLeaveTypes(includeInactive = false) {
   if (!includeInactive) query = query.eq("active", true);
   const { data } = await query;
   return data || [];
+}
+
+// ---------- ใบลาออนไลน์ ----------
+export const LEAVE_PORTIONS = { full: "เต็มวัน", morning: "ครึ่งเช้า", afternoon: "ครึ่งบ่าย" };
+export const LEAVE_OPEN_STATUSES = ["รอคนแทน", "รอหัวหน้า", "รอ ผอ.", "ส่งกลับแก้"];
+export const LEAVE_NOTICE_KINDS = ["leave_wait_head", "leave_wait_director", "leave_returned", "leave_decided"];
+export const LEAVE_HEAD_SKIPPED = "ผู้ลาเป็นหัวหน้าฝ่ายบุคคล · เสนอ ผอ. โดยตรง";
+
+export function leaveRequestNumber(row) {
+  return `ล. ${String(row.req_no).padStart(4, "0")}/${row.req_year}`;
+}
+
+export function leaveRequestDates(row) {
+  return row.start_date === row.end_date ? thaiShortDateText(row.start_date)
+    : `${thaiShortDateText(row.start_date)} – ${thaiShortDateText(row.end_date)}`;
+}
+
+export function leaveOverlaps(left, right) {
+  return left.start_date <= right.end_date && right.start_date <= left.end_date;
+}
+
+function leaveData(result) {
+  if (result.error) throw result.error;
+  return result.data;
+}
+
+let leaveRolesPromise;
+export function getLeaveApprovalRoles() {
+  leaveRolesPromise ??= Promise.all([
+    sb.rpc("leave_is_head").then(result => !result.error && result.data === true, () => false),
+    isProjectApprover().catch(() => false),
+    checkDepartment("บุคลากร").catch(() => false)
+  ]).then(([head, director, hr]) => ({ head, director, hr, view: head || director || hr }));
+  return leaveRolesPromise;
+}
+
+export async function markLeaveNotices(userId, ids, kinds) {
+  for (let start = 0; start < ids.length; start += 100) {
+    leaveData(await sb.from("staff_notifications").update({ read_at: new Date().toISOString() })
+      .eq("user_id", userId).is("read_at", null)
+      .in("ref_id", ids.slice(start, start + 100)).in("kind", kinds));
+  }
+}
+
+export function leaveStatsForRequest(staffId, request, ctx) {
+  const year = academicYearOf(request.start_date, ctx.years);
+  const range = academicYearRange(year, ctx.years);
+  if (!range || request.start_date > range.end) throw new Error("ไม่พบปีการศึกษาของวันเริ่มลา");
+  const leaves = ctx.leaves.filter(row => !(row.staff_id === staffId &&
+    row.leave_type === request.leave_type && row.day_portion === request.day_portion &&
+    row.start_date === request.start_date && row.end_date === request.end_date));
+  const used = countLeaveDaysByType(staffId, range.start, range.end, { ...ctx, leaves });
+  return ctx.types.filter(type => type.active).sort((a, b) =>
+    a.sort_order - b.sort_order || a.code.localeCompare(b.code, "th")).map(type => {
+    const quota = ctx.quotas[type.code] ?? null;
+    const past = used[type.code] || 0;
+    const current = type.code === request.leave_type ? Number(request.leave_days) : 0;
+    const total = past + current;
+    return { leave_type: type.code, quota, used: past, this: current, total, remain: quota === null ? null : quota - total };
+  });
+}
+
+// คิวอ่านประวัติเฉพาะผู้ลาผ่าน RPC ส่วนฟอร์มผู้ลาอ่านเฉพาะแถวของตน
+// ใช้ข้อมูลปฏิทินและโควตาร่วมกันเฉพาะช่วงที่เปิดหน้านี้ และอ่านประวัติใหม่เมื่อคิวเปลี่ยน
+export function createLeaveRequestStatsLoader(years, types) {
+  const quotasByYear = new Map();
+  const calendarsByYear = new Map();
+  return async (staffId, request) => {
+    const year = academicYearOf(request.start_date, years);
+    const range = academicYearRange(year, years);
+    if (!range || request.start_date > range.end) throw new Error("ไม่พบปีการศึกษาของวันเริ่มลา");
+    if (!quotasByYear.has(year)) {
+      const load = sb.from("leave_quotas").select("leave_type,days").eq("year", year)
+        .then(result => Object.fromEntries((leaveData(result) || []).map(row => [row.leave_type, Number(row.days)])))
+        .catch(error => {
+          quotasByYear.delete(year);
+          throw error;
+        });
+      quotasByYear.set(year, load);
+    }
+    const from = range.start, to = range.end;
+    const quotasPromise = quotasByYear.get(year);
+    let leaves, calendar, quotas;
+    if (request.id) {
+      if (!calendarsByYear.has(year)) calendarsByYear.set(year, loadLeaveWorkCalendar(from, to).catch(error => {
+        calendarsByYear.delete(year);
+        throw error;
+      }));
+      const readHistory = (p_from, p_to) => sb.rpc("leave_request_history", { p_id: request.id, p_from, p_to }).then(leaveData);
+      // ใบอาจลาข้ามปี จึงดูช่วงที่เลยปีเพิ่มเฉพาะสำหรับคำเตือนวันซ้อน
+      let history, extra;
+      [calendar, quotas, history, extra] = await Promise.all([
+        calendarsByYear.get(year), quotasPromise, readHistory(from, to),
+        request.end_date > to ? readHistory(addDaysStr(to, 1), request.end_date) : []
+      ]);
+      leaves = [...history, ...extra.filter(row => !history.some(old => old.id === row.id))];
+    } else {
+      [quotas, calendar] = await Promise.all([
+        quotasPromise, loadLeaveContext(from, request.end_date > to ? request.end_date : to, staffId)
+      ]);
+      leaves = calendar.leaves;
+    }
+    const stats = leaveStatsForRequest(staffId, request, { ...calendar, years, types, quotas, leaves });
+    return { year, stats, overlapping: leaves.filter(row => leaveOverlaps(row, request)) };
+  };
 }
 
 // ============================================================

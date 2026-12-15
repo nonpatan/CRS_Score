@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ยื่นใบลา — CRS MIS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56; --teal-soft:#e1f5ee;
+  --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d; --danger-soft:#fceaea;
+  --amber:#8a5a00; --amber-soft:#fff4df;
+}
+* { box-sizing:border-box; }
+body { margin:0; padding:16px; font:16px/1.6 "Sarabun",sans-serif; color:var(--ink); background:var(--bg); }
+.wrap { max-width:720px; margin:auto; }
+[hidden] { display:none !important; }
+.card { margin-bottom:16px; padding:16px; background:var(--white); border:1px solid var(--line); border-radius:14px; }
+h2, h3 { margin:0; line-height:1.35; }
+h2 { margin-bottom:12px; font-size:21px; }
+h3 { font-size:17px; }
+p { margin:0 0 8px; }
+.muted, .hint { color:var(--muted); }
+.hint, .date-line, .error { font-size:14px; }
+.error { color:var(--danger); margin-top:5px; }
+.warn { padding:8px 12px; border-radius:8px; background:var(--amber-soft); color:var(--amber); }
+fieldset { min-width:0; margin:0 0 14px; padding:12px; border:1px solid var(--line); border-radius:10px; }
+legend { padding:0 6px; font-weight:700; }
+label { display:block; margin-bottom:4px; font-weight:600; }
+input, select, textarea { min-height:44px; width:100%; min-width:0; padding:8px 10px; font:inherit; background:var(--white);
+  color:var(--ink); border:1px solid var(--line); border-radius:8px; }
+input[type=file] { padding:6px; }
+input[type=date] { display:block; }
+textarea { resize:vertical; }
+.form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:10px 14px; }
+.field + .field-stack, .form-grid + .hint, .form-grid + .preview { margin-top:10px; }
+.preview p:last-child { margin-bottom:0; }
+.actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; }
+.actions button, .actions a { display:inline-flex; align-items:center; min-height:44px; padding:8px 12px; border-radius:8px; font:inherit; font-weight:600; }
+.actions button { border:1px solid var(--line); color:var(--teal); background:var(--white); cursor:pointer; }
+.actions a { color:var(--teal); }
+.actions button.primary { border-color:var(--teal); background:var(--teal); color:var(--white); }
+.actions button.text-danger { border-color:transparent; color:var(--danger); }
+button:disabled { opacity:.55; cursor:wait; }
+:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+.request-form, .leave-row { scroll-margin-top:100px; }
+.leave-row { padding:12px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.leave-row.highlight { background:var(--teal-soft); padding-inline:12px; border-radius:8px; box-shadow:inset 3px 0 var(--teal); }
+.row-head { display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:6px 12px; margin-bottom:4px; }
+.chip { display:inline-block; padding:2px 9px; border-radius:999px; background:var(--bg); color:var(--muted); font-size:14px; font-weight:600; }
+.chip.wait { background:var(--amber-soft); color:var(--amber); }
+.chip.ok { background:var(--teal-soft); color:var(--teal); }
+.chip.err { background:var(--danger-soft); color:var(--danger); }
+.date-line, .row-head, .preview { font-variant-numeric:tabular-nums; }
+.toast { position:fixed; z-index:1500; inset:auto 16px max(20px,env(safe-area-inset-bottom)) auto; max-width:calc(100% - 32px);
+  padding:10px 16px; border-radius:10px; background:var(--teal); color:var(--white); }
+.toast.err { background:var(--danger); }
+</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261214-2">
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>ยื่นใบลา</h1>
+  <nav class="nav" aria-label="ฝ่ายบุคคล"><a href="../dashboard.html">ภาพรวม</a><a href="#" id="btn-signout" class="crs-signout">ออกจากระบบ</a></nav>
+  <script src="../app-shell.js?v=20261215-2"></script>
+</header>
+<main class="academic-content" id="main">
+  <p class="card" id="gate" role="status">กำลังโหลดข้อมูลใบลา…</p>
+  <section class="card request-form" id="request-card" aria-labelledby="form-title" hidden tabindex="-1">
+    <h2 id="form-title">ยื่นใบลา</h2>
+    <p id="edit-note" class="warn" hidden></p>
+    <form id="request-form" novalidate>
+      <fieldset>
+        <legend>ประเภทและวันที่ลา</legend>
+        <div class="form-grid">
+          <div>
+            <label for="leave-type">ประเภทการลา *</label>
+            <select id="leave-type" required aria-describedby="type-error"></select>
+            <p class="error" id="type-error" hidden></p>
+          </div>
+          <div>
+            <label for="portion">ช่วงเวลา *</label>
+            <select id="portion">
+              <option value="full">เต็มวัน</option><option value="morning">ครึ่งเช้า</option><option value="afternoon">ครึ่งบ่าย</option>
+            </select>
+          </div>
+          <div>
+            <label for="start">วันเริ่ม *</label>
+            <input type="date" id="start" required aria-describedby="start-help start-error">
+            <p class="hint" id="start-help" hidden></p>
+            <p class="error" id="start-error" hidden></p>
+          </div>
+          <div id="end-field">
+            <label for="end">วันสิ้นสุด *</label>
+            <input type="date" id="end" required aria-describedby="end-error">
+            <p class="error" id="end-error" hidden></p>
+          </div>
+        </div>
+        <div class="preview" role="status" aria-atomic="true">
+          <p class="hint" id="days-preview" hidden></p>
+          <p class="hint" id="quota-preview" hidden></p>
+          <p class="warn" id="overlap-preview" hidden></p>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>เหตุผลและข้อมูลติดต่อ</legend>
+        <div class="field">
+          <label for="reason">เหตุผล *</label>
+          <textarea id="reason" rows="3" maxlength="500" required aria-describedby="reason-error"></textarea>
+          <p class="error" id="reason-error" hidden></p>
+        </div>
+        <div class="field-stack">
+          <label for="contact">ติดต่อระหว่างลา</label>
+          <input id="contact" type="text" maxlength="200">
+        </div>
+      </fieldset>
+      <fieldset id="attachment-field" hidden>
+        <legend>เอกสารแนบ</legend>
+        <label for="attachment" id="attachment-label">เอกสารประกอบการลา</label>
+        <input id="attachment" type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
+               aria-describedby="attachment-help attachment-existing attachment-error">
+        <p class="hint" id="attachment-help"></p>
+        <p class="hint" id="attachment-existing" hidden>มีไฟล์ของใบเดิมแล้ว เลือกไฟล์ใหม่หากต้องการแทนที่</p>
+        <p class="error" id="attachment-error" hidden></p>
+      </fieldset>
+      <div class="actions">
+        <button class="primary" id="submit" type="submit">ยื่นใบลา</button>
+        <button id="stop-edit" type="button" hidden>เลิกแก้ใบนี้</button>
+      </div>
+      <p id="progress" class="hint" role="status"></p>
+      <p class="error" id="save-error" role="alert" hidden></p>
+    </form>
+  </section>
+  <section class="card" id="history" aria-labelledby="history-title" hidden>
+    <h2 id="history-title" tabindex="-1">ใบลาของฉัน</h2>
+    <p id="list-status" class="hint" role="status"></p>
+    <div id="request-list"></div>
+  </section>
+  <div id="toast" class="toast" role="status" hidden></div>
+</main>
+</div>
+<script type="module">
+import {
+  sb, requireAuth, signOut, myStaffId, fetchAllRows, getAcademicYears,
+  bangkokNow, toDateStr, addDaysStr, thaiShortDateText, evalThaiDateStr,
+  createLeaveRequestStatsLoader, leaveRequestNumber, leaveRequestDates, leaveOverlaps,
+  LEAVE_PORTIONS, LEAVE_OPEN_STATUSES, markLeaveNotices
+} from "../supabase-client.js?v=20261215-2";
+import { html, valueOf, userError, fieldError, makeToast, uploadAndSave } from "../general-affairs/saraban-core.js?v=20261215-2";
+
+const el = id => document.getElementById(id);
+el("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
+const form = el("request-form"), type = el("leave-type"), portion = el("portion");
+const start = el("start"), end = el("end"), reason = el("reason"), contact = el("contact"), attachment = el("attachment");
+const list = el("request-list"), toast = makeToast(el("toast"));
+const attachmentTypes = { "application/pdf":"pdf", "image/jpeg":"jpg", "image/png":"png" };
+const deepId = new URLSearchParams(location.search).get("id");
+let session, staffId, types = [], rows = [], loadStats, editing = null, highlight = null;
+let busy = false, previewVersion = 0, previewTimer, lastStart = "";
+
+function setMessage(id, message, warning = false) {
+  const note = el(id);
+  note.hidden = !message;
+  note.textContent = message;
+  if (id === "quota-preview") note.className = warning ? "warn" : "hint";
+}
+
+function currentRequest() {
+  return {
+    leave_type: type.value, day_portion: portion.value,
+    start_date: start.value, end_date: portion.value === "full" ? end.value : start.value,
+    reason: reason.value.trim(), contact: contact.value.trim()
+  };
+}
+
+function validateDates(row, submitting = false) {
+  const today = toDateStr(bangkokNow());
+  const config = types.find(item => item.code === row.leave_type);
+  const advance = config?.min_advance_days;
+  const earliest = advance == null ? null : addDaysStr(today, Number(advance));
+  const badStart = !row.start_date ? (submitting ? "กรุณาเลือกวันเริ่มลา" : "")
+    : row.start_date < addDaysStr(today, -365) ? "วันที่ลาย้อนหลังเกิน 1 ปี"
+    : earliest && row.start_date < earliest ? `เลือกวันเริ่มตั้งแต่ ${thaiShortDateText(earliest)}` : "";
+  const badEnd = !row.end_date ? (submitting ? "กรุณาเลือกวันสิ้นสุด" : "")
+    : row.start_date && row.end_date < row.start_date ? "วันสิ้นสุดต้องตรงกับหรืออยู่หลังวันเริ่ม"
+    : row.start_date && row.end_date > addDaysStr(row.start_date, 365) ? "ช่วงลายาวเกิน 365 วัน" : "";
+  fieldError(start, "start-error", badStart);
+  fieldError(end, "end-error", badEnd);
+  return badStart ? start : badEnd ? end : null;
+}
+
+function updateFields() {
+  const config = types.find(row => row.code === type.value);
+  const advance = config?.min_advance_days;
+  setMessage("start-help", advance == null ? (config ? "ยื่นย้อนหลังได้" : "") :
+    (Number(advance) === 0 ? "ยื่นได้ตั้งแต่วันนี้" : `ยื่นล่วงหน้าอย่างน้อย ${advance} วัน`));
+  const halfDay = portion.value !== "full";
+  el("end-field").hidden = halfDay;
+  end.required = !halfDay;
+  const hasAttachment = config?.attach_from_days != null;
+  el("attachment-field").hidden = !hasAttachment;
+  const certificate = config?.code === "ลาป่วย";
+  el("attachment-label").textContent = certificate ? "ใบรับรองแพทย์" : "เอกสารประกอบการลา";
+  setMessage("attachment-help", hasAttachment ? `${config.code}ตั้งแต่ ${config.attach_from_days} วันทำการต้องแนบ${certificate ? "ใบรับรองแพทย์" : "เอกสาร"} · PDF, JPG หรือ PNG ไม่เกิน 10 MB` : "");
+  el("attachment-existing").hidden = !hasAttachment || !editing?.attachment_path;
+}
+
+async function workingDays(row) {
+  return Number(valueOf(await sb.rpc("leave_working_days", {
+    p_start: row.start_date, p_end: row.end_date, p_portion: row.day_portion
+  })));
+}
+
+function queuePreview() {
+  clearTimeout(previewTimer);
+  const version = ++previewVersion;
+  const row = currentRequest();
+  const invalid = validateDates(row);
+  for (const id of ["days-preview", "quota-preview", "overlap-preview"]) setMessage(id, "");
+  if (!row.leave_type || !row.start_date || !row.end_date || invalid) return;
+  setMessage("days-preview", "กำลังนับวันลา…");
+  previewTimer = setTimeout(() => void renderPreview(version, row), 180);
+}
+
+async function renderPreview(version, row) {
+  try {
+    row.leave_days = await workingDays(row);
+    if (version !== previewVersion) return;
+    setMessage("days-preview", `นับเป็นวันลา ${row.leave_days} วัน (ไม่นับวันหยุด)`);
+  } catch {
+    if (version === previewVersion) setMessage("days-preview", "นับวันลาไม่สำเร็จ ลองเปลี่ยนวันที่หรือกดยื่นอีกครั้ง");
+    return;
+  }
+  const pendingOverlap = rows.some(item => item.id !== editing?.id &&
+    LEAVE_OPEN_STATUSES.includes(item.status) && leaveOverlaps(item, row));
+  if (pendingOverlap) setMessage("overlap-preview", "ช่วงนี้ทับกับใบลาที่ยังอยู่ระหว่างดำเนินการ");
+  try {
+    const { year, stats, overlapping } = await loadStats(staffId, row);
+    if (version !== previewVersion) return;
+    const quota = stats.find(item => item.leave_type === row.leave_type);
+    if (quota?.quota != null) {
+      const result = quota.remain < 0 ? `ถ้าอนุญาตจะเกินสิทธิ์ ${-quota.remain} วัน` : `ถ้าอนุญาตจะเหลือ ${quota.remain} วัน`;
+      setMessage("quota-preview", `สิทธิ์${row.leave_type} ปีการศึกษา ${year} · ใช้ไป ${quota.used} จาก ${quota.quota} วัน · ${result}`, quota.remain < 0);
+    } else {
+      setMessage("quota-preview", `ยังไม่ได้กำหนดโควตา${row.leave_type} ปีการศึกษา ${year}`);
+    }
+    if (overlapping.length) setMessage("overlap-preview", pendingOverlap
+      ? "ช่วงนี้ทับกับวันลาที่บันทึกแล้วและใบลาที่ยังอยู่ระหว่างดำเนินการ" : "ช่วงนี้ทับกับวันลาที่บันทึกแล้ว");
+  } catch (error) {
+    if (version === previewVersion) setMessage("quota-preview", userError(error, "โหลดโควตาและวันลาที่บันทึกไว้ไม่สำเร็จ"));
+  }
+}
+
+function renderList() {
+  setMessage("list-status", rows.length ? "" : (el("request-card").hidden
+    ? "ยังไม่มีใบลาออนไลน์ของคุณ" : "ยังไม่มีใบลาออนไลน์ กรอกฟอร์มด้านบนเพื่อยื่นใบแรก"));
+  list.innerHTML = rows.map(row => {
+    const tone = row.status === "อนุญาต" ? "ok" : row.status === "ไม่อนุญาต" ? "err"
+      : LEAVE_OPEN_STATUSES.includes(row.status) ? "wait" : "";
+    const timeline = [
+      [row.submitted_at, "ยื่น"], [row.returned_at, "ส่งกลับแก้"], [row.head_at, "หัวหน้าตรวจ"],
+      [row.director_at, `ผอ. ${row.status}`], [row.cancelled_at, "ยกเลิก"]
+    ].filter(([date]) => date).map(([date, label]) => `${label} ${thaiShortDateText(evalThaiDateStr(date))}`).join(" → ");
+    return `<article class="leave-row${row.id === highlight ? " highlight" : ""}" id="leave-${html(row.id)}" tabindex="-1"
+      aria-labelledby="label-${html(row.id)}">
+      <div class="row-head"><h3 id="label-${html(row.id)}">${html(leaveRequestNumber(row))} · ${html(row.leave_type)}</h3>
+        <span class="chip ${tone}">${html(row.status)}</span></div>
+      <p class="date-line">${html(leaveRequestDates(row))} · ${LEAVE_PORTIONS[row.day_portion] || ""} · ${html(row.leave_days)} วัน</p>
+      <p class="hint">${html(timeline)}</p>
+      ${row.status === "ส่งกลับแก้" ? `<p class="warn"><strong>สิ่งที่ต้องแก้</strong> ${html(row.return_note)}</p>` : ""}
+      <div class="actions">
+        ${row.status === "ส่งกลับแก้" && !el("request-card").hidden ? '<button type="button" data-edit>แก้และยื่นใหม่</button>' : ""}
+        <a href="leave-print.html?id=${encodeURIComponent(row.id)}">พิมพ์ใบลา</a>
+        ${LEAVE_OPEN_STATUSES.includes(row.status) ? '<button type="button" class="text-danger" data-cancel>ยกเลิกใบลา</button>' : ""}
+      </div></article>`;
+  }).join("");
+}
+
+function focusRow(id) {
+  const card = el("leave-" + id);
+  if (!card) return;
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: "nearest" });
+}
+
+function setEditing(row) {
+  editing = row;
+  form.reset();
+  lastStart = row?.start_date || "";
+  type.value = row?.leave_type || types[0]?.code || "";
+  portion.value = row?.day_portion || "full";
+  start.value = lastStart;
+  end.value = row?.end_date || "";
+  reason.value = row?.reason || "";
+  contact.value = row?.contact || "";
+  el("form-title").textContent = row ? `แก้และยื่นใบลา ${leaveRequestNumber(row)}` : "ยื่นใบลา";
+  el("submit").textContent = row ? "ยื่นใบลาอีกครั้ง" : "ยื่นใบลา";
+  el("stop-edit").hidden = !row;
+  setMessage("edit-note", row ? `สิ่งที่ต้องแก้ · ${row.return_note || ""}` : "");
+  setMessage("save-error", "");
+  for (const [field, id] of [[type,"type"], [reason,"reason"], [attachment,"attachment"]]) fieldError(field, id + "-error");
+  updateFields();
+  queuePreview();
+}
+
+async function loadRows() {
+  rows = valueOf(await fetchAllRows(() => sb.from("staff_leave_requests").select(
+    "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,director_at,cancelled_at"
+  ).eq("staff_id", staffId).order("submitted_at", { ascending:false }))) || [];
+  renderList();
+}
+
+async function submit(event) {
+  event.preventDefault();
+  if (busy) return;
+  const row = currentRequest();
+  const config = types.find(item => item.code === row.leave_type);
+  const dateField = validateDates(row, true);
+  fieldError(type, "type-error", config ? "" : "กรุณาเลือกประเภทการลาที่เปิดใช้งาน");
+  fieldError(reason, "reason-error", row.reason ? "" : "กรุณากรอกเหตุผลการลา");
+  fieldError(attachment, "attachment-error");
+  setMessage("save-error", "");
+  const firstInvalid = !config ? type : dateField || (!row.reason ? reason : null);
+  if (firstInvalid) return firstInvalid.focus();
+
+  const attach = config.attach_from_days != null;
+  const file = attach ? attachment.files[0] : null;
+  const existing = attach ? editing?.attachment_path : null;
+  if (file && (!attachmentTypes[file.type] || !file.size || file.size > 10 * 1024 * 1024)) {
+    fieldError(attachment, "attachment-error", "เลือกไฟล์ PDF, JPG หรือ PNG ที่มีขนาดไม่เกิน 10 MB");
+    return attachment.focus();
+  }
+  const original = editing;
+  busy = true;
+  form.setAttribute("aria-busy", "true");
+  el("submit").disabled = el("stop-edit").disabled = true;
+  for (const fieldset of form.querySelectorAll("fieldset")) fieldset.disabled = true;
+  el("progress").textContent = "กำลังตรวจจำนวนวันลา…";
+  let focusField;
+  try {
+    row.leave_days = await workingDays(row);
+    if (row.leave_days <= 0) {
+      fieldError(start, "start-error", "ช่วงที่เลือกไม่มีวันทำงาน กรุณาเปลี่ยนวันที่");
+      focusField = start;
+      return;
+    }
+    if (attach && row.leave_days >= Number(config.attach_from_days) && !file && !existing) {
+      fieldError(attachment, "attachment-error", `กรุณาแนบ${config.code === "ลาป่วย" ? "ใบรับรองแพทย์" : "เอกสารประกอบการลา"}`);
+      focusField = attachment;
+      return;
+    }
+    const path = file ? `${staffId}/${crypto.randomUUID()}.${attachmentTypes[file.type]}` : existing || null;
+    const save = () => {
+      el("progress").textContent = file ? "ขั้น 2 จาก 2 · กำลังยื่นใบลา…" : "กำลังยื่นใบลา…";
+      return sb.rpc("leave_request_save", {
+        p_id: original?.id || null, p_leave_type: row.leave_type, p_day_portion: row.day_portion,
+        p_start: row.start_date, p_end: row.end_date, p_reason: row.reason, p_contact: row.contact || null,
+        p_attachment_path: path
+      });
+    };
+    if (file) el("progress").textContent = "ขั้น 1 จาก 2 · กำลังอัปโหลดเอกสาร…";
+    const saved = file ? await uploadAndSave(sb, "staff-leave-files", path, file, file.type, save) : valueOf(await save());
+    highlight = saved.id;
+    const submittedAt = original?.submitted_at ?? new Date().toISOString();
+    rows = [{ ...row, ...saved, submitted_at: submittedAt }, ...rows.filter(item => item.id !== saved.id)];
+    setEditing(null);
+    renderList();
+    toast(`ยื่นใบลา ${leaveRequestNumber(saved)} แล้ว · ${saved.status === "รอ ผอ." ? "รอ ผอ. อนุญาต" : "รอหัวหน้าฝ่ายบุคคลตรวจ"}`);
+    focusRow(saved.id);
+  } catch (error) {
+    setMessage("save-error", userError(error, "ยื่นใบลาไม่สำเร็จ กรุณาตรวจรายการของคุณก่อนลองอีกครั้ง"));
+  } finally {
+    busy = false;
+    form.removeAttribute("aria-busy");
+    for (const fieldset of form.querySelectorAll("fieldset")) fieldset.disabled = false;
+    el("submit").disabled = el("stop-edit").disabled = false;
+    el("progress").textContent = "";
+    focusField?.focus();
+  }
+}
+
+form.addEventListener("submit", submit);
+el("stop-edit").addEventListener("click", () => {
+  const id = editing?.id;
+  setEditing(null);
+  focusRow(id);
+});
+for (const input of [type, portion, start, end]) {
+  input.addEventListener("change", () => {
+    if (input === start) {
+      if (!end.value || end.value === lastStart) end.value = start.value;
+      lastStart = start.value;
+    }
+    if (input === type) attachment.value = "";
+    fieldError(type, "type-error");
+    fieldError(attachment, "attachment-error");
+    updateFields();
+    queuePreview();
+  });
+}
+reason.addEventListener("input", () => fieldError(reason, "reason-error"));
+attachment.addEventListener("change", () => fieldError(attachment, "attachment-error"));
+list.addEventListener("click", async event => {
+  const card = event.target.closest("article");
+  const row = rows.find(item => "leave-" + item.id === card?.id);
+  if (!row || busy) return;
+  if (event.target.closest("[data-edit]")) {
+    setEditing(row);
+    el("request-card").focus();
+  }
+  if (!event.target.closest("[data-cancel]")) return;
+  busy = true;
+  try {
+    const confirmed = await window.crsAskConfirm({
+      title: "ยกเลิกใบลา",
+      message: `ใบลา ${leaveRequestNumber(row)} จะหยุดดำเนินการและยังอยู่ในประวัติ`,
+      reasonLabel: "เหตุผลที่ยกเลิก (ไม่บังคับ)", reasonOptional: true, reasonMaxLength: 300, okLabel: "ยืนยันยกเลิกใบลา"
+    });
+    if (!confirmed) return;
+    valueOf(await sb.rpc("leave_request_cancel", { p_id: row.id, p_reason: confirmed.reason || null }));
+    row.status = "ยกเลิก";
+    row.cancelled_at = new Date().toISOString();
+    if (editing?.id === row.id) setEditing(null);
+    renderList();
+    focusRow(row.id);
+    queuePreview();
+    toast(`ยกเลิกใบลา ${leaveRequestNumber(row)} แล้ว`);
+  } catch (error) {
+    toast(userError(error, "ยกเลิกใบลาไม่สำเร็จ กรุณาโหลดหน้าใหม่"), false);
+  } finally { busy = false; }
+});
+
+async function init() {
+  session = await requireAuth();
+  if (!session) return;
+  const [id, director, available, years] = await Promise.all([
+    myStaffId(), sb.rpc("is_project_approver").then(valueOf), sb.from("leave_types").select("*").eq("active", true).order("sort_order").order("code"),
+    getAcademicYears()
+  ]);
+  staffId = id;
+  types = valueOf(available) || [];
+  loadStats = createLeaveRequestStatsLoader(years, types);
+  type.innerHTML = types.map(row => `<option value="${html(row.code)}">${html(row.code)}</option>`).join("");
+  const gate = director ? "ใบลาของผู้อำนวยการยังยื่นผ่านระบบไม่ได้" :
+    !staffId ? "บัญชีนี้ยังไม่ได้ผูกกับทะเบียนบุคลากร กรุณาติดต่อฝ่ายบุคคล" :
+    !types.length ? "ยังไม่มีประเภทการลาที่เปิดให้ยื่น กรุณาติดต่อฝ่ายบุคคล" : "";
+  setMessage("gate", gate);
+  el("request-card").hidden = !!gate;
+  if (!staffId) return;
+  el("history").hidden = false;
+  setMessage("list-status", "กำลังโหลดใบลาของฉัน…");
+  if (!gate) setEditing(null);
+  try { await loadRows(); }
+  catch { setMessage("list-status", "โหลดใบลาของฉันไม่สำเร็จ กรุณาโหลดหน้าใหม่"); return; }
+  if (deepId && rows.some(row => row.id === deepId)) {
+    highlight = deepId;
+    renderList();
+    focusRow(deepId);
+    void markLeaveNotices(session.user.id, [deepId], ["leave_returned", "leave_decided"]).catch(() => {});
+  }
+}
+init().catch(error => setMessage("gate", userError(error, "โหลดข้อมูลใบลาไม่สำเร็จ กรุณาโหลดหน้าใหม่")));
+</script>
+</body>
+</html>

@@ -79,6 +79,9 @@
   .position-row { padding:12px 0; border-bottom:1px solid var(--line); }
   .position-row:last-child { border-bottom:none; }
   .position-fields { display:grid; grid-template-columns:minmax(0,1fr) 96px; gap:10px; }
+  .leave-policy-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:10px; }
+  .leave-policy-fields .field { display:grid; align-content:start; gap:4px; }
+  [data-leave-substitute] { flex:none; }
   .position-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; }
   .position-actions .usage { color:var(--muted); font-size:13px; margin-right:auto; }
   .check-label { display:flex; align-items:center; gap:7px; margin:0; font-size:14px; }
@@ -159,7 +162,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261215-1"></script>
+    <script src="../app-shell.js?v=20261215-2"></script>
   </header>
   <main class="academic-content content-narrow">
 
@@ -356,7 +359,7 @@ import { sb, requireAuth, signOut, checkDepartment, getHrSettings, getProfile,
          applyPersonnelMenuAccess, personnelAccessDeniedHtml,
          getWorkYears, saveHrYearStart, clearHrYearStart, academicYearRange,
          getLeaveTypes, getLeaveQuotas,
-         getStaffPositions, getDutyTypes } from "../supabase-client.js?v=20261214-13";
+         getStaffPositions, getDutyTypes } from "../supabase-client.js?v=20261215-2";
 
 const session = await requireAuth();
 if (session) {
@@ -815,7 +818,7 @@ if (session) {
     try {
       leaveTypes = await getLeaveTypes(true);
       el("leave-type-list").innerHTML = leaveTypes.length
-        ? leaveTypes.map(type => `<div class="position-row${type.active ? "" : " inactive"}"
+        ? leaveTypes.map((type, index) => `<div class="position-row${type.active ? "" : " inactive"}"
               data-leave-type="${esc(type.code)}">
             <div class="position-fields">
               <div class="field">
@@ -828,6 +831,19 @@ if (session) {
                        value="${Number(type.sort_order) || 0}">
               </div>
             </div>
+            <div class="leave-policy-fields">
+              <div class="field"><label for="leave-advance-value-${index}">ยื่นล่วงหน้าอย่างน้อย (วัน)</label>
+                <input type="number" min="0" max="60" step="1" data-leave-advance id="leave-advance-value-${index}"
+                       value="${type.min_advance_days ?? ""}" aria-describedby="leave-advance-${index} leave-policy-error-${index}">
+                <span class="field-note" id="leave-advance-${index}">เว้นว่างเพื่อให้ยื่นย้อนหลังได้</span>
+              </div>
+              <div class="field"><label for="leave-attachment-value-${index}">ต้องแนบเอกสารเมื่อลาตั้งแต่ (วัน)</label>
+                <input type="number" min="0.1" max="9999.9" step="0.1" data-leave-attachment id="leave-attachment-value-${index}"
+                       value="${type.attach_from_days ?? ""}" aria-describedby="leave-attachment-${index} leave-policy-error-${index}">
+                <span class="field-note" id="leave-attachment-${index}">เว้นว่างเมื่อไม่ต้องแนบ</span>
+              </div>
+            </div>
+            <p class="banner warn" data-leave-error id="leave-policy-error-${index}" role="alert" hidden></p>
             <div class="position-actions">
               <label class="check-label">
                 <input type="checkbox" data-leave-active${type.active ? " checked" : ""}>
@@ -836,6 +852,10 @@ if (session) {
               <label class="check-label">
                 <input type="checkbox" data-leave-gap${type.counts_as_teaching_gap ? " checked" : ""}>
                 นับเป็นขาดสอน
+              </label>
+              <label class="check-label">
+                <input type="checkbox" data-leave-substitute${type.requires_substitute ? " checked" : ""}>
+                ต้องหาคนแทน (ใช้ในรอบถัดไป)
               </label>
               <span class="usage">ชื่อเดิมแก้ไม่ได้ เพื่อรักษาใบลาเก่า</span>
               <button class="ghost small" type="button" data-save-leave>บันทึก</button>
@@ -871,18 +891,54 @@ if (session) {
 
   el("leave-type-list").addEventListener("click", async event => {
     const row = event.target.closest("[data-leave-type]");
-    if (!row || !event.target.closest("[data-save-leave]")) return;
+    const button = event.target.closest("[data-save-leave]");
+    if (!row || !button || button.disabled) return;
     const sortOrder = validSortOrder(row.querySelector("[data-leave-order]").value);
     const active = row.querySelector("[data-leave-active]").checked;
     const gap = row.querySelector("[data-leave-gap]").checked;
     if (sortOrder === null) return toast("ลำดับต้องเป็นจำนวนเต็มตั้งแต่ 0 ถึง 32767", true);
-    const { error } = await sb.from("leave_types")
-      .update({ sort_order: sortOrder, active, counts_as_teaching_gap: gap })
-      .eq("code", row.dataset.leaveType);
-    if (error) return toast("บันทึกประเภทการลาไม่สำเร็จ กรุณาลองใหม่", true);
-    toast("บันทึกประเภทการลาแล้ว");
-    await loadLeaveTypes();
-    await loadQuotas();
+    const advance = row.querySelector("[data-leave-advance]");
+    const attachment = row.querySelector("[data-leave-attachment]");
+    const errorNote = row.querySelector("[data-leave-error]");
+    for (const input of [advance, attachment]) input.removeAttribute("aria-invalid");
+    errorNote.hidden = true;
+    const invalid = [advance, attachment].find(input => !input.validity.valid);
+    if (invalid) {
+      invalid.setAttribute("aria-invalid", "true");
+      errorNote.textContent = invalid === advance ? "กรอกจำนวนเต็มตั้งแต่ 0 ถึง 60 วัน หรือเว้นว่าง"
+        : "กรอกจำนวนมากกว่า 0 โดยใช้ทศนิยมได้หนึ่งตำแหน่ง หรือเว้นว่าง";
+      errorNote.hidden = false;
+      invalid.focus();
+      return;
+    }
+    const changes = {
+      sort_order: sortOrder, active, counts_as_teaching_gap: gap,
+      min_advance_days: advance.value === "" ? null : advance.valueAsNumber,
+      attach_from_days: attachment.value === "" ? null : attachment.valueAsNumber,
+      requires_substitute: row.querySelector("[data-leave-substitute]").checked
+    };
+    button.disabled = true;
+    try {
+      const { error } = await sb.from("leave_types").update(changes).eq("code", row.dataset.leaveType);
+      if (error) throw error;
+      const saved = leaveTypes.find(type => type.code === row.dataset.leaveType);
+      const orderChanged = saved.sort_order !== sortOrder;
+      Object.assign(saved, changes);
+      if (orderChanged) {
+        leaveTypes.sort((a,b) => a.sort_order - b.sort_order || a.code.localeCompare(b.code,"th"));
+        const nextCode = leaveTypes[leaveTypes.indexOf(saved) + 1]?.code;
+        const nextRow = [...row.parentElement.children].find(item => item.dataset.leaveType === nextCode);
+        row.parentElement.insertBefore(row, nextRow || null);
+        el("new-type-order").value = String(Math.min(32767, leaveTypes.at(-1).sort_order + 10));
+      }
+      row.classList.toggle("inactive", !active);
+      toast("บันทึกประเภทการลาแล้ว");
+      await loadQuotas();
+    } catch {
+      toast("บันทึกประเภทการลาไม่สำเร็จ กรุณาลองใหม่", true);
+    } finally {
+      button.disabled = false;
+    }
   });
 
   // ---------- ตำแหน่งบุคลากร ----------
