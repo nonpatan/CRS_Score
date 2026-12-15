@@ -1153,7 +1153,7 @@ function syncFinanceKpiTones() {
     }
     applyRestrictedMenuAccess(false, visible, nav);
     if (approval) {
-      const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261214-7", appRootUrl).href);
+      const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261215-1", appRootUrl).href);
       approval.hidden = !(await getPurchaseAccess(roles)).view;
     }
   })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์ที่ตรวจไม่ได้เป็นซ่อน */ });

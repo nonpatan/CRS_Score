@@ -73,7 +73,28 @@
   .queue-entry { padding:12px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
   .queue-entry h3, .queue-entry .meta { margin-bottom:4px; }
   .queue-entry .actions { margin-bottom:4px; }
-  .shopping-list { padding-inline-start:22px; }
+  .shopping-summary { font-weight:700; font-variant-numeric:tabular-nums; }
+  .shopping-list { list-style:none; padding:0; margin:0; }
+  .shopping-row {
+    display:grid; grid-template-columns:56px minmax(0,1fr) auto; align-items:start; gap:12px;
+    padding:12px 0; border-top:1px solid var(--line);
+  }
+  .shopping-quantity {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    min-height:56px; padding:4px; border-radius:10px; color:var(--teal); background:var(--teal-soft);
+    font-size:13px; line-height:1.35; text-align:center; overflow-wrap:anywhere;
+  }
+  .shopping-quantity strong { font-size:20px; font-variant-numeric:tabular-nums; }
+  .shopping-name { display:block; font-size:16px; overflow-wrap:anywhere; }
+  .shopping-info { min-width:0; }
+  .shopping-info .due { margin:2px 0 0; }
+  .shopping-info .chip { display:inline-block; min-height:0; }
+  .shopping-price { text-align:right; font-variant-numeric:tabular-nums; }
+  @media (width < 480px) {
+    .shopping-row { grid-template-columns:56px minmax(0,1fr); row-gap:4px; }
+    .shopping-quantity { grid-row:span 2; }
+    .shopping-price { grid-column:2; text-align:left; }
+  }
   .history-row { display:flex; width:100%; justify-content:flex-start; flex-wrap:wrap; gap:8px; text-align:left; }
   .history-row .purpose { font-weight:400; min-width:0; overflow-wrap:anywhere; }
   .history-row + .history-row { margin-top:8px; }
@@ -89,7 +110,7 @@
   <h1>อนุมัติและจัดซื้อ</h1>
   <p>พิจารณาใบขอซื้อของครู และบันทึกยอดที่จ่ายพร้อมใบเสร็จ</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="purchase-request.html">ขอซื้อของ</a></div>
-  <script src="../app-shell.js?v=20261214-14"></script>
+  <script src="../app-shell.js?v=20261215-1"></script>
 </header>
 <main class="academic-content">
   <p id="gate" class="card" role="status">กำลังตรวจสิทธิ์…</p>
@@ -161,10 +182,10 @@ import {
   getAcademicYears, academicYearOf, academicYearRange, addDaysStr, bangkokNow, toDateStr, formatMoney
 } from "../supabase-client.js?v=20261214-13";
 import {
-  PURCHASE_BUCKET, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemText, itemsMarkup,
-  loadDetails, neededMarkup, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel, statusChip, valueOf
-} from "./purchase-core.js?v=20261214-7";
-import { entryLabel } from "./acc-core.js?v=20261214-14";
+  PURCHASE_BUCKET, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemsEstimate, itemsMarkup,
+  loadDetails, neededMarkup, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel, statusChip, unitLabel, valueOf
+} from "./purchase-core.js?v=20261215-1";
+import { entryLabel } from "./acc-core.js?v=20261215-1";
 
 const session = await requireAuth();
 if (session) {
@@ -250,15 +271,47 @@ if (session) {
     </article>`;
   }
 
+  function shoppingMarkup(rows) {
+    const shopping = rows.flatMap(request => queueItems.get(request.id).map(item => ({ request, item })));
+    if (!shopping.length) return '<p class="empty">ยังไม่มีรายการของ</p>';
+    shopping.sort((a, b) => Number(!a.request.needed_by) - Number(!b.request.needed_by) ||
+      (a.request.needed_by || "").localeCompare(b.request.needed_by || "") ||
+      a.request.req_year - b.request.req_year || a.request.req_no - b.request.req_no || a.item.sort_no - b.item.sort_no);
+
+    const requests = new Set(shopping.map(({ request }) => request.id)).size;
+    const { total, missing } = itemsEstimate(shopping.map(({ item }) => item));
+    const summary = [`ต้องซื้อ ${shopping.length} รายการ จาก ${requests} ใบ`];
+    if (missing < shopping.length) summary.push(`ประมาณ ${formatMoney(total)}`);
+    if (missing) summary.push(`ไม่ระบุราคา ${missing} รายการ`);
+
+    return `<p class="shopping-summary meta">${summary.join(" · ")}</p>
+      <ul class="shopping-list" role="list">${shopping.map(({ request, item }) => {
+        const qty = Number(item.qty);
+        const unit = esc(unitLabel(item.unit));
+        const estimate = itemsEstimate([item]);
+        const price = estimate.missing ? '<div class="meta">ไม่ระบุราคา</div>'
+          : `<strong>≈ ${formatMoney(estimate.total)}</strong>${qty > 1
+            ? `<div class="meta">(${formatMoney(item.est_price).replace(/ บาท$/, "")} / ${unit})</div>` : ""}`;
+        return `<li class="shopping-row">
+          <div class="shopping-quantity" role="group" aria-label="จำนวน ${qty} ${unit}">
+            <strong aria-hidden="true">${qty}</strong><span aria-hidden="true">${unit}</span>
+          </div>
+          <div class="shopping-info">
+            <strong class="shopping-name">${esc(item.description)}</strong>
+            <div class="meta">${esc(reqLabel(request))} · ${esc(request.requester_name)}</div>
+            ${neededMarkup(request, today)}
+          </div>
+          <div class="shopping-price">${price}</div>
+        </li>`;
+      }).join("")}</ul>`;
+  }
+
   function renderQueues() {
     const rows = queues[activeTab];
     if (!rows.length) {
       queueList.innerHTML = `<p class="empty">${activeTab === "buy" ? "ไม่มีใบรอซื้อ" : "ไม่มีใบรออนุมัติ"}</p>`;
     } else if (activeTab === "buy" && buyView === "items") {
-      const shopping = rows.flatMap(row => queueItems.get(row.id).map(item =>
-        `<li class="queue-entry"><strong>${esc(itemText(item))}</strong>
-          <div class="meta">${reqLabel(row)} · ${esc(row.requester_name)}</div></li>`));
-      queueList.innerHTML = `<ul class="shopping-list queue-grid">${shopping.join("")}</ul>`;
+      queueList.innerHTML = shoppingMarkup(rows);
     } else {
       queueList.innerHTML = `<div class="queue-grid">${rows.map(queueCard).join("")}</div>`;
     }

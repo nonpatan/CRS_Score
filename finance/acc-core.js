@@ -2,7 +2,7 @@ import {
   sb, requireAuth, signOut, applyRestrictedMenuAccess, financeVisibleHrefs, financePageAccess,
   getFinanceRoles, financeAdminRoleHint, applyFinanceReadOnly, fetchAllRows, addDaysStr
 } from "../supabase-client.js?v=20261214-13";
-import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261214-7";
+import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261215-1";
 
 export { esc, valueOf };
 export const ACCOUNT_TYPES = ["สินทรัพย์", "หนี้สิน", "ส่วนของเจ้าของ", "รายได้", "ค่าใช้จ่าย"];

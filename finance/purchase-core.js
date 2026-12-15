@@ -99,9 +99,18 @@ export function neededMarkup(request, today) {
   return `<p class="due meta">ต้องการภายใน ${esc(thaiShortDateText(request.needed_by))}${chip}</p>`;
 }
 
+export function hasUnitLetters(unit) {
+  return /\p{L}/u.test(unit ?? "");
+}
+
+export function unitLabel(unit) {
+  return hasUnitLetters(unit) ? unit.trim() : "หน่วย";
+}
+
 export function itemText(item) {
-  const price = item.est_price == null ? "" : ` · ประมาณ ${formatMoney(item.est_price)} / ${item.unit}`;
-  return `${item.description} × ${Number(item.qty)} ${item.unit}${price}`;
+  const unit = unitLabel(item.unit);
+  const price = item.est_price == null ? "" : ` · ประมาณ ${formatMoney(item.est_price)} / ${unit}`;
+  return `${item.description} × ${Number(item.qty)} ${unit}${price}`;
 }
 
 export function itemsMarkup(items) {

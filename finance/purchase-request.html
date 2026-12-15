@@ -73,12 +73,16 @@
   .item-editor { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:end; margin:0 0 10px; padding:10px; border:1px solid var(--line); border-radius:8px; }
   .item-editor label { margin:0; }
   .item-editor input { display:block; margin-top:4px; }
+  .item-editor:has(.item-unit-error:not([hidden])) > label { align-self:start; }
+  .item-unit input[aria-invalid="true"] { border-color:var(--danger) !important; }
+  .item-unit-error { display:block; margin-top:4px; color:var(--danger); font-size:13px; font-weight:400; }
   .item-description { grid-column:1/-1; }
   .edit-actions { border-top:1px solid var(--line); padding-top:14px; }
   .delete-area { margin-top:24px; }
   @media (min-width:768px) {
     .item-editor { grid-template-columns:minmax(0,2fr) minmax(0,.75fr) minmax(0,1fr) minmax(0,1.4fr) auto; }
     .item-description { grid-column:auto; }
+    .item-editor:has(.item-unit-error:not([hidden])) > button { align-self:start; margin-top:calc(1lh + 6px); }
   }
   @media (min-width:1600px) { .request-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
@@ -90,7 +94,7 @@
   <h1>ขอซื้อของ</h1>
   <p>แจ้งผู้จัดการว่าต้องการของอะไร แล้วติดตามการจัดซื้อ</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="purchase-request.html" aria-current="page">ขอซื้อของ</a></div>
-  <script src="../app-shell.js?v=20261214-14"></script>
+  <script src="../app-shell.js?v=20261215-1"></script>
 </header>
 <main class="academic-content">
   <p id="gate" class="card" role="status">กำลังตรวจสิทธิ์…</p>
@@ -144,9 +148,9 @@ import {
   sb, requireAuth, myStaffId, fetchAllRows, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, signOut, bangkokNow, toDateStr
 } from "../supabase-client.js?v=20261214-13";
 import {
-  UUID, bindReceipts, detailsMarkup, esc, loadDetails,
+  UUID, bindReceipts, detailsMarkup, esc, hasUnitLetters, loadDetails,
   neededMarkup, purchaseError, reqLabel, statusChip, timelineMarkup, valueOf
-} from "./purchase-core.js?v=20261214-7";
+} from "./purchase-core.js?v=20261215-1";
 
 const session = await requireAuth();
 if (session) {
@@ -225,7 +229,10 @@ if (session) {
     row.innerHTML = `
       <label class="item-description" for="${id}-description">ชื่อของ <span aria-hidden="true">*</span><input id="${id}-description" type="text" name="description" value="${esc(item.description)}" maxlength="300" required></label>
       <label for="${id}-qty">จำนวน <span aria-hidden="true">*</span><input id="${id}-qty" type="number" name="qty" value="${item.qty ?? 1}" min="0.01" max="99999999.99" step="0.01" required></label>
-      <label for="${id}-unit">หน่วย <span aria-hidden="true">*</span><input id="${id}-unit" type="text" list="purchase-units" name="unit" value="${esc(item.unit)}" maxlength="30" required></label>
+      <div class="item-unit">
+        <label for="${id}-unit">หน่วย <span aria-hidden="true">*</span><input id="${id}-unit" type="text" list="purchase-units" name="unit" value="${esc(item.unit)}" maxlength="30" required></label>
+        <span id="${id}-unit-error" class="item-unit-error" hidden>ใส่หน่วยเป็นคำ เช่น ชิ้น ขวด กล่อง</span>
+      </div>
       <label for="${id}-price">ราคาต่อหน่วย<input id="${id}-price" type="number" name="est_price" value="${item.est_price ?? ""}" min="0" max="9999999999.99" step="0.01" aria-describedby="price-hint"></label>
       <button type="button" class="danger">ลบแถว</button>`;
     row.querySelector("button").onclick = () => {
@@ -350,11 +357,26 @@ if (session) {
     }
   }
 
+  function validateUnit(input) {
+    const valid = hasUnitLetters(input.value);
+    const error = el(input.id + "-error");
+    error.hidden = valid;
+    input.setCustomValidity(valid ? "" : error.textContent);
+    if (valid) {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    } else {
+      input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", error.id);
+    }
+  }
+
   async function save(event) {
     event.preventDefault();
     if (busy) return;
     for (const input of form.querySelectorAll('textarea[required], input[type="text"][required]')) {
-      input.setCustomValidity(input.value.trim() ? "" : "กรุณากรอกข้อมูลในช่องนี้");
+      if (input.name === "unit") validateUnit(input);
+      else input.setCustomValidity(input.value.trim() ? "" : "กรุณากรอกข้อมูลในช่องนี้");
     }
     if (!form.reportValidity()) return;
     const send = event.submitter?.id === "send-request";
@@ -469,7 +491,13 @@ if (session) {
   };
   reload.onclick = () => followRoute();
   el("add-item").onclick = () => { addItem({}, true); dirty = true; };
-  form.addEventListener("input", event => { event.target.setCustomValidity?.(""); dirty = true; });
+  form.addEventListener("input", ({ target }) => {
+    target.setCustomValidity?.("");
+    if (target.name === "unit" && target.hasAttribute("aria-invalid") && hasUnitLetters(target.value)) validateUnit(target);
+    dirty = true;
+  });
+  form.addEventListener("focusout", ({ target }) => { if (target.name === "unit") validateUnit(target); });
+  form.addEventListener("invalid", ({ target }) => { if (target.name === "unit") validateUnit(target); }, true);
   form.addEventListener("submit", save);
   window.addEventListener("popstate", () => { if (staffId && !busy) void followRoute(false); });
   window.addEventListener("beforeunload", event => { if (dirty && !busy) event.preventDefault(); });
