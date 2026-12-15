@@ -184,15 +184,20 @@ summary { cursor:pointer; align-content:center; }
             </section>
           </div>
           <section class="card doc" id="placement" aria-labelledby="placement-heading">
-            <h2 id="placement-heading">ที่วางเกษียนของ ผอ.</h2>
-            <p class="hint" id="placement-help">แตะที่ว่างบนหน้าหนังสือ หรือใช้ปุ่มขยับทีละ 2% มุมบนขวาของหน้าแรกเป็นที่วางตรารับ</p>
-            <div class="actions" id="nudge" role="group" aria-label="ขยับกรอบเกษียน" aria-describedby="placement-help" hidden>
+            <h2 id="placement-heading">ตำแหน่งตรารับและกรอบเกษียน</h2>
+            <p class="hint" id="placement-help">เลือกกรอบแล้วแตะที่ว่างบนหนังสือ หรือใช้ปุ่มขยับทีละ 2% ตรารับอยู่หน้าแรก</p>
+            <div class="actions" id="placement-targets" role="group" aria-label="เลือกกรอบที่จะวาง" hidden>
+              <button type="button" data-target="order" aria-pressed="true">กรอบเกษียน ผอ.</button>
+              <button type="button" data-target="receive" aria-pressed="false">ตรารับ</button>
+              <button type="button" id="reset-receive" class="ghost" hidden>ตรารับกลับมุมขวาบน</button>
+            </div>
+            <div class="actions" id="nudge" role="group" aria-label="ขยับกรอบที่เลือก" aria-describedby="placement-help" hidden>
               <button type="button" data-x="0" data-y="-0.02">↑ ขึ้น</button>
               <button type="button" data-x="0" data-y="0.02">↓ ลง</button>
               <button type="button" data-x="-0.02" data-y="0">← ซ้าย</button>
               <button type="button" data-x="0.02" data-y="0">ขวา →</button>
             </div>
-            <p id="placement-status" class="hint" role="status"></p>
+            <p id="placement-status" class="hint" role="status" aria-atomic="true"></p>
             <div class="pdf-controls" data-pdf-pages hidden>
   <button class="ghost" type="button" data-pdf-prev>หน้าก่อน</button>
   <label for="pdf-page">หน้า</label><input id="pdf-page" type="number" min="1" value="1" inputmode="numeric" data-pdf-page>
@@ -253,8 +258,8 @@ summary { cursor:pointer; align-content:center; }
 <script type="module">
 import { sb, requireAuth, signOut, applyRestrictedMenuAccess, fetchAllRows } from "../supabase-client.js?v=20261214-13";
 import { FILES, MAX_FILE, UUID, attachmentType, drawReceiveStamp, fieldError, fileBytes, getRoles, html,
-  incomingPath, makeToast, closePdf, openPdf, pdfViewer, regLabel, schoolName, sha256Hex, stampPlacement,
-  thaiDateTime, addReceiptAttachments, receiptAttachmentList, receiptAttachmentPicker, uploadReceiptFiles, userError, valueOf, viewHref, wireCancel } from "./saraban-core.js?v=20261215-1";
+  incomingPath, makeToast, closePdf, openPdf, pdfViewer, receiveBox, receivePlacement, regLabel, schoolName, sha256Hex, stampPlacement, stampPositionText,
+  thaiDateTime, addReceiptAttachments, receiptAttachmentList, receiptAttachmentPicker, uploadReceiptFiles, userError, valueOf, viewHref, wireCancel } from "./saraban-core.js?v=20261215-2";
 
 const session = await requireAuth();
 if (session) {
@@ -293,6 +298,10 @@ if (session) {
     let speed = "ปกติ";
     let editing = null, documentPdf = null, source = null, digest = null;
     let stamp = { page:1, ...stampPlacement(1, .06, .70) };
+    let receive = { receive_x:null, receive_y:null };
+    let target = "order";
+    const targets = el("placement-targets");
+    const resetReceive = el("reset-receive");
     let reading = 0;
     let busy = false;
     let rows = [];
@@ -453,38 +462,80 @@ if (session) {
       if (documentPdf) void closePdf(documentPdf).catch(() => {});
       documentPdf = null;
       source = digest = null;
-      el("nudge").hidden = true;
+      targets.hidden = el("nudge").hidden = true;
+      setTarget("order");
       el("placement-status").textContent = "";
     }
-    function place(x, y, page = viewer.page) {
-      stamp = { page, ...stampPlacement(page, x, y) };
-      el("placement-status").textContent = [
-        stamp.message, `วางบนหน้า ${page} · จากซ้าย ${Math.round(stamp.x * 100)}% · จากบน ${Math.round(stamp.y * 100)}%`
+    function announcePosition(message = "") {
+      resetReceive.hidden = receive.receive_x == null;
+      el("placement-status").textContent = [message,
+        stampPositionText("ตรารับ", 1, receiveBox(receive)),
+        stampPositionText("กรอบเกษียน", stamp.page, stamp)
       ].filter(Boolean).join(" · ");
+    }
+    function setTarget(next) {
+      target = next;
+      for (const button of targets.querySelectorAll("[data-target]"))
+        button.setAttribute("aria-pressed", String(button.dataset.target === target));
+    }
+    function place(x, y, page = viewer.page) {
+      if (target === "receive") {
+        if (page !== 1) { void viewer.show(1); return; }
+        const box = receivePlacement(x, y, stamp);
+        receive = { receive_x:box.x, receive_y:box.y };
+        announcePosition(box.message);
+      } else {
+        stamp = { page, ...stampPlacement(page, x, y, receive) };
+        announcePosition(stamp.message);
+      }
       void viewer.refresh().catch(() => {});
     }
     function showDocument(pdf) {
       documentPdf = pdf;
-      el("nudge").hidden = false;
+      targets.hidden = el("nudge").hidden = false;
+      announcePosition();
       return viewer.set(pdf, stamp.page, async (size, page) => {
         const marker = document.createElement("div");
         marker.className = "placement-marker";
-        marker.textContent = "ที่วางเกษียน ผอ.";
+        marker.textContent = "พื้นที่สูงสุดของกรอบเกษียน ผอ.";
         return [
-          page === 1 ? await drawReceiveStamp(size, { ...editing, schoolName:school }) : null,
-          { canvas:marker, box:stamp }
+          page === 1 ? await drawReceiveStamp(size, { ...editing, ...receive, schoolName:school }) : null,
+          page === stamp.page ? { canvas:marker, box:stamp } : null
         ];
       });
     }
-    viewer.onPage(page => place(stamp.x, stamp.y, page));
+    targets.addEventListener("click", event => {
+      const button = event.target.closest("[data-target]");
+      if (!button || busy) return;
+      setTarget(button.dataset.target);
+      if (target === "receive" && viewer.page !== 1) void viewer.show(1);
+    });
+    resetReceive.addEventListener("click", () => {
+      receive = { receive_x:null, receive_y:null };
+      stamp = { page:stamp.page, ...stampPlacement(stamp.page, stamp.x, stamp.y, receive) };
+      targets.querySelector('[data-target="receive"]').focus();
+      announcePosition(stamp.message);
+      if (viewer.page !== 1) {
+        setTarget("receive");
+        void viewer.show(1);
+      } else void viewer.refresh().catch(() => {});
+    });
+    viewer.onPage(page => {
+      if (target === "order" && page !== stamp.page) place(stamp.x, stamp.y, page);
+      else if (target === "receive") announcePosition(page === 1
+        ? "วางตรารับบนหน้าแรก" : "ตรารับวางได้เฉพาะหน้าแรก");
+    });
     viewer.paper.addEventListener("click", event => {
-      if (busy || !documentPdf) return;
-      const box = viewer.paper.getBoundingClientRect();
+      if (busy || !viewer.ready) return;
+      const box = viewer.paper.querySelector(".pdf-overlays").getBoundingClientRect();
       place((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
     });
     el("nudge").addEventListener("click", event => {
       const button = event.target.closest("[data-x]");
-      if (button && documentPdf && !busy) place(stamp.x + Number(button.dataset.x), stamp.y + Number(button.dataset.y));
+      if (button && viewer.ready && !busy) {
+        const box = target === "receive" ? receiveBox(receive) : stamp;
+        place(box.x + Number(button.dataset.x), box.y + Number(button.dataset.y));
+      }
     });
     function resetForm() {
       ++reading;
@@ -495,6 +546,7 @@ if (session) {
       addButton.hidden = addError.hidden = true;
       addStatus.textContent = "";
       clearPdf();
+      receive = { receive_x:null, receive_y:null };
       stamp = { page:1, ...stampPlacement(1, .06, .70) };
       try { el("from_text").value = localStorage.getItem(fromKey) || "สำนักงานการศึกษาเอกชนจังหวัด"; }
       catch { el("from_text").value = "สำนักงานการศึกษาเอกชนจังหวัด"; }
@@ -541,6 +593,7 @@ if (session) {
         }
         source = file;
         digest = sha;
+        receive = { receive_x:null, receive_y:null };
         stamp = { page:1, ...stampPlacement(1, .06, .70) };
         await showDocument(pdf);
         if (current !== reading) return false;
@@ -569,14 +622,15 @@ if (session) {
       addError.hidden = true;
       void attachmentList.load(row.id);
       clearPdf("กำลังโหลดต้นฉบับ…");
-      stamp = { page:row.stamp_page, ...stampPlacement(row.stamp_page, row.stamp_x, row.stamp_y) };
+      receive = { receive_x:row.receive_x ?? null, receive_y:row.receive_y ?? null };
+      stamp = { page:row.stamp_page, ...stampPlacement(row.stamp_page, row.stamp_x, row.stamp_y, receive) };
       for (const key of editable.filter(key => key !== "speed")) el(key).value = row[key] ?? "";
       selectSpeed(row.speed);
       el("defect").open = Boolean(row.defect_note);
       el("file-pick").hidden = true;
       el("exit-edit").hidden = false;
       el("file-detail").textContent = `แก้ไขเลขรับ ${regLabel(row)} · ต้นฉบับ ${row.file_pages} หน้า`;
-      progress.textContent = "แก้รายละเอียดและตำแหน่งเกษียนได้ระหว่างรอ ผอ. สั่งการ";
+      progress.textContent = "แก้รายละเอียดและตำแหน่งตราได้ระหว่างรอ ผอ. สั่งการ";
       save.textContent = saveLabel();
       save.disabled = true;
       fieldError(fileInput, "file-error");
@@ -607,7 +661,7 @@ if (session) {
         fileInput.focus();
         return;
       }
-      const payload = { stamp_page:stamp.page, stamp_x:stamp.x, stamp_y:stamp.y };
+      const payload = { ...receive, stamp_page:stamp.page, stamp_x:stamp.x, stamp_y:stamp.y };
       for (const key of editable) payload[key] = key === "speed" ? speed : el(key).value.trim() || null;
       busy = fields.disabled = true;
       let message;
@@ -630,7 +684,8 @@ if (session) {
             p_file_path:path, p_file_sha256:digest, p_file_pages:documentPdf.numPages,
             p_doc_no:payload.doc_no, p_doc_date:payload.doc_date, p_from:payload.from_text, p_to:payload.to_text,
             p_subject:payload.subject, p_speed:payload.speed, p_due_date:payload.due_date, p_defect_note:payload.defect_note,
-            p_remark:payload.remark, p_stamp_page:payload.stamp_page, p_stamp_x:payload.stamp_x, p_stamp_y:payload.stamp_y
+            p_remark:payload.remark, p_stamp_page:payload.stamp_page, p_stamp_x:payload.stamp_x, p_stamp_y:payload.stamp_y,
+            p_receive_x:payload.receive_x, p_receive_y:payload.receive_y
           };
           const [result] = await uploadReceiptFiles(sb, {
             main:{ path, file:source }, files,
@@ -669,7 +724,7 @@ if (session) {
         el("waiting-status").textContent = rows.length ? `รอสั่งการ ${rows.length} ฉบับ` : "ไม่มีหนังสือรอสั่งการ";
         queue.innerHTML = rows.map(row => `<article class="entry">
           <p class="meta">รับ ${regLabel(row)} · ${thaiDateTime(row.received_at)} · ${html(row.speed)}</p>
-          <a class="action" href="${viewHref(row.id)}">${html(row.subject)}</a>
+          <a class="action" href="${viewHref(row.id, "receive")}">${html(row.subject)}</a>
           <div class="actions"><button type="button" class="ghost" data-edit="${row.id}">แก้ไข</button>
             <button type="button" class="danger" data-cancel="${row.id}">ยกเลิก</button></div></article>`).join("");
       } catch {

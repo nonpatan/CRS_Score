@@ -95,6 +95,8 @@ dialog h2 + p { margin:8px 0 14px; }
 .details { display:grid; grid-template-columns:minmax(86px,auto) minmax(0,1fr); gap:6px 12px; margin:8px 0; }
 .details dt { color:var(--muted); }
 .details dd { margin:0; white-space:pre-wrap; }
+#back-link { margin-bottom:8px; }
+@media print { #back-link { display:none !important; } }
 #clerk-actions { margin-top:14px; }
 #my-assignment #report-form { margin-top:12px; }
 #my-assignment h3 { margin-bottom:8px; }
@@ -121,6 +123,7 @@ dialog h2 + p { margin:8px 0 14px; }
     <script src="../app-shell.js?v=20261214-14"></script>
   </header>
   <main id="main" class="academic-content saraban-main">
+    <a class="action ghost no-print" id="back-link" href="../dashboard.html">← ภาพรวม</a>
     <p id="gate" class="card" role="status">กำลังตรวจสิทธิ์…</p>
     <div class="split" id="document-content" hidden>
       <div class="stack">
@@ -223,17 +226,41 @@ dialog h2 + p { margin:8px 0 14px; }
 </div>
 <script type="module">
 import { sb, requireAuth, signOut, getProfile, applyRestrictedMenuAccess, fetchAllRows } from "../supabase-client.js?v=20261214-13";
-import { FILES, SIGNATURES, MAX_FILE, UUID, assignmentText, attachmentType, buildStampedPdf, decodeImage,
+import { FILES, SIGNATURES, MAX_FILE, UUID, VIEW_SOURCES, assignmentText, attachmentType, buildStampedPdf, decodeImage,
   drawOrderStamp, drawReceiveStamp, dueState, dueText, fieldError, fileBytes, getRoles, html, makeToast,
   openFileTab, closePdf, openPdf, pdfViewer, regLabel, reportPath, schoolName, statusText,
-  thaiDate, thaiDateTime, todayInBangkok, addReceiptAttachments, receiptAttachmentList, receiptAttachmentPicker, uploadAndSave, userError, valueOf, wireCancel } from "./saraban-core.js?v=20261215-1";
+  thaiDate, thaiDateTime, todayInBangkok, addReceiptAttachments, receiptAttachmentList, receiptAttachmentPicker, uploadAndSave, userError, valueOf, wireCancel } from "./saraban-core.js?v=20261215-2";
 
 const session = await requireAuth();
 if (session) {
   const el = id => document.getElementById(id);
   const gate = el("gate");
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); void signOut(); });
-  const id = new URLSearchParams(location.search).get("id")?.toLowerCase();
+  const params = new URLSearchParams(location.search);
+  const id = params.get("id")?.toLowerCase();
+  const from = params.get("from");
+  const back = el("back-link");
+  const returnLinks = {
+    order:[`saraban-order.html?id=${encodeURIComponent(id || "")}`, "← กลับหนังสือรอสั่งการ"],
+    register:["saraban-register.html", "← กลับทะเบียนหนังสือรับ"],
+    receive:["saraban-receive.html", "← กลับลงรับหนังสือ"],
+    mywork:["../personnel/my-work.html#saraban", "← กลับงานของฉัน"]
+  };
+  const destination = VIEW_SOURCES.includes(from) ? returnLinks[from] : null;
+  const referrer = document.referrer ? new URL(document.referrer) : null;
+  const sameOrigin = referrer?.origin === location.origin;
+  if (destination) [back.href, back.textContent] = destination;
+  else if (sameOrigin) {
+    back.href = referrer.href;
+    back.textContent = "← กลับ";
+  }
+  if (sameOrigin && referrer.pathname === new URL(back.href).pathname) {
+    back.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || history.length <= 1) return;
+      event.preventDefault();
+      history.back();
+    });
+  }
   const missing = "ไม่พบหนังสือนี้ หรือคุณไม่มีสิทธิ์เปิด";
   try {
     const { isClerk, isDirector } = await getRoles(sb);

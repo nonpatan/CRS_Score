@@ -97,6 +97,10 @@ dialog h2 + p { margin:8px 0 14px; }
 #selected-people { margin:8px 0; }
 #selected-people:empty { display:none; }
 #order-doc .pdf-controls { margin-top:8px; }
+#preview-details { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin:8px 0; }
+#preview-details dt { color:var(--muted); }
+#preview-details dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.pdf-paper.placing { cursor:crosshair; }
 #queue-list button[aria-current=true] { border-color:var(--teal); }
 @media (min-width:768px) { .signature-row { grid-template-columns:minmax(0,1fr) minmax(230px,1fr); } }
 @media (min-width:1024px) and (min-height:820px) {
@@ -142,6 +146,9 @@ dialog h2 + p { margin:8px 0 14px; }
         <section class="card" id="waiting-card" aria-labelledby="waiting-heading">
           <h2 id="waiting-heading">รอสั่งการ</h2>
           <p class="hint" id="queue-status" role="status">กำลังโหลด…</p>
+          <p class="hint" id="queue-live" role="status" aria-atomic="true"></p>
+          <p id="order-stale" class="warn" role="status" hidden>หนังสือนี้สั่งการหรือยกเลิกจากที่อื่นแล้ว</p>
+          <button class="ghost" id="next-receipt" type="button" hidden>ไปฉบับถัดไป</button>
           <button class="ghost" id="queue-retry" type="button" hidden>ลองโหลดอีกครั้ง</button>
           <div id="queue-list"></div>
         </section>
@@ -190,6 +197,7 @@ dialog h2 + p { margin:8px 0 14px; }
         <h2 id="doc-heading" tabindex="-1">หนังสือและตัวอย่างเกษียน</h2>
         <p class="hint" id="live-preview-hint" hidden>กรอบเกษียนเปลี่ยนตามข้อความและผู้รับผิดชอบที่เลือก</p>
         <p id="preview-subject"></p>
+        <dl id="preview-details" hidden></dl>
         <div class="actions" id="preview-actions">
           <a class="action" id="detail-link" href="saraban-view.html">ดูรายละเอียด</a>
           <button class="ghost" id="stamp-page" type="button" hidden>ไปหน้าที่วางเกษียน</button>
@@ -202,6 +210,19 @@ dialog h2 + p { margin:8px 0 14px; }
 </div>
 <div class="pdf-paper" role="img" aria-label="ตัวอย่างหน้าหนังสือและตำแหน่งตรา" hidden><div class="pdf-overlays" aria-hidden="true"></div></div>
 <p class="hint pdf-status" data-pdf-status role="status"></p>
+        <div id="move-order" hidden>
+          <div class="actions">
+            <button type="button" id="toggle-placement" aria-pressed="false" aria-controls="order-nudge">ขยับกรอบเกษียน</button>
+            <button type="button" id="reset-placement" class="ghost" hidden>กลับตำแหน่งที่ธุรการวาง</button>
+          </div>
+          <div class="actions" id="order-nudge" role="group" aria-label="ขยับกรอบเกษียนทีละ 2%" hidden>
+            <button type="button" data-x="0" data-y="-0.02">↑ ขึ้น</button>
+            <button type="button" data-x="0" data-y="0.02">↓ ลง</button>
+            <button type="button" data-x="-0.02" data-y="0">← ซ้าย</button>
+            <button type="button" data-x="0.02" data-y="0">ขวา →</button>
+          </div>
+          <p class="hint" id="order-placement-status" role="status" aria-atomic="true"></p>
+        </div>
         <div id="receipt-attachments"></div>
       </section>
     </div>
@@ -218,7 +239,7 @@ import { sb, requireAuth, signOut, applyRestrictedMenuAccess, fetchAllRows, list
 import { FILES, SIGNATURES, MAX_SIGNATURE, SPEEDS, attachmentType, decodeImage, drawOrderStamp,
   drawReceiveStamp, dueState, dueText, fieldError, fileBytes, getRoles, html, makeToast, offsetDay,
   closePdf, openPdf, pdfViewer, regLabel, schoolName, signaturePath, signaturePng, thaiDate, thaiDateTime,
-  thaiTime, todayInBangkok, uploadAndSave, userError, valueOf, viewHref, dayBoundary, receiptAttachmentList } from "./saraban-core.js?v=20261215-1";
+  thaiTime, todayInBangkok, uploadAndSave, userError, valueOf, viewHref, dayBoundary, receiptAttachmentList, stampPositionText } from "./saraban-core.js?v=20261215-2";
 
 const session = await requireAuth();
 if (session) {
@@ -255,10 +276,19 @@ if (session) {
     let kind = "know", chosen = [];
     let selecting = 0;
     let saving = false, savingSignature = false;
+    let stale = false, staleIndex = 0;
     let attachmentsReady = false;
+    let placing = false, moved = null, painted = null;
+    const moveOrder = el("move-order");
+    const togglePlacement = el("toggle-placement");
+    const resetPlacement = el("reset-placement");
+    const placementStatus = el("order-placement-status");
+    const deepLink = new URLSearchParams(location.search).get("id")?.toLowerCase();
+    let refreshing = false, refreshPending = false, refreshTimer, channel;
+    let loadedQueue = false, saveVersion = 0;
     const attachmentList = receiptAttachmentList(el("receipt-attachments"), sb, count => {
       attachmentsReady = count !== null;
-      el("order-submit").disabled = saving || savingSignature || !attachmentsReady;
+      el("order-submit").disabled = stale || saving || savingSignature || !attachmentsReady;
     });
     const errorBox = el("order-error");
     function orderError(message = "") { errorBox.textContent = message; errorBox.hidden = !message; }
@@ -322,7 +352,7 @@ if (session) {
 
     function enableActions() {
       signatureInput.disabled = saving || savingSignature || !staffId;
-      el("order-submit").disabled = saving || savingSignature || !attachmentsReady;
+      el("order-submit").disabled = stale || saving || savingSignature || !attachmentsReady;
       orderError(savingSignature ? "รอให้อัปโหลดลายเซ็นเสร็จก่อนยืนยันสั่งการ" : "");
     }
     async function showSignature(blob) {
@@ -380,6 +410,7 @@ if (session) {
 
     function renderQueue() {
       el("queue-status").textContent = rows.length ? `รอสั่งการ ${rows.length} ฉบับ · เรียงด่วนที่สุดก่อน` : "ไม่มีหนังสือรอสั่งการ";
+      const focused = queue.contains(document.activeElement) ? document.activeElement.dataset.receipt : null;
       queue.innerHTML = rows.map(row => {
         const state = dueState(row.due_date, day);
         const speedClass = row.speed === "ด่วนที่สุด" ? "urgent-most" : row.speed === "ปกติ" ? "" : "urgent";
@@ -388,13 +419,49 @@ if (session) {
           <span class="badges"><span class="chip ${speedClass}">${html(row.speed)}</span><span class="meta">รับ ${regLabel(row)} · ${received}</span></span>
           <strong>${html(row.subject)}</strong>
           ${row.due_date ? `<span class="meta">ภายใน ${thaiDate(row.due_date)}</span>` : ""}
+          ${row.remark ? '<span class="chip">มีหมายเหตุ</span>' : ""}
+          ${row.defect_note ? '<span class="chip waiting">มีข้อบกพร่อง</span>' : ""}
           ${state ? `<span class="chip ${state}">${dueText(row.due_date, day)}</span>` : ""}</button>`;
       }).join("");
+      if (focused) queue.querySelector(`[data-receipt="${focused}"]`)?.focus({ preventScroll:true });
+    }
+    function renderDetails(row) {
+      const details = [
+        ["ที่", row.doc_no], ["ลงวันที่", row.doc_date && thaiDate(row.doc_date)],
+        ["จาก", row.from_text], ["ความเร็ว", row.speed], ["หมายเหตุ", row.remark], ["ข้อบกพร่อง", row.defect_note]
+      ].filter(([,value]) => value);
+      const list = el("preview-details");
+      list.hidden = !details.length;
+      list.innerHTML = details.map(([label,value]) =>
+        `<dt>${label}</dt><dd${label === "ข้อบกพร่อง" ? ' class="warn"' : ""}>${html(value)}</dd>`).join("");
+    }
+    function setPlacing(next) {
+      placing = next;
+      togglePlacement.setAttribute("aria-pressed", String(next));
+      viewer.paper.classList.toggle("placing", next);
+      el("order-nudge").hidden = !next;
+      placementStatus.textContent = next ? "แตะที่ว่างบนหนังสือ หรือใช้ปุ่มขยับทีละ 2%" : "";
+    }
+    function setStamp(page, x, y) {
+      moved = { stamp_page:page, stamp_x:x, stamp_y:y };
+      resetPlacement.hidden = false;
+    }
+    function paintOrder(size, row) {
+      const assignees = chosen.map((id,i) => ({
+        sort_no:i + 1, staff_name:people.find(person => person.id === id)?.full_name || ""
+      }));
+      const preview = {
+        kind, order_text:text.value.trim(), director_name:director?.full_name || "ผู้อำนวยการ",
+        director_position:director?.position || "ผู้อำนวยการ", ordered_at:new Date()
+      };
+      return drawOrderStamp(size, { ...row, ...moved }, preview, assignees, signature);
     }
     function clearDocument(message) {
       viewer.clear(message);
       if (documentPdf) void closePdf(documentPdf).catch(() => {});
       documentPdf = null;
+      painted = null;
+      moveOrder.hidden = true;
     }
     async function openSelection(row) {
       const current = ++selecting;
@@ -404,19 +471,11 @@ if (session) {
         const pdf = await openPdf(await fileBytes(sb, FILES, row.file_path));
         if (current !== selecting) { await closePdf(pdf); return; }
         documentPdf = pdf;
-        await viewer.set(pdf, row.stamp_page, async (size, page) => {
-          const assignees = chosen.map((id,i) => ({
-            sort_no:i + 1, staff_name:people.find(person => person.id === id)?.full_name || ""
-          }));
-          const preview = {
-            kind, order_text:text.value.trim(), director_name:director?.full_name || "ผู้อำนวยการ",
-            director_position:director?.position || "ผู้อำนวยการ", ordered_at:new Date()
-          };
-          return [
-            page === 1 ? await drawReceiveStamp(size, { ...row, schoolName:school }) : null,
-            isDirector && page === row.stamp_page ? await drawOrderStamp(size, row, preview, assignees, signature) : null
-          ];
-        });
+        await viewer.set(pdf, (moved || row).stamp_page, async (size, page) => Promise.all([
+          page === 1 ? drawReceiveStamp(size, { ...row, schoolName:school }) : null,
+          isDirector && page === (moved || row).stamp_page ? paintOrder(size, row) : null
+        ]));
+        if (current === selecting) moveOrder.hidden = !director || !viewer.ready || stale;
       } catch {
         if (current !== selecting) return;
         viewer.clear("เปิดต้นฉบับไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง");
@@ -425,6 +484,11 @@ if (session) {
     }
     async function select(row, focus = false) {
       selected = row;
+      stale = fields.disabled = false;
+      el("order-stale").hidden = el("next-receipt").hidden = true;
+      moved = painted = null;
+      resetPlacement.hidden = true;
+      setPlacing(false);
       for (const button of queue.querySelectorAll("button[data-receipt]"))
         button.setAttribute("aria-current", String(button.dataset.receipt === row?.id));
       form.hidden = !row || !isDirector || !director;
@@ -436,8 +500,9 @@ if (session) {
         if (focus) { el("waiting-heading").tabIndex = -1; el("waiting-heading").focus(); }
         return;
       }
-      doc.querySelector("#preview-subject").textContent = row.subject;
-      el("detail-link").href = viewHref(row.id);
+      el("preview-subject").textContent = row.subject;
+      renderDetails(row);
+      el("detail-link").href = viewHref(row.id, "order");
       el("stamp-page").hidden = !isDirector || row.file_pages === 1;
       el("order-heading").textContent = `สั่งการ · รับ ${regLabel(row)}`;
       el("order-due").textContent = row.due_date ? `กำหนดดำเนินการ ${thaiDate(row.due_date)}` : "";
@@ -450,8 +515,56 @@ if (session) {
       if (focus) el(form.hidden ? "doc-heading" : "order-heading").focus();
       await Promise.all([attachmentList.load(row.id), openSelection(row)]);
     }
-    el("retry-pdf").addEventListener("click", () => { if (selected) void openSelection(selected); });
-    el("stamp-page").addEventListener("click", () => { if (selected) void viewer.show(selected.stamp_page); });
+    viewer.onPage(page => {
+      if (!placing || saving || stale) return;
+      const position = moved || selected;
+      if (page !== position.stamp_page)
+        setStamp(page, painted?.x ?? position.stamp_x, painted?.y ?? position.stamp_y);
+    });
+    viewer.onPaint(([,stamp]) => {
+      painted = stamp?.box ?? null;
+      if (painted && (placing || moved)) {
+        const message = [painted.message, stampPositionText("กรอบเกษียน", viewer.page, painted)].filter(Boolean).join(" · ");
+        if (placementStatus.textContent !== message) placementStatus.textContent = message;
+      }
+    });
+    togglePlacement.addEventListener("click", () => {
+      if (saving || stale) return;
+      setPlacing(!placing);
+      if (placing) {
+        const page = (moved || selected).stamp_page;
+        if (viewer.page !== page) void viewer.show(page);
+        else void viewer.refresh().catch(() => {});
+      }
+    });
+    resetPlacement.addEventListener("click", () => {
+      if (saving || stale) return;
+      moved = null;
+      resetPlacement.hidden = true;
+      togglePlacement.focus();
+      if (viewer.page !== selected.stamp_page) void viewer.show(selected.stamp_page);
+      else void viewer.refresh().catch(() => {});
+    });
+    viewer.paper.addEventListener("click", event => {
+      if (!placing || saving || stale || !viewer.ready) return;
+      const box = viewer.paper.querySelector(".pdf-overlays").getBoundingClientRect();
+      setStamp(viewer.page, (event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+      void viewer.refresh().catch(() => {});
+    });
+    el("order-nudge").addEventListener("click", event => {
+      const button = event.target.closest("[data-x]");
+      if (!button || saving || stale || !viewer.ready || !painted) return;
+      setStamp(viewer.page, painted.x + Number(button.dataset.x), painted.y + Number(button.dataset.y));
+      void viewer.refresh().catch(() => {});
+    });
+    el("retry-pdf").addEventListener("click", () => { if (selected && !saving) void openSelection(selected); });
+    el("stamp-page").addEventListener("click", () => { if (selected) void viewer.show((moved || selected).stamp_page); });
+    el("detail-link").addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const url = new URL(location.href);
+      url.searchParams.set("id", selected.id);
+      history.replaceState(history.state, "", url);
+    });
     queue.addEventListener("click", event => {
       const button = event.target.closest("[data-receipt]");
       if (button && !saving && button.dataset.receipt !== selected?.id) {
@@ -459,20 +572,62 @@ if (session) {
         if (row) void select(row, true);
       }
     });
-    async function loadQueue() {
-      el("queue-status").textContent = "กำลังโหลดรายการ…";
+    async function refreshQueue() {
+      refreshPending = true;
+      if (refreshing || saving) return;
+      refreshing = true;
+      refreshPending = false;
+      const version = saveVersion;
       el("queue-retry").hidden = true;
       try {
-        rows = valueOf(await fetchAllRows(() => sb.from("saraban_receipts").select("*")
+        const next = valueOf(await fetchAllRows(() => sb.from("saraban_receipts").select("*")
           .eq("status", "waiting"), ["received_at","id"]))
           .sort((a,b) => SPEEDS.indexOf(b.speed) - SPEEDS.indexOf(a.speed) || Date.parse(a.received_at) - Date.parse(b.received_at));
+        if (saving || version !== saveVersion) { refreshPending = true; return; }
+        const before = new Set(rows.map(row => row.id));
+        const added = loadedQueue ? next.filter(row => !before.has(row.id)).length : 0;
+        const index = rows.findIndex(row => row.id === selected?.id);
+        rows = next;
         renderQueue();
-        await select(rows.find(row => row.id === selected?.id) || rows[0]);
+        if (added) el("queue-live").textContent = `มีหนังสือใหม่ ${added} ฉบับ`;
+        if (!selected) void select((!loadedQueue && rows.find(row => row.id === deepLink)) || rows[0]);
+        else if (!stale && !rows.some(row => row.id === selected.id)) {
+          staleIndex = Math.max(0, index);
+          stale = fields.disabled = true;
+          el("order-stale").hidden = el("next-receipt").hidden = false;
+          moveOrder.hidden = true;
+          setPlacing(false);
+        }
+        loadedQueue = true;
       } catch {
         el("queue-status").textContent = "โหลดรายการรอสั่งการไม่ได้";
         el("queue-retry").hidden = false;
+      } finally {
+        refreshing = false;
+        if (refreshPending && !saving) queueRefresh();
       }
     }
+    function queueRefresh() {
+      refreshPending = true;
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => void refreshQueue(), 400);
+    }
+    function subscribeQueue() {
+      channel = sb.channel("saraban-order-queue")
+        .on("postgres_changes", { event:"*", schema:"public", table:"saraban_receipts" }, queueRefresh)
+        .subscribe(status => { if (status === "SUBSCRIBED") queueRefresh(); });
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") queueRefresh();
+    });
+    window.addEventListener("pagehide", () => {
+      clearTimeout(refreshTimer);
+      if (channel) void sb.removeChannel(channel);
+    });
+    window.addEventListener("pageshow", event => { if (event.persisted) subscribeQueue(); });
+    el("next-receipt").addEventListener("click", () => {
+      void select(rows[staleIndex] || rows.at(-1), true);
+    });
     async function loadRecent() {
       try {
         const orders = valueOf(await fetchAllRows(() => sb.from("saraban_orders")
@@ -481,15 +636,15 @@ if (session) {
         el("recent-status").textContent = orders.length ? `สั่งการแล้ว ${orders.length} ฉบับ` : "ไม่มีหนังสือที่สั่งการในช่วงนี้";
         el("recent-list").innerHTML = orders.map(order => {
           const row = order.saraban_receipts;
-          return `<a class="entry" href="${viewHref(row.id)}"><span class="meta">รับ ${regLabel(row)} · ${thaiDateTime(order.ordered_at)}</span>
+          return `<a class="entry" href="${viewHref(row.id, "order")}"><span class="meta">รับ ${regLabel(row)} · ${thaiDateTime(order.ordered_at)}</span>
             <strong>${html(row.subject)}</strong></a>`;
         }).join("");
       } catch { el("recent-status").textContent = "โหลดรายการย้อนหลังไม่ได้"; }
     }
-    el("queue-retry").addEventListener("click", loadQueue);
+    el("queue-retry").addEventListener("click", refreshQueue);
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (!selected || saving || savingSignature || !director || !attachmentsReady) return;
+      if (!selected || stale || saving || savingSignature || !director || !attachmentsReady) return;
       const message = text.value.trim();
       if (!message) {
         fieldError(text, "order-text-error", "ระบุข้อความเกษียนก่อนยืนยัน");
@@ -505,6 +660,7 @@ if (session) {
       const ids = kind === "assign" ? [...chosen] : [];
       const names = ids.map(id => people.find(person => person.id === id)?.full_name).join(", ");
       saving = true;
+      ++saveVersion;
       try {
         const approved = await window.crsAskConfirm({
           title:`ยืนยันสั่งการ รับ ${regLabel(row)}`,
@@ -518,8 +674,15 @@ if (session) {
         enableActions();
         el("order-submit").textContent = "กำลังบันทึกคำสั่ง…";
         el("order-progress").textContent = "กำลังบันทึกและแจ้งผู้เกี่ยวข้อง";
-        valueOf(await sb.rpc("saraban_order", { p_receipt:row.id, p_kind:kind, p_text:message, p_staff_ids:ids }));
-        const index = rows.indexOf(row);
+        const params = { p_receipt:row.id, p_kind:kind, p_text:message, p_staff_ids:ids };
+        if (moved) {
+          const page = await documentPdf.getPage(moved.stamp_page);
+          const { box } = await paintOrder(page.getViewport({ scale:1 }), row);
+          if (moved.stamp_page !== row.stamp_page || Math.abs(box.x - row.stamp_x) > 1e-9 || Math.abs(box.y - row.stamp_y) > 1e-9)
+            Object.assign(params, { p_stamp_page:moved.stamp_page, p_stamp_x:box.x, p_stamp_y:box.y });
+        }
+        valueOf(await sb.rpc("saraban_order", params));
+        const index = rows.findIndex(item => item.id === row.id);
         rows = rows.filter(item => item.id !== row.id);
         renderQueue();
         toast(`สั่งการเลขรับ ${regLabel(row)} แล้ว`);
@@ -527,13 +690,15 @@ if (session) {
         void loadRecent();
       } catch (error) {
         orderError(userError(error, "สั่งการไม่สำเร็จ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง"));
-        if (error.code === "55000") el("queue-retry").hidden = false;
+        if (error.code === "55000") refreshPending = true;
       } finally {
-        saving = fields.disabled = queue.inert = false;
+        saving = queue.inert = false;
+        fields.disabled = stale;
         signatureInput.disabled = savingSignature || !staffId;
-        el("order-submit").disabled = savingSignature || !attachmentsReady;
+        el("order-submit").disabled = stale || savingSignature || !attachmentsReady;
         el("order-submit").textContent = "ยืนยันสั่งการ";
         el("order-progress").textContent = "ตรวจตัวอย่างกรอบก่อนยืนยัน ยืนยันแล้วแก้ไม่ได้";
+        if (refreshPending) queueRefresh();
       }
     });
     form.noValidate = true;
@@ -563,7 +728,8 @@ if (session) {
       }
     }
     void loadRecent();
-    await loadQueue();
+    subscribeQueue();
+    await refreshQueue();
   }
 }
 </script>

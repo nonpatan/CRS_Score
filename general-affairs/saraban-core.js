@@ -31,7 +31,11 @@ export function offsetDay(date, days) {
   return new Date(Date.parse(date) + days * DAY).toISOString().slice(0, 10);
 }
 export function regLabel(r) { return `${r.reg_no}/${r.reg_year}`; }
-export function viewHref(id) { return `saraban-view.html?id=${encodeURIComponent(id)}`; }
+export const VIEW_SOURCES = ["order", "register", "receive", "mywork"];
+export function viewHref(id, from) {
+  const source = VIEW_SOURCES.includes(from) ? `&from=${from}` : "";
+  return `saraban-view.html?id=${encodeURIComponent(id)}${source}`;
+}
 
 export function practiceText(receipt, order, assignees = []) {
   if (receipt.status === "cancelled") return `ยกเลิก: ${receipt.cancel_reason}`;
@@ -428,19 +432,50 @@ export const RECEIVE_BOX = { x:.70, y:.03, width:.26, height:.17 };
 const ORDER_WIDTH = .46;
 const ORDER_HEIGHT = .28;
 const clamp = (value, max) => Math.min(max, Math.max(0, Number(value) || 0));
-export function stampPlacement(page, x, y) {
-  let left = clamp(x, 1 - ORDER_WIDTH);
-  let top = clamp(y, 1 - ORDER_HEIGHT);
+export function receiveBox(receipt) {
+  if (receipt?.receive_x == null || receipt?.receive_y == null) return RECEIVE_BOX;
+  return {
+    ...RECEIVE_BOX,
+    x:clamp(receipt.receive_x, 1 - RECEIVE_BOX.width),
+    y:clamp(receipt.receive_y, 1 - RECEIVE_BOX.height)
+  };
+}
+
+function placeBox(x, y, { width, height }, obstacle, label) {
+  const maxX = 1 - width;
+  const maxY = 1 - height;
+  let left = clamp(x, maxX);
+  let top = clamp(y, maxY);
   const reasons = [];
   if (Math.abs(left - x) > 1e-9 || Math.abs(top - y) > 1e-9) reasons.push("ปรับกรอบให้อยู่ในขอบกระดาษ");
-  const clearLeft = .69 - ORDER_WIDTH;
-  const clearTop = .21;
-  if (Number(page) === 1 && left > clearLeft + 1e-9 && top < clearTop) {
-    if (left - clearLeft < clearTop - top) left = clearLeft;
-    else top = clearTop;
-    reasons.push("ขยับกรอบเพื่อเว้นที่ให้ตรารับ");
+  if (obstacle) {
+    const gap = .01;
+    const before = obstacle.x - width - gap;
+    const after = obstacle.x + obstacle.width + gap;
+    const above = obstacle.y - height - gap;
+    const below = obstacle.y + obstacle.height + gap;
+    if (left > before + 1e-9 && left < after - 1e-9 && top > above + 1e-9 && top < below - 1e-9) {
+      const places = [
+        [before, top], [left, below], [after, top], [left, above]
+      ].filter(([x,y]) => x >= 0 && x <= maxX && y >= 0 && y <= maxY);
+      places.sort(([ax,ay], [bx,by]) => Math.hypot(ax - left, ay - top) - Math.hypot(bx - left, by - top));
+      [left, top] = places[0];
+      reasons.push(`ขยับกรอบเพื่อเว้นที่ให้${label}`);
+    }
   }
-  return { x:left, y:top, width:ORDER_WIDTH, height:ORDER_HEIGHT, message:reasons.join(" · ") };
+  return { x:left, y:top, width, height, message:reasons.join(" · ") };
+}
+
+export function stampPlacement(page, x, y, receipt, size = { width:ORDER_WIDTH, height:ORDER_HEIGHT }) {
+  return placeBox(x, y, size, Number(page) === 1 ? receiveBox(receipt) : null, "ตรารับ");
+}
+
+export function receivePlacement(x, y, stamp) {
+  return placeBox(x, y, RECEIVE_BOX, Number(stamp.page) === 1 ? stamp : null, "กรอบเกษียน");
+}
+
+export function stampPositionText(label, page, box) {
+  return `${label} หน้า ${page} · จากซ้าย ${Math.round(box.x * 100)}% · จากบน ${Math.round(box.y * 100)}%`;
 }
 
 let pdfjsPromise;
@@ -514,8 +549,7 @@ function wrapText(ctx, text, width) {
   });
 }
 
-async function drawStamp(pageSize, box, rows, { image = null, centered = false, fontSize = 13 } = {}) {
-  const width = pageSize.width * box.width;
+async function drawStamp(pageSize, box, rows, { image = null, centered = false, fontSize = 13, place } = {}) {
   const maxHeight = pageSize.height * box.height;
   const base = Math.min(pageSize.width / 595, pageSize.height / 595);
   const padding = Math.min(9 * base, maxHeight / 12);
@@ -524,6 +558,16 @@ async function drawStamp(pageSize, box, rows, { image = null, centered = false, 
   const canvas = document.createElement("canvas");
   const scale = 3;
   const ctx = canvas.getContext("2d");
+  let width = pageSize.width * box.width;
+  if (place) {
+    // วัดด้วยหน่วยของ PDF เพื่อให้ตัวอย่างและไฟล์พิมพ์มีขนาดเท่ากัน
+    const widths = rows.filter(row => !row.image).flatMap(row => {
+      ctx.font = `${row.bold ? 600 : 400} ${fontSize * base}px Sarabun, sans-serif`;
+      return row.text.split(/\r?\n/).map(line => ctx.measureText(line).width);
+    });
+    const signatureWidth = image ? Math.min(54, fontSize * 4.8) * base * image.naturalWidth / image.naturalHeight : 0;
+    width = Math.min(width, Math.max(.26 * pageSize.width, Math.max(signatureWidth, ...widths) + padding * 2));
+  }
   const textWidth = width - padding * 2;
   let size = fontSize * base;
   let height, lines, lineHeight, imageHeight;
@@ -566,11 +610,12 @@ async function drawStamp(pageSize, box, rows, { image = null, centered = false, 
       y += lineHeight;
     }
   }
-  return { canvas, box:{ ...box, height:height / pageSize.height } };
+  const dimensions = { width:width / pageSize.width, height:height / pageSize.height };
+  return { canvas, box:place ? place(dimensions) : { ...box, ...dimensions } };
 }
 
 export function drawReceiveStamp(pageSize, receipt) {
-  return drawStamp(pageSize, RECEIVE_BOX, [
+  return drawStamp(pageSize, receiveBox(receipt), [
     { text:receipt.schoolName || "ตรารับหนังสือ", bold:true },
     { text:`เลขรับ ${receipt.reg_no ? regLabel(receipt) : "…"}`, bold:true },
     { text:`วันที่ ${thaiDate(receipt.received_at)}` },
@@ -581,13 +626,13 @@ export function drawOrderStamp(pageSize, receipt, order, assignees, image) {
   const people = order.kind === "assign"
     ? [...assignees].sort((a,b) => a.sort_no - b.sort_no)
       .map((person,i) => ({ text:`${i + 1}. ${person.staff_name} ดำเนินการ` })) : [];
-  return drawStamp(pageSize, stampPlacement(receipt.stamp_page, receipt.stamp_x, receipt.stamp_y), [
+  return drawStamp(pageSize, { width:ORDER_WIDTH, height:ORDER_HEIGHT }, [
     { text:order.order_text || "ข้อความเกษียน", bold:true },
     ...people,
     ...(image ? [{ image:true, text:"" }] : []),
     { text:`(${order.director_name})`, center:true },
     { text:`${order.director_position} · ${thaiDate(order.ordered_at)}`, center:true }
-  ], { image });
+  ], { image, place:size => stampPlacement(receipt.stamp_page, receipt.stamp_x, receipt.stamp_y, receipt, size) });
 }
 export async function decodeImage(bytes, type = "") {
   const url = URL.createObjectURL(new Blob([bytes], { type }));
@@ -659,7 +704,7 @@ export function pdfViewer(root) {
   const previous = root.querySelector("[data-pdf-prev]");
   const next = root.querySelector("[data-pdf-next]");
   let documentPdf, size, painter, page = 1, generation = 0, paintGeneration = 0;
-  let changePage = () => {};
+  let changePage = () => {}, afterPaint = () => {};
 
   function loading(message) {
     paper.hidden = true;
@@ -679,6 +724,7 @@ export function pdfViewer(root) {
       });
       return canvas;
     }));
+    afterPaint(stamps);
   }
   async function show(number) {
     if (!documentPdf) return;
@@ -697,6 +743,7 @@ export function pdfViewer(root) {
       if (version !== generation) return;
       size = viewport;
       paper.querySelector("canvas")?.remove();
+      overlay.replaceChildren();
       paper.prepend(canvas);
       paper.hidden = false;
       status.textContent = `หน้า ${page} / ${documentPdf.numPages}`;
@@ -714,7 +761,9 @@ export function pdfViewer(root) {
   return {
     paper, refresh, show,
     get page() { return page; },
+    get ready() { return Boolean(size && !paper.hidden); },
     onPage(listener) { changePage = listener; },
+    onPaint(listener) { afterPaint = listener; },
     clear(message) {
       ++generation;
       ++paintGeneration;

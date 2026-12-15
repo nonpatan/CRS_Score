@@ -481,7 +481,7 @@ import { lessonPlanAlertRows } from "./academic/lesson-plans.js?v=12";
   } from "./supabase-client.js?v=20261214-13";
 import { gradeQueueCounts, watchGradeRequests } from "./academic/grade-lock.js?v=9";
 import { isPurchaseManager } from "./finance/purchase-core.js?v=20261214-7";
-import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sarabanValue } from "./general-affairs/saraban-core.js?v=20261215-1";
+import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sarabanValue } from "./general-affairs/saraban-core.js?v=20261215-2";
 
   document.querySelectorAll("[data-dashboard-signout]").forEach(button => {
     button.addEventListener("click", event => {
@@ -1344,7 +1344,8 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
     //    จากสถานะนั้น ถ้ากรองไว้ เลขจะขึ้นตอนมีของเข้าคิว แต่ไม่ยอมลดตอน ผอ. อนุมัติเสร็จ
     // ⛔ ไม่ subscribe daily_attendance — ตารางใหญ่และมี event พร้อมกันหลายร้อยแถว
     // ต่อเมื่อมีแถว staff หรือเป็นผู้อนุมัติเท่านั้น คนอื่นไม่มีแถวในการ์ดที่ต้องอัปเดต
-    if (me || isApprover || makeupApprover || swapHead) {
+    const isSarabanDirector = await sarabanRoles.then(roles => roles.isDirector, () => false);
+    if (me || isApprover || makeupApprover || swapHead || isSarabanDirector) {
       // ดึงใหม่เฉพาะส่วนที่ event นั้นเปลี่ยน (ลด request) — ส่วนที่ไม่ได้ดึงใช้ผลล่าสุดตอน render
       // กลับมาที่แท็บ = ดึงครบทุกส่วน แต่ไม่เกิน 1 ครั้งต่อ 5 นาที (ผู้ใช้เคาะ 2026-10-27)
       const ALL_PARTS = ["projects", "alerts", "duty", "makeups", "tswaps", "lplans", "saraban", "purchase"];
@@ -1355,12 +1356,16 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
       let lastSwapResult = swapAlertsResult;
       let lastLessonPlanResult = lessonPlanAlertsResult;
       let syncPending = false;
+      let sarabanResync = false;
       renderCurrentMyAlerts = () => renderMyAlerts(
         lastAlertsResult, dailyResult, today, pendingApprovals, isApprover,
         pendingMakeups, makeupApprover, lastDutyMonths, lastSwapResult, lastLessonPlanResult, evalAckRows, currentGradeCounts, currentSarabanRows, sarabanStatus, currentPurchaseRows
       );
       async function syncDashboardAlerts(parts) {
-        if (syncPending) return;
+        if (syncPending) {
+          if (isSarabanDirector && parts.has("saraban")) sarabanResync = true;
+          return;
+        }
         syncPending = true;
         try {
           const [freshProjectsResult, freshAlertsResult, freshDutyMonths, freshSwapResult, freshLessonPlanResult, freshSarabanRows, freshPurchaseRows] = await Promise.all([
@@ -1398,6 +1403,10 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
           }
         } finally {
           syncPending = false;
+          if (sarabanResync) {
+            sarabanResync = false;
+            scheduleSync(["saraban"]);
+          }
         }
       }
 
@@ -1439,6 +1448,9 @@ import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sa
       if (swapHead) alertsChannel.on("postgres_changes", {
         event:"*", schema:"public", table:"timetable_swaps"
       }, () => scheduleSync(["tswaps"]));
+      if (isSarabanDirector) alertsChannel.on("postgres_changes", {
+        event:"*", schema:"public", table:"saraban_receipts"
+      }, () => scheduleSync(["saraban"]));
       alertsChannel.subscribe();
 
       // 🛟 กันเหนียวเมื่อ Realtime ต่อไม่ติด (เน็ตโรงเรียน/พร็อกซีบล็อก WebSocket)
