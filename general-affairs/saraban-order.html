@@ -104,6 +104,10 @@ dialog h2 + p { margin:8px 0 14px; }
   #order-doc .pdf-paper { max-width:52vh; margin-inline:auto; }
 }
 @media (min-width:1600px) { #recent-list { display:grid; grid-template-columns:1fr 1fr; gap:8px; } #recent-list .entry { margin-top:0; } }
+.receipt-files { list-style:none; padding:0; margin:8px 0; }
+.receipt-files .entry { overflow-wrap:anywhere; }
+.receipt-files .meta svg { vertical-align:middle; }
+.receipt-files button { min-width:44px; }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261214-2">
 </head>
@@ -198,6 +202,7 @@ dialog h2 + p { margin:8px 0 14px; }
 </div>
 <div class="pdf-paper" role="img" aria-label="ตัวอย่างหน้าหนังสือและตำแหน่งตรา" hidden><div class="pdf-overlays" aria-hidden="true"></div></div>
 <p class="hint pdf-status" data-pdf-status role="status"></p>
+        <div id="receipt-attachments"></div>
       </section>
     </div>
     <section class="card" id="recent-section" aria-labelledby="recent-heading" hidden>
@@ -213,7 +218,7 @@ import { sb, requireAuth, signOut, applyRestrictedMenuAccess, fetchAllRows, list
 import { FILES, SIGNATURES, MAX_SIGNATURE, SPEEDS, attachmentType, decodeImage, drawOrderStamp,
   drawReceiveStamp, dueState, dueText, fieldError, fileBytes, getRoles, html, makeToast, offsetDay,
   closePdf, openPdf, pdfViewer, regLabel, schoolName, signaturePath, signaturePng, thaiDate, thaiDateTime,
-  thaiTime, todayInBangkok, uploadAndSave, userError, valueOf, viewHref, dayBoundary } from "./saraban-core.js?v=20261213-2";
+  thaiTime, todayInBangkok, uploadAndSave, userError, valueOf, viewHref, dayBoundary, receiptAttachmentList } from "./saraban-core.js?v=20261215-1";
 
 const session = await requireAuth();
 if (session) {
@@ -250,6 +255,11 @@ if (session) {
     let kind = "know", chosen = [];
     let selecting = 0;
     let saving = false, savingSignature = false;
+    let attachmentsReady = false;
+    const attachmentList = receiptAttachmentList(el("receipt-attachments"), sb, count => {
+      attachmentsReady = count !== null;
+      el("order-submit").disabled = saving || savingSignature || !attachmentsReady;
+    });
     const errorBox = el("order-error");
     function orderError(message = "") { errorBox.textContent = message; errorBox.hidden = !message; }
 
@@ -312,7 +322,7 @@ if (session) {
 
     function enableActions() {
       signatureInput.disabled = saving || savingSignature || !staffId;
-      el("order-submit").disabled = saving || savingSignature;
+      el("order-submit").disabled = saving || savingSignature || !attachmentsReady;
       orderError(savingSignature ? "รอให้อัปโหลดลายเซ็นเสร็จก่อนยืนยันสั่งการ" : "");
     }
     async function showSignature(blob) {
@@ -422,6 +432,7 @@ if (session) {
       if (!row) {
         ++selecting;
         clearDocument("");
+        void attachmentList.load(null);
         if (focus) { el("waiting-heading").tabIndex = -1; el("waiting-heading").focus(); }
         return;
       }
@@ -437,7 +448,7 @@ if (session) {
       renderPeople();
       setKind("know");
       if (focus) el(form.hidden ? "doc-heading" : "order-heading").focus();
-      await openSelection(row);
+      await Promise.all([attachmentList.load(row.id), openSelection(row)]);
     }
     el("retry-pdf").addEventListener("click", () => { if (selected) void openSelection(selected); });
     el("stamp-page").addEventListener("click", () => { if (selected) void viewer.show(selected.stamp_page); });
@@ -478,7 +489,7 @@ if (session) {
     el("queue-retry").addEventListener("click", loadQueue);
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (!selected || saving || savingSignature || !director) return;
+      if (!selected || saving || savingSignature || !director || !attachmentsReady) return;
       const message = text.value.trim();
       if (!message) {
         fieldError(text, "order-text-error", "ระบุข้อความเกษียนก่อนยืนยัน");
@@ -520,7 +531,7 @@ if (session) {
       } finally {
         saving = fields.disabled = queue.inert = false;
         signatureInput.disabled = savingSignature || !staffId;
-        el("order-submit").disabled = savingSignature;
+        el("order-submit").disabled = savingSignature || !attachmentsReady;
         el("order-submit").textContent = "ยืนยันสั่งการ";
         el("order-progress").textContent = "ตรวจตัวอย่างกรอบก่อนยืนยัน ยืนยันแล้วแก้ไม่ได้";
       }

@@ -106,6 +106,7 @@ dialog h2 + p { margin:8px 0 14px; }
 @media (min-width:768px) { .register-cards { display:none; } .register table { display:table; } }
 @media (min-width:1024px) { .filters { grid-template-columns:1fr 1fr minmax(0,1.5fr) 1fr; } }
 @media print {
+  .register-attachment-count { display:none; }
   @page { size:A4 landscape; margin:12mm; }
   body.academic-shell { display:block !important; padding:0 !important; background:var(--white) !important; }
   body.academic-shell .wrap, body.academic-shell .academic-content { display:block !important;
@@ -170,9 +171,9 @@ dialog h2 + p { margin:8px 0 14px; }
   </main>
 </div>
 <script type="module">
-import { sb, requireAuth, signOut, applyRestrictedMenuAccess, fetchAllRows } from "../supabase-client.js?v=20261214-13";
+import { sb, requireAuth, signOut, applyRestrictedMenuAccess, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261214-13";
 import { dayBoundary, fieldError, getRoles, html, offsetDay, practiceText, regLabel, statusText, thaiDate,
-  todayInBangkok, userError, valueOf, viewHref } from "./saraban-core.js?v=20261213-2";
+  todayInBangkok, userError, valueOf, viewHref } from "./saraban-core.js?v=20261215-1";
 
 const session = await requireAuth();
 if (session) {
@@ -204,6 +205,11 @@ if (session) {
     let rows = [];
     let request = 0, loaded = false;
 
+    let attachmentCounts = new Map();
+    const attachmentBadge = id => {
+      const count = attachmentCounts.get(id);
+      return count ? ` <span class="register-attachment-count" role="img" aria-label="แนบ ${count} ไฟล์">📎 ${count}</span>` : "";
+    };
     function render() {
       if (!loaded) return;
       const query = search.value.trim().toLocaleLowerCase("th");
@@ -219,12 +225,12 @@ if (session) {
         const data = [regLabel(row), thaiDate(row.received_at), row.doc_no, thaiDate(row.doc_date), row.from_text, row.to_text];
         const link = viewHref(row.id);
         return `<tr data-href="${link}">${data.map(value => `<td>${html(value)}</td>`).join("")}
-          <td><a href="${link}">${html(row.subject)}</a></td><td>${html(practice)}</td><td>${html(remark)}</td></tr>`;
+          <td><a href="${link}">${html(row.subject)}</a>${attachmentBadge(row.id)}</td><td>${html(practice)}</td><td>${html(remark)}</td></tr>`;
       }).join("");
       cards.innerHTML = filtered.map(row => `<a class="entry" href="${viewHref(row.id)}">
         <span class="badges"><b>รับ ${regLabel(row)}</b><span class="chip ${row.status}">${statusText(row,row.saraban_assignees)}</span>
           ${row.speed === "ปกติ" ? "" : `<span class="chip ${row.speed === "ด่วนที่สุด" ? "urgent-most" : "urgent"}">${html(row.speed)}</span>`}</span>
-        <strong>${html(row.subject)}</strong>
+        <strong>${html(row.subject)}${attachmentBadge(row.id)}</strong>
         <span class="meta">วันที่รับ ${thaiDate(row.received_at)} · ที่ ${html(row.doc_no)} · ลงวันที่ ${thaiDate(row.doc_date)}</span>
         <span class="meta">จาก ${html(row.from_text)} · ถึง ${html(row.to_text)}</span>
         <span>การปฏิบัติ · ${html(practiceText(row,row.saraban_orders,row.saraban_assignees))}</span>
@@ -257,6 +263,12 @@ if (session) {
           .select("id,reg_no,reg_year,received_at,doc_no,doc_date,from_text,to_text,subject,remark,speed,status,cancel_reason,saraban_orders(kind),saraban_assignees(sort_no,staff_name,reported_at)")
           .gte("received_at", dayBoundary(from.value)).lt("received_at", dayBoundary(offsetDay(to.value, 1))), ["reg_year","reg_no"]));
         if (current !== request) return;
+        const attachmentRows = valueOf(await fetchAllRowsByIds(ids => sb.from("saraban_attachments")
+          .select("receipt_id").in("receipt_id", ids), data.map(row => row.id)));
+        if (current !== request) return;
+        attachmentCounts = new Map();
+        for (const { receipt_id } of attachmentRows)
+          attachmentCounts.set(receipt_id, (attachmentCounts.get(receipt_id) || 0) + 1);
         rows = data.reverse();
         loaded = true;
         render();

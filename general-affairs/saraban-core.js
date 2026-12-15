@@ -112,6 +112,247 @@ export function attachmentType(file) {
   const types = { "application/pdf":"pdf", "image/png":"png", "image/jpeg":"jpg" };
   return types[file.type] || (file.type ? null : ({ pdf:"pdf", png:"png", jpg:"jpg", jpeg:"jpg" })[file.name.split(".").pop()?.toLowerCase()]);
 }
+
+const RECEIPT_TYPES = {
+  pdf: { mime:"application/pdf", icon:"file-text", label:"PDF" },
+  jpg: { mime:"image/jpeg", icon:"image", label:"รูป" },
+  png: { mime:"image/png", icon:"image", label:"รูป" },
+  doc: { mime:"application/msword", icon:"file-text", label:"Word", download:true },
+  docx: { mime:"application/vnd.openxmlformats-officedocument.wordprocessingml.document", icon:"file-text", label:"Word", download:true },
+  xls: { mime:"application/vnd.ms-excel", icon:"file-spreadsheet", label:"Excel", download:true },
+  xlsx: { mime:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", icon:"file-spreadsheet", label:"Excel", download:true }
+};
+const ATTACH_BATCH = 20;
+const ATTACH_TOTAL = 30;
+const receiptExtension = name => name.match(/\.([^.]+)$/)?.[1].toLowerCase().replace(/^jpeg$/, "jpg");
+const receiptType = name => Object.hasOwn(RECEIPT_TYPES, receiptExtension(name)) ? RECEIPT_TYPES[receiptExtension(name)] : null;
+const fileSize = size => size >= 1024 ** 2 ? `${(size / 1024 ** 2).toFixed(1)} MB` : `${Math.ceil(size / 1024)} KB`;
+
+const fileIcons = {
+  "file-text": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+  "file-spreadsheet": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 12h8v6H8zm4 0v6m-4-3h8"/>'
+};
+function attachmentDetails(name, size, type) {
+  return `<strong>${html(name)}</strong>
+    <span class="meta"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">${fileIcons[type?.icon || "file-text"]}</svg>
+    ${type?.label || "ไฟล์"} · ${fileSize(size)}</span>`;
+}
+
+export function receiptAttachmentPicker(root, { id, canPromote = () => false, onPromote, onChange = () => {} }) {
+  root.innerHTML = `<div class="field">
+    <label for="${id}" data-label>ไฟล์แนบ (ถ้ามี)</label>
+    <input type="file" id="${id}" multiple accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx" aria-describedby="${id}-help ${id}-error">
+    <p id="${id}-help" class="hint">รายละเอียด ประกาศ แบบฟอร์ม · PDF รูป Word Excel · ไฟล์ละไม่เกิน 20 MB</p>
+    <p id="${id}-error" class="error" role="alert" hidden></p>
+    <p class="hint" role="status" data-count></p>
+    <ol class="receipt-files" aria-label="ไฟล์แนบที่เลือก"></ol>
+  </div>`;
+  const input = root.querySelector("input");
+  const list = root.querySelector("ol");
+  const count = root.querySelector("[data-count]");
+  const label = root.querySelector("[data-label]");
+  const selected = [];
+  let attachedCount = 0;
+  let promoting = false;
+  const limit = () => Math.min(ATTACH_BATCH, ATTACH_TOTAL - attachedCount);
+  const showError = message => fieldError(input, `${id}-error`, message);
+  function render() {
+    list.innerHTML = selected.map((file,index) => {
+      const type = receiptType(file.name);
+      const action = (name, actionName, disabled = false) =>
+        `<button type="button" class="ghost" data-action="${actionName}"
+          aria-label="${name} ${html(file.name)}" ${disabled ? "disabled" : ""}>${name}</button>`;
+      return `<li class="entry" data-index="${index}">${attachmentDetails(file.name, file.size, type)}
+        <div class="actions">
+          ${action("ขึ้น", "up", index === 0)}
+          ${action("ลง", "down", index === selected.length - 1)}
+          ${action("เอาออก", "remove")}
+          ${type?.label === "PDF" && !promoting && canPromote() ? action("ใช้เป็นไฟล์หลัก", "main") : ""}
+        </div></li>`;
+    }).join("");
+    list.hidden = !selected.length;
+    const summary = limit() > 0
+      ? `เลือกแล้ว ${selected.length}/${limit()} ไฟล์`
+      : "หนังสือฉบับนี้มีไฟล์แนบครบ 30 ไฟล์แล้ว";
+    if (summary !== count.textContent) count.textContent = summary;
+    input.disabled = limit() === 0;
+    onChange(selected.length);
+  }
+  input.addEventListener("change", () => {
+    const rejected = [];
+    for (const file of input.files) {
+      let reason;
+      if (!receiptType(file.name)) reason = "รองรับ PDF รูป JPG/PNG Word และ Excel";
+      else if (!file.size || file.size > MAX_FILE) reason = "ขนาดต้องมากกว่า 0 และไม่เกิน 20 MB";
+      else if ([...file.name.trim()].length > 200) reason = "ชื่อไฟล์ต้องไม่เกิน 200 ตัวอักษร";
+      else if (selected.some(saved => saved.name === file.name && saved.size === file.size)) reason = "เลือกไฟล์นี้ไว้แล้ว";
+      else if (selected.length >= limit()) reason = `เลือกเพิ่มได้ครั้งละไม่เกิน ${limit()} ไฟล์`;
+      else selected.push(file);
+      if (reason) rejected.push(`${file.name} (${reason})`);
+    }
+    input.value = "";
+    showError(rejected.join(" · "));
+    render();
+  });
+  list.addEventListener("click", async event => {
+    const button = event.target.closest("[data-action]");
+    if (!button || promoting) return;
+    const index = Number(button.closest("li").dataset.index);
+    const action = button.dataset.action;
+    const file = selected[index];
+    let next = index;
+    if (action === "main") {
+      promoting = true;
+      if (await onPromote(file) && selected.includes(file)) selected.splice(selected.indexOf(file), 1);
+      promoting = false;
+      render();
+      return;
+    }
+    if (action === "remove") selected.splice(index, 1);
+    else {
+      next += action === "up" ? -1 : 1;
+      [selected[index], selected[next]] = [selected[next], selected[index]];
+    }
+    showError("");
+    render();
+    const row = list.children[Math.min(next, selected.length - 1)];
+    (row?.querySelector(`[data-action="${action}"]:not(:disabled)`) || row?.querySelector("[data-action=remove]") || input).focus();
+  });
+  render();
+  return {
+    get files() { return [...selected]; },
+    render,
+    reset() { selected.length = 0; input.value = ""; showError(""); render(); },
+    setAttached(count, editing = true) {
+      attachedCount = count;
+      label.textContent = editing ? "เพิ่มไฟล์แนบ" : "ไฟล์แนบ (ถ้ามี)";
+      render();
+    }
+  };
+}
+
+// ใช้ UUID ใหม่ทุกรอบและเก็บกวาดไฟล์ที่ยังไม่ผูกเมื่ออัปโหลดหรือบันทึกไม่สำเร็จ
+export async function uploadReceiptFiles(sb, { main, files, progress, save }) {
+  const storage = sb.storage.from(FILES);
+  const paths = [];
+  const attachments = [];
+  const total = files.length + Number(Boolean(main));
+  async function upload(path, file, mime) {
+    progress(`อัปโหลด ${paths.length + 1}/${total} · ${file.name}`);
+    paths.push(path);
+    // Supabase ส่ง Blob เป็น multipart จึงกำหนด MIME ที่ตัว Blob ด้วย
+    valueOf(await storage.upload(path, new Blob([file], { type:mime }), { contentType:mime }));
+  }
+  try {
+    progress("กำลังตรวจไฟล์…");
+    for (const file of files) {
+      const ext = receiptExtension(file.name);
+      const name = file.name.trim();
+      const sha256 = await sha256Hex(await file.arrayBuffer());
+      const path = `att/${crypto.randomUUID()}.${ext}`;
+      attachments.push({ path, name, sha256, size:file.size });
+    }
+    if (main) await upload(main.path, main.file, "application/pdf");
+    for (const [index, file] of files.entries()) {
+      await upload(attachments[index].path, file, receiptType(file.name).mime);
+    }
+    return valueOf(await save(attachments));
+  } catch (error) {
+    if (paths.length) {
+      // ถ้าฐานผูกไฟล์แล้วแต่คำตอบขาดหาย นโยบาย Storage จะกันการลบไว้
+      try { await storage.remove(paths); } catch { /* แสดงข้อผิดพลาดเดิม */ }
+    }
+    throw error;
+  }
+}
+
+export function addReceiptAttachments(sb, id, files, progress) {
+  return uploadReceiptFiles(sb, { files, progress, save: attachments => {
+    progress("กำลังบันทึกไฟล์แนบ…");
+    return sb.rpc("saraban_add_attachments", { p_receipt:id, p_files:attachments });
+  }});
+}
+
+export function receiptAttachmentList(root, sb, onChange = () => {}) {
+  root.innerHTML = `<h3 hidden></h3><ol class="receipt-files" hidden></ol>
+    <p class="hint" role="status"></p><p class="error" role="alert" hidden></p>
+    <button type="button" class="ghost" data-retry-attachments hidden>ลองโหลดไฟล์แนบอีกครั้ง</button>`;
+  const heading = root.querySelector("h3");
+  const list = root.querySelector("ol");
+  const status = root.querySelector("[role=status]");
+  const errorBox = root.querySelector("[role=alert]");
+  const retry = root.querySelector("[data-retry-attachments]");
+  let id, request = 0, rows = [];
+  function showError(message = "") {
+    errorBox.textContent = message;
+    errorBox.hidden = !message;
+  }
+  async function load(receiptId) {
+    const current = ++request;
+    id = receiptId;
+    rows = [];
+    heading.hidden = list.hidden = retry.hidden = true;
+    list.innerHTML = "";
+    showError();
+    status.textContent = id ? "กำลังโหลดไฟล์แนบ…" : "";
+    onChange(id ? null : 0);
+    if (!id) return;
+    try {
+      const files = valueOf(await sb.from("saraban_attachments").select("id,file_path,file_name,file_size")
+        .eq("receipt_id", id).order("sort_no"));
+      if (current !== request) return;
+      rows = files;
+      heading.textContent = `ไฟล์แนบ (${rows.length})`;
+      heading.hidden = list.hidden = !rows.length;
+      list.innerHTML = rows.map(file => {
+        const type = receiptType(file.file_path);
+        const action = type?.download ? "ดาวน์โหลด" : "เปิด";
+        return `<li class="entry">${attachmentDetails(file.file_name, file.file_size, type)}
+          <button class="ghost" type="button" data-file="${file.id}" aria-label="${action} ${html(file.file_name)}">${action}</button></li>`;
+      }).join("");
+      onChange(rows.length);
+    } catch (error) {
+      if (current !== request) return;
+      showError(userError(error, "โหลดไฟล์แนบไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง"));
+      retry.hidden = false;
+    } finally {
+      if (current === request) status.textContent = "";
+    }
+  }
+  retry.addEventListener("click", () => void load(id));
+  list.addEventListener("click", async event => {
+    const button = event.target.closest("[data-file]");
+    if (!button) return;
+    const file = rows.find(row => row.id === button.dataset.file);
+    const download = receiptType(file.file_path)?.download;
+    const label = button.textContent;
+    const current = request;
+    let tab;
+    showError();
+    try {
+      tab = openFileTab();
+      button.disabled = true;
+      button.textContent = download ? "กำลังดาวน์โหลด…" : "กำลังเปิด…";
+      const signed = valueOf(await sb.storage.from(FILES).createSignedUrl(file.file_path, 300,
+        download ? { download:file.file_name } : {}));
+      const url = new URL(signed.signedUrl);
+      if (download) {
+        // SDK เข้ารหัส URL ทั้งเส้นหลังสร้าง query จึงตั้งชื่อไฟล์ใหม่ให้ URL เข้ารหัสเพียงชั้นเดียว
+        url.searchParams.set("download", file.file_name);
+        tab.document.body.textContent = "ส่งคำขอดาวน์โหลดแล้ว ปิดแท็บนี้ได้";
+      }
+      tab.location.replace(url.href);
+    } catch (error) {
+      tab?.close();
+      if (current === request) showError(userError(error, "เปิดไฟล์แนบไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง"));
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  });
+  return { load };
+}
 export function openFileTab() {
   const tab = window.open("", "_blank");
   if (!tab) throw new Error("เบราว์เซอร์ปิดกั้นแท็บใหม่ โปรดอนุญาตแล้วกดเปิดอีกครั้ง");

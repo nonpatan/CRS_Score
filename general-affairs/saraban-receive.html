@@ -108,6 +108,11 @@ dialog h2 + p { margin:8px 0 14px; }
 .receive-submit p { margin-top:8px; }
 summary { cursor:pointer; align-content:center; }
 @media (min-width:1600px) { #waiting-list { display:grid; grid-template-columns:1fr 1fr; gap:8px; } #waiting-list .entry { margin-top:0; } }
+.receipt-files { list-style:none; padding:0; margin:8px 0; }
+.receipt-files .entry { overflow-wrap:anywhere; }
+.receipt-files .meta svg { vertical-align:middle; }
+.receipt-files button { min-width:44px; }
+#edit-attachments { margin-top:12px; }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261214-2">
 </head>
@@ -137,12 +142,19 @@ summary { cursor:pointer; align-content:center; }
             <section class="card" id="file-card" aria-labelledby="file-heading">
               <h2 id="file-heading">ไฟล์หนังสือ</h2>
               <div id="file-pick" class="field">
-                <label for="pdf-file">เลือกไฟล์ PDF <span class="required">*</span></label>
+                <label for="pdf-file">หนังสือ (ไฟล์หลัก) — PDF <span class="required">*</span></label>
                 <input id="pdf-file" type="file" accept="application/pdf,.pdf" aria-describedby="file-help file-error">
-                <p id="file-help" class="hint">ใช้ PDF จากเว็บ สช. ขนาดไม่เกิน 20 MB</p>
+                <p id="file-help" class="hint">หนังสือปะหน้าที่จะประทับตรารับ · ขนาดไม่เกิน 20 MB</p>
               </div>
               <p id="file-detail" class="meta" role="status"></p>
               <p id="file-error" class="error" role="alert" hidden></p>
+              <div id="edit-attachments"></div>
+              <fieldset id="attachment-fields">
+                <div id="attachment-picker"></div>
+                <button class="ghost" type="button" id="save-attachments" hidden>บันทึกไฟล์แนบ</button>
+                <p id="add-attachments-status" class="hint" role="status"></p>
+                <p id="add-attachments-error" class="error" role="alert" hidden></p>
+              </fieldset>
             </section>
             <section class="card" aria-labelledby="details-heading">
               <h2 id="details-heading">รายละเอียดตามทะเบียนรับ</h2>
@@ -242,7 +254,7 @@ summary { cursor:pointer; align-content:center; }
 import { sb, requireAuth, signOut, applyRestrictedMenuAccess, fetchAllRows } from "../supabase-client.js?v=20261214-13";
 import { FILES, MAX_FILE, UUID, attachmentType, drawReceiveStamp, fieldError, fileBytes, getRoles, html,
   incomingPath, makeToast, closePdf, openPdf, pdfViewer, regLabel, schoolName, sha256Hex, stampPlacement,
-  thaiDateTime, uploadAndSave, userError, valueOf, viewHref, wireCancel } from "./saraban-core.js?v=20261213-2";
+  thaiDateTime, addReceiptAttachments, receiptAttachmentList, receiptAttachmentPicker, uploadReceiptFiles, userError, valueOf, viewHref, wireCancel } from "./saraban-core.js?v=20261215-1";
 
 const session = await requireAuth();
 if (session) {
@@ -288,6 +300,47 @@ if (session) {
     const saveLabel = () => editing ? "บันทึกรายละเอียด" : "ลงรับ · ออกเลขรับ · ส่งถึง ผอ.";
     const showSaveError = (message = "") => { saveError.textContent = message; saveError.hidden = !message; };
     const startError = "ใส่เลขรับเริ่มต้นเป็นจำนวนเต็ม 1 ถึง 999999";
+
+    const addButton = el("save-attachments");
+    const addStatus = el("add-attachments-status");
+    const addError = el("add-attachments-error");
+    const pickerFields = el("attachment-fields");
+    let attachmentCount = 0;
+    const picker = receiptAttachmentPicker(el("attachment-picker"), {
+      id:"receive-attachments",
+      canPromote: () => !editing && !fileInput.files.length,
+      onPromote: file => {
+        const transfer = new DataTransfer();
+        transfer.items.add(file);
+        fileInput.files = transfer.files;
+        fileInput.focus();
+        return readFile();
+      },
+      onChange: count => { addButton.disabled = !count || attachmentCount === null; }
+    });
+    const attachmentList = receiptAttachmentList(el("edit-attachments"), sb, count => {
+      attachmentCount = count;
+      pickerFields.hidden = count === null;
+      picker.setAttached(count ?? 0, Boolean(editing));
+    });
+    addButton.addEventListener("click", async () => {
+      if (!editing || busy || attachmentCount === null || !picker.files.length) return;
+      busy = fields.disabled = true;
+      addError.hidden = true;
+      try {
+        const count = await addReceiptAttachments(sb, editing.id, picker.files, text => { addStatus.textContent = text; });
+        picker.reset();
+        await attachmentList.load(editing.id);
+        el("file-heading").focus();
+        toast(`เพิ่มไฟล์แนบ ${count} ไฟล์แล้ว`);
+      } catch (error) {
+        addError.textContent = userError(error, "เพิ่มไฟล์แนบไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง");
+        addError.hidden = false;
+      } finally {
+        addStatus.textContent = "";
+        busy = fields.disabled = false;
+      }
+    });
 
     async function loadNextNumber() {
       const current = ++nextNumberRequest;
@@ -437,6 +490,10 @@ if (session) {
       ++reading;
       form.reset();
       editing = null;
+      void attachmentList.load(null);
+      picker.reset();
+      addButton.hidden = addError.hidden = true;
+      addStatus.textContent = "";
       clearPdf();
       stamp = { page:1, ...stampPlacement(1, .06, .70) };
       try { el("from_text").value = localStorage.getItem(fromKey) || "สำนักงานการศึกษาเอกชนจังหวัด"; }
@@ -454,9 +511,11 @@ if (session) {
       save.disabled = false;
     }
     el("exit-edit").addEventListener("click", () => { resetForm(); fileInput.focus(); });
-    fileInput.addEventListener("change", async () => {
+    fileInput.addEventListener("change", readFile);
+    async function readFile() {
       const current = ++reading;
       const file = fileInput.files[0];
+      picker.render();
       clearPdf();
       fieldError(fileInput, "file-error");
       el("file-detail").textContent = "";
@@ -466,6 +525,7 @@ if (session) {
       if (attachmentType(file) !== "pdf" || !file.size || file.size > MAX_FILE) {
         fieldError(fileInput, "file-error", "เลือกไฟล์ PDF ที่มีขนาดไม่เกิน 20 MB");
         fileInput.value = "";
+        picker.render();
         return;
       }
       save.disabled = true;
@@ -483,21 +543,31 @@ if (session) {
         digest = sha;
         stamp = { page:1, ...stampPlacement(1, .06, .70) };
         await showDocument(pdf);
-        if (current === reading)
-          el("file-detail").textContent = `${file.name} · ${pdf.numPages} หน้า · ${Math.ceil(file.size / 1024)} KB`;
+        if (current !== reading) return false;
+        el("file-detail").textContent = `${file.name} · ${pdf.numPages} หน้า · ${Math.ceil(file.size / 1024)} KB`;
+        return true;
       } catch (error) {
         if (current !== reading) return;
+        clearPdf();
         el("file-detail").textContent = "";
         fieldError(fileInput, "file-error", userError(error, "อ่าน PDF ไม่สำเร็จ ลองเลือกไฟล์อีกครั้ง"));
         fileInput.value = "";
       } finally {
-        if (current === reading) save.disabled = false;
+        if (current === reading) {
+          save.disabled = false;
+          picker.render();
+        }
       }
-    });
+    }
 
     async function edit(row) {
       const current = ++reading;
+      form.reset();
       editing = row;
+      picker.reset();
+      addButton.hidden = false;
+      addError.hidden = true;
+      void attachmentList.load(row.id);
       clearPdf("กำลังโหลดต้นฉบับ…");
       stamp = { page:row.stamp_page, ...stampPlacement(row.stamp_page, row.stamp_x, row.stamp_y) };
       for (const key of editable.filter(key => key !== "speed")) el(key).value = row[key] ?? "";
@@ -543,14 +613,18 @@ if (session) {
       let message;
       try {
         if (editing) {
+          if (picker.files.length) {
+            showSaveError("กดบันทึกไฟล์แนบหรือเอาไฟล์ที่เลือกออกก่อนบันทึกรายละเอียด");
+            return;
+          }
           save.textContent = "กำลังบันทึก…";
           const updated = valueOf(await sb.from("saraban_receipts").update(payload)
             .eq("id", editing.id).eq("status", "waiting").select("id").maybeSingle());
           if (!updated) throw new Error("หนังสือนี้ออกจากสถานะรอสั่งการแล้ว กรุณาเปิดรายการล่าสุด");
           message = `บันทึกเลขรับ ${regLabel(editing)} แล้ว`;
         } else {
-          save.textContent = "กำลังอัปโหลด PDF…";
-          progress.textContent = "ขั้น 1 จาก 2 · อัปโหลดต้นฉบับ";
+          save.textContent = "กำลังอัปโหลด…";
+          const files = picker.files;
           const path = incomingPath();
           const params = {
             p_file_path:path, p_file_sha256:digest, p_file_pages:documentPdf.numPages,
@@ -558,12 +632,17 @@ if (session) {
             p_subject:payload.subject, p_speed:payload.speed, p_due_date:payload.due_date, p_defect_note:payload.defect_note,
             p_remark:payload.remark, p_stamp_page:payload.stamp_page, p_stamp_x:payload.stamp_x, p_stamp_y:payload.stamp_y
           };
-          const [result] = await uploadAndSave(sb, FILES, path, source, "application/pdf", () => {
-            save.textContent = "กำลังออกเลขรับ…";
-            progress.textContent = "ขั้น 2 จาก 2 · ออกเลขรับและแจ้ง ผอ.";
-            return sb.rpc("saraban_receive", params);
+          const [result] = await uploadReceiptFiles(sb, {
+            main:{ path, file:source }, files,
+            progress:text => { progress.textContent = text; },
+            save:attachments => {
+              save.textContent = "กำลังออกเลขรับ…";
+              progress.textContent = "กำลังออกเลขรับและแจ้ง ผอ.";
+              return sb.rpc("saraban_receive", { ...params, p_attachments:attachments });
+            }
           });
           message = `ลงรับแล้ว เลขรับ ${regLabel(result)} · แจ้ง ผอ. แล้ว`;
+          if (files.length) message += ` · แนบ ${files.length} ไฟล์`;
           setStart.hidden = true;
           void loadNextNumber();
         }

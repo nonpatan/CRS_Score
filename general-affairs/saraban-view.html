@@ -104,6 +104,11 @@ dialog h2 + p { margin:8px 0 14px; }
 #events-list li:last-child { border:0; }
 .report-copy,#saved-order-text { white-space:pre-wrap; }
 .pdf-description summary { cursor:pointer; align-content:center; }
+.receipt-files { list-style:none; padding:0; margin:8px 0; }
+.receipt-files .entry { overflow-wrap:anywhere; }
+.receipt-files .meta svg { vertical-align:middle; }
+.receipt-files button { min-width:44px; }
+#receipt-attachments:has(.receipt-files:not([hidden])), #add-attachments { margin-top:12px; }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261214-2">
 </head>
@@ -121,7 +126,7 @@ dialog h2 + p { margin:8px 0 14px; }
       <div class="stack">
         <section class="card" id="receipt-card" aria-labelledby="detail-heading">
           <div class="badges" id="document-status"></div>
-          <h2 id="detail-heading">รายละเอียดหนังสือ</h2>
+          <h2 id="detail-heading" tabindex="-1">รายละเอียดหนังสือ</h2>
           <dl class="details" id="receipt-details"></dl>
           <div class="actions" id="clerk-actions" hidden>
             <a class="action ghost" id="edit-link" href="saraban-receive.html">แก้ไข</a>
@@ -171,6 +176,16 @@ dialog h2 + p { margin:8px 0 14px; }
 </div>
 <div class="pdf-paper" role="img" aria-label="ตัวอย่างหน้าหนังสือและตำแหน่งตรา" hidden><div class="pdf-overlays" aria-hidden="true"></div></div>
 <p class="hint pdf-status" data-pdf-status role="status"></p>
+        <div id="receipt-attachments"></div>
+        <details id="add-attachments" hidden>
+          <summary>เพิ่มไฟล์แนบ</summary>
+          <fieldset id="attachment-fields">
+            <div id="attachment-picker"></div>
+            <button type="button" class="ghost" id="save-attachments">บันทึกไฟล์แนบ</button>
+            <p class="hint" id="add-attachments-status" role="status"></p>
+            <p class="error" id="add-attachments-error" role="alert" hidden></p>
+          </fieldset>
+        </details>
         <details class="pdf-description" id="order-summary" hidden>
           <summary>อ่านข้อความเกษียน</summary>
           <p id="saved-order-text"></p>
@@ -211,7 +226,7 @@ import { sb, requireAuth, signOut, getProfile, applyRestrictedMenuAccess, fetchA
 import { FILES, SIGNATURES, MAX_FILE, UUID, assignmentText, attachmentType, buildStampedPdf, decodeImage,
   drawOrderStamp, drawReceiveStamp, dueState, dueText, fieldError, fileBytes, getRoles, html, makeToast,
   openFileTab, closePdf, openPdf, pdfViewer, regLabel, reportPath, schoolName, statusText,
-  thaiDate, thaiDateTime, todayInBangkok, uploadAndSave, userError, valueOf, wireCancel } from "./saraban-core.js?v=20261213-2";
+  thaiDate, thaiDateTime, todayInBangkok, addReceiptAttachments, receiptAttachmentList, receiptAttachmentPicker, uploadAndSave, userError, valueOf, wireCancel } from "./saraban-core.js?v=20261215-1";
 
 const session = await requireAuth();
 if (session) {
@@ -257,11 +272,51 @@ if (session) {
       box.textContent = message;
       box.hidden = !message;
     };
+    const addButton = el("save-attachments");
+    const addBox = el("add-attachments");
+    const addStatus = el("add-attachments-status");
+    const canAdd = () => isClerk && ["waiting","assigned"].includes(row.status);
+    let attachmentCount = null;
+    const picker = receiptAttachmentPicker(el("attachment-picker"), {
+      id:"view-attachments",
+      onChange: count => { addButton.disabled = !count || attachmentCount === null; }
+    });
+    const attachmentList = receiptAttachmentList(el("receipt-attachments"), sb, count => {
+      attachmentCount = count;
+      addBox.hidden = !canAdd() || count === null;
+      picker.setAttached(count ?? 0);
+    });
+    addButton.addEventListener("click", async () => {
+      if (action || !canAdd() || attachmentCount === null || !picker.files.length) return;
+      lock(true);
+      showError("add-attachments-error");
+      try {
+        const count = await addReceiptAttachments(sb, id, picker.files, text => { addStatus.textContent = text; });
+        picker.reset();
+        addBox.open = false;
+        await Promise.all([attachmentList.load(id), refreshAfterSave()]);
+        (addBox.hidden ? el("detail-heading") : addBox.querySelector("summary")).focus();
+        toast(`เพิ่มไฟล์แนบ ${count} ไฟล์แล้ว`);
+      } catch (error) {
+        showError("add-attachments-error", userError(error, "เพิ่มไฟล์แนบไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง"));
+      } finally {
+        addStatus.textContent = "";
+        lock(false);
+      }
+    });
     const ACTIVITY = {
       receive:"ลงรับหนังสือ", edit:"แก้ไขรายละเอียด", order:"สั่งการ", ack:"รับทราบ",
       report:"ส่งรายงานผล", close:"ปิดเรื่อง", cancel:"ยกเลิกหนังสือ"
     };
+    function activityText(item) {
+      if (item.action === "attach")
+        return `เพิ่มไฟล์แนบ ${item.detail.count} ไฟล์: ${item.detail.names.join(", ")}`;
+      const label = ACTIVITY[item.action];
+      return item.action === "receive" && item.detail?.attachments > 0
+        ? `${label} · แนบ ${item.detail.attachments} ไฟล์` : label;
+    }
     function render() {
+      addBox.hidden = !canAdd() || attachmentCount === null;
       el("document-status").innerHTML = `<span class="chip ${row.status}">${html(statusText(row, assignees))}</span>
         <span class="chip ${row.speed === "ด่วนที่สุด" ? "urgent-most" : row.speed === "ปกติ" ? "" : "urgent"}">${html(row.speed)}</span>`;
       el("detail-heading").textContent = `รับ ${regLabel(row)} · ${row.subject}`;
@@ -292,7 +347,7 @@ if (session) {
       }).join("");
       el("events-empty").hidden = events.length > 0;
       el("events-list").innerHTML = events.map(item =>
-        `<li><strong>${html(ACTIVITY[item.action])}</strong><br><span class="meta">${html(item.actor_name || "ระบบ")} · ${thaiDateTime(item.at)}</span></li>`).join("");
+        `<li><strong>${html(activityText(item))}</strong><br><span class="meta">${html(item.actor_name || "ระบบ")} · ${thaiDateTime(item.at)}</span></li>`).join("");
       const mine = currentAssignment();
       el("my-assignment").hidden = !mine;
       if (!mine) return;
@@ -400,7 +455,7 @@ if (session) {
 
     function lock(value) {
       action = value;
-      ack.disabled = el("report-fields").disabled = value;
+      ack.disabled = el("report-fields").disabled = el("attachment-fields").disabled = value;
     }
     ack.addEventListener("click", async () => {
       const mine = currentAssignment();
@@ -485,6 +540,7 @@ if (session) {
     void Promise.resolve(sb.from("staff_notifications").update({ read_at:new Date().toISOString() })
       .eq("user_id",session.user.id).eq("ref_id", id).is("read_at", null)).catch(() => {});
     void showDocument();
+    void attachmentList.load(id);
   }
 }
 </script>
