@@ -553,7 +553,7 @@ function syncFinanceKpiTones() {
         },
         "leave-request.html": {
           title: "ยื่นใบลา",
-          description: "ระบุวันลา ส่งใบลา และติดตามความคืบหน้า",
+          description: "ยื่นใบลา ติดตามคนแทน และตอบคำขอให้แทน",
           steps: ["กรอกใบลา", "ยื่นใบลา", "ติดตามสถานะ"],
           card: "#request-card"
         },
@@ -1067,7 +1067,7 @@ function syncFinanceKpiTones() {
     const bookLink = nav.querySelector("[data-kg-book]");
     if (bookLink) void (async () => {
       try {
-        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         // ผู้มีห้องประจำชั้นอาจไม่ได้เป็นเจ้าของวิชา จึงจำสิทธิ์เมนูสมุดแยกจากหน้ากรอก
@@ -1100,7 +1100,7 @@ function syncFinanceKpiTones() {
     } else if (kgLinks.length) {
       void (async () => {
         try {
-          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
           const { data: { session } } = await sb.auth.getSession();
           if (!session) return;
           const userId = session.user.id;
@@ -1145,7 +1145,7 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
             const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=9", appRootUrl).href);
@@ -1160,7 +1160,7 @@ function syncFinanceKpiTones() {
 
   if (moduleKey === "finance") void (async () => {
     const { FINANCE_PAGES, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, sb } =
-      await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+      await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
     const links = [...nav.querySelectorAll("[data-finance-href]")];
     const approval = links.find(link => link.dataset.financeHref === "purchase-approve.html");
     for (const link of links) {
@@ -1184,7 +1184,7 @@ function syncFinanceKpiTones() {
     const link = nav.querySelector("[data-leave-approval]");
     if (!link) return;
     const { sb, getLeaveApprovalRoles, applyRestrictedMenuAccess } =
-      await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+      await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
     const { data: { session } } = await sb.auth.getSession();
     if (!session) return;
     const roles = await getLeaveApprovalRoles();
@@ -1199,7 +1199,7 @@ function syncFinanceKpiTones() {
     if (attendanceLink && current !== "attendance-report.html") void (async () => {
       try {
         const { sb, checkDepartment, loadMyHomeroomRooms } =
-          await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+          await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const canGeneral = await checkDepartment("บริหารทั่วไป");
@@ -1218,7 +1218,7 @@ function syncFinanceKpiTones() {
       document.head.appendChild(accessStyle);
       void (async () => {
         try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+          const { sb } = await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
           const { data:{ session } } = await sb.auth.getSession();
           if (!session) return;
           const { data } = await sb.rpc("saraban_is_clerk");
@@ -1233,7 +1233,7 @@ function syncFinanceKpiTones() {
     if (healthLinks.length) void (async () => {
       try {
         const { sb, getKgHealthAccess, loadMyHomeroomRooms, toDateStr, bangkokNow } =
-          await import(new URL("supabase-client.js?v=20261215-2", appRootUrl).href);
+          await import(new URL("supabase-client.js?v=20261216-1", appRootUrl).href);
         const { data: { session } } = await sb.auth.getSession();
         if (!session) return;
         const userId = session.user.id;

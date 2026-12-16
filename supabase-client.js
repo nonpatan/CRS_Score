@@ -6710,8 +6710,88 @@ export async function getLeaveTypes(includeInactive = false) {
 // ---------- ใบลาออนไลน์ ----------
 export const LEAVE_PORTIONS = { full: "เต็มวัน", morning: "ครึ่งเช้า", afternoon: "ครึ่งบ่าย" };
 export const LEAVE_OPEN_STATUSES = ["รอคนแทน", "รอหัวหน้า", "รอ ผอ.", "ส่งกลับแก้"];
-export const LEAVE_NOTICE_KINDS = ["leave_wait_head", "leave_wait_director", "leave_returned", "leave_decided"];
+export const LEAVE_NOTICE_KINDS = [
+  "leave_wait_head", "leave_wait_director", "leave_returned", "leave_decided",
+  "leave_sub_request", "leave_sub_declined", "leave_sub_final"
+];
 export const LEAVE_HEAD_SKIPPED = "ผู้ลาเป็นหัวหน้าฝ่ายบุคคล · เสนอ ผอ. โดยตรง";
+
+export function groupLeaveDuties(items) {
+  const ordered = [...items].sort((a, b) => a.duty_date.localeCompare(b.duty_date)
+    || (a.start_time || "").localeCompare(b.start_time || "") || a.title.localeCompare(b.title, "th"));
+  const days = new Map();
+  for (const item of ordered) {
+    if (!days.has(item.duty_date)) days.set(item.duty_date, []);
+    days.get(item.duty_date).push(item);
+  }
+  return [...days].map(([date, items]) => ({ date, items }));
+}
+
+export function leaveDutyTime(item) {
+  const start = item.start_time?.slice(0, 5), end = item.end_time?.slice(0, 5);
+  return start ? (end ? `${start}–${end}` : start) : "ไม่ระบุเวลา";
+}
+
+export function leaveDutyLabel(item) {
+  return [
+    item.kind, item.title, item.rooms !== item.title ? item.rooms : null, leaveDutyTime(item),
+    item.kind === "คาบสอน" && item.periods != null ? `${Number(item.periods)} คาบ` : null
+  ].filter(Boolean).join(" · ");
+}
+
+export function leaveNoTimetableMessage(dates) {
+  return dates?.length
+    ? `วันที่ ${dates.map(thaiShortDateText).join(", ")} ไม่มีตารางสอนในระบบ ระบบไล่คาบสอนไม่ได้ กรุณาแจ้งฝ่ายบุคคลเรื่องคาบสอนวันนั้น`
+    : "";
+}
+
+export function substituteOptionsFor(item, { staff, staffId, availability = [], timetable = new Map() }) {
+  // ประจำชั้นเป็นภาระเช้า ส่วนเวรที่ไม่ระบุเวลาให้เตือนทั้งวัน
+  const start = item.start_time?.slice(0, 5) || "00:00";
+  const end = item.end_time?.slice(0, 5) || (item.kind === "ครูประจำชั้น" ? "12:00" : "24:00");
+  const warnings = new Map();
+  for (const entry of availability) {
+    if (entry.state === "ไม่อยู่") {
+      if (entry.day_portion === "morning" && start >= "12:00") continue;
+      if (entry.day_portion === "afternoon" && end <= "12:00") continue;
+      warnings.set(entry.staff_id, { rank:3, reason:"ไม่อยู่วันนั้น" });
+    } else if (entry.state === "รับแทนแล้ว" && warnings.get(entry.staff_id)?.rank !== 3
+      && (!entry.start_time || entry.start_time.slice(0, 5) < end)
+      && (!entry.end_time || entry.end_time.slice(0, 5) > start)) {
+      warnings.set(entry.staff_id, { rank:2, reason:"รับแทนแล้ว" });
+    }
+  }
+  return staff.filter(person => person.has_login && person.id !== staffId).map(person => {
+    const teaching = timetable.get(person.id);
+    const { rank, reason } = warnings.get(person.id)
+      ?? (teaching ? { rank:1, reason:`ติด${teaching}` } : { rank:0, reason:"" });
+    return { ...person, rank, reason, label:reason ? `${person.full_name} — ${reason}` : person.full_name };
+  }).sort((a, b) => a.rank - b.rank || a.full_name.localeCompare(b.full_name, "th"));
+}
+
+export function summarizeSubstitutes(duties) {
+  const people = new Map();
+  for (const item of groupLeaveDuties(duties).flatMap(day => day.items)) {
+    const staff_id = item.substitute_staff_id;
+    if (!people.has(staff_id)) people.set(staff_id, { staff_id, items:[], accepted:0, pending:0, declined:0, note:"" });
+    const person = people.get(staff_id);
+    person.items.push(item);
+    if (item.sub_status === "รับ") person.accepted++;
+    if (item.sub_status === "รอตอบ") person.pending++;
+    if (item.sub_status === "ไม่สะดวก") {
+      person.declined++;
+      if (item.decline_note) person.note = item.decline_note;
+    }
+  }
+  return [...people.values()];
+}
+
+export async function loadLeaveRequestDuties(ids) {
+  if (!ids.length) return [];
+  return leaveData(await fetchAllRowsByIds(requestIds => sb.from("staff_leave_request_duties")
+    .select("id,request_id,duty_date,item_key,kind,title,rooms,start_time,end_time,periods,subject_id,substitute_staff_id,sub_status,responded_at,decline_note,worksheet_note,coverage_skipped")
+    .in("request_id", requestIds), ids)) || [];
+}
 
 export function leaveRequestNumber(row) {
   return `ล. ${String(row.req_no).padStart(4, "0")}/${row.req_year}`;

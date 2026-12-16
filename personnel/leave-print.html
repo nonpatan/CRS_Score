@@ -94,6 +94,22 @@
   .sheet.dense .sign .txt { font-size:11px; line-height:1.25; }
   .sheet.dense .sign .pen { height:10mm; }
   .sheet.dense .sign .pen img { max-height:9mm; }
+  .paper-duties { table-layout:fixed; font-size:11.5px; line-height:1.18; }
+  .paper-duties th, .paper-duties td, .sheet.dense .paper-duties th, .sheet.dense .paper-duties td { padding:.12mm 1.1mm; }
+  .paper-duties th:nth-child(1) { width:12%; }
+  .paper-duties th:nth-child(2) { width:12%; }
+  .paper-duties th:nth-child(4) { width:22%; }
+  .paper-duties th:nth-child(5) { width:24%; }
+  .duty-day { white-space:nowrap; }
+  .sheet.duty-dense .head { grid-template-columns:16mm 1fr 44mm; }
+  .sheet.duty-dense .head img { width:16mm; height:16mm; }
+  .sheet.duty-dense .verdict { margin-top:2mm; padding-block:.8mm; }
+  .sheet.duty-dense .to { margin-top:2mm; }
+  .sheet.duty-dense .facts { margin-block:1.5mm; }
+  .sheet.duty-dense .facts div { padding-block:.8mm; }
+  .sheet.duty-dense .signs { padding-top:2mm; }
+  .sheet.duty-dense .sign { min-height:0; padding-block:1mm; }
+  .sheet.duty-dense .foot { margin-top:1.5mm; }
   .sheet.measure { width:182mm; min-height:0; margin:0; padding:0; }
   @media print {
     html, body { margin:0 !important; padding:0 !important; background:var(--white) !important; }
@@ -102,6 +118,8 @@
     .paper-preview { overflow:visible; }
     .sheet { zoom:var(--print-fit,1); width:calc(182mm / var(--print-fit,1));
       min-height:calc(272mm / var(--print-fit,1)); padding:0; margin:0; }
+    .sheet.print-pages { display:block; zoom:1; width:182mm; min-height:0; }
+    .sheet.print-pages thead { display:table-header-group; }
   }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261214-2">
@@ -111,11 +129,11 @@
 <header class="screen-only">
   <h1>พิมพ์ใบลา</h1>
   <nav class="nav" aria-label="ฝ่ายบุคคล"><a href="../dashboard.html">ภาพรวม</a><a href="#" id="btn-signout" class="crs-signout">ออกจากระบบ</a></nav>
-  <script src="../app-shell.js?v=20261215-2"></script>
+  <script src="../app-shell.js?v=20261216-1"></script>
 </header>
 <main class="academic-content" id="leave-print">
   <div class="toolbar screen-only">
-    <button type="button" id="print" disabled>พิมพ์ใบลา</button>
+    <button type="button" id="print" class="no-print" disabled>พิมพ์ใบลา</button>
     <a href="leave-request.html" id="back">← กลับใบลาของฉัน</a>
   </div>
   <div id="toast" class="notice screen-only" role="status">กำลังโหลดใบลา…</div>
@@ -125,8 +143,9 @@
 <script type="module">
 import {
   sb, requireAuth, signOut, getAcademicYears, academicYearOf, thaiShortDateText, evalThaiDateStr,
-  bangkokNow, toDateStr, leaveRequestDates, leaveRequestNumber, LEAVE_PORTIONS, LEAVE_HEAD_SKIPPED
-} from "../supabase-client.js?v=20261215-2";
+  bangkokNow, toDateStr, leaveRequestDates, leaveRequestNumber, LEAVE_PORTIONS, LEAVE_HEAD_SKIPPED,
+  groupLeaveDuties, leaveDutyTime, leaveNoTimetableMessage, loadLeaveRequestDuties, listStaffPicker
+} from "../supabase-client.js?v=20261216-1";
 import { html, valueOf, userError, thaiTime } from "../general-affairs/saraban-core.js?v=20261215-2";
 
 const params = new URLSearchParams(location.search);
@@ -168,7 +187,29 @@ function statsSection(row, statsYear) {
       <p class="hint">ลามาแล้วนับรวมใบที่อนุญาตล่วงหน้า · ครึ่งวัน = 0.5</p>`}`;
 }
 
-function render(row, year) {
+function dutiesSection(row, duties, names, requiresSubstitute) {
+  const warning = leaveNoTimetableMessage(row.no_timetable_dates);
+  const fallback = requiresSubstitute || warning ? "ไม่มีภาระที่ต้องหาคนแทน"
+    : "ฝ่ายบุคคลดูแลการจัดคนแทนในหน้าจัดคนแทนประจำวัน";
+  return `<h3>ภาระงานระหว่างลา</h3>
+    ${warning ? `<p class="hint">${html(warning)}</p>` : ""}
+    ${duties.length ? `<table class="paper-duties" aria-label="ภาระงานระหว่างลา">
+      <thead><tr><th scope="col">วัน</th><th scope="col">เวลา</th><th scope="col">รายการ / ห้อง</th>
+        <th scope="col">ผู้แทน</th><th scope="col">การตอบรับ</th></tr></thead>
+      <tbody>${groupLeaveDuties(duties).map(({ date, items }) => {
+        const day = thaiShortDateText(date).split(" ").slice(0, 2).join(" ");
+        return items.map(item => `<tr>
+          <td class="duty-day">${html(day)}</td><td>${html(leaveDutyTime(item))}</td>
+          <td>${html([item.kind, item.title, item.rooms === item.title ? "" : item.rooms].filter(Boolean).join(" · "))}</td>
+          <td>${html(names.get(item.substitute_staff_id) || "บุคลากร")}</td>
+          <td>${item.sub_status === "รับ" && item.responded_at
+            ? `รับในระบบ ${html(localDate(item.responded_at).split(" ").slice(0, 2).join(" "))} ${html(thaiTime(item.responded_at))}`
+            : html(item.sub_status)}${item.coverage_skipped ? "<br>ฝ่ายบุคคลจัดไว้ก่อนแล้ว" : ""}</td>
+        </tr>`).join("");
+      }).join("")}</tbody></table>` : `<p class="hint">${fallback}</p>`}`;
+}
+
+function render(row, year, duties, names, requiresSubstitute) {
   const allowed = row.status === "อนุญาต", refused = row.status === "ไม่อนุญาต";
   const cancelled = row.status === "ยกเลิก";
   const state = {
@@ -180,9 +221,9 @@ function render(row, year) {
     : cancelled ? `ยกเลิกเมื่อ ${localDate(row.cancelled_at)}`
     : row.status === "รอหัวหน้า" ? "อยู่ระหว่างรอหัวหน้าฝ่ายบุคคลตรวจ" : row.status === "ส่งกลับแก้" ? "รอผู้ลาแก้ไขและยื่นอีกครั้ง" : "";
   const textLength = [row.reason, row.contact, row.head_note, row.director_note].reduce((size, text) => size + (text?.length || 0), 0);
-  const dense = (row.stats_snapshot?.length || 0) > 10 || textLength > 850;
+  const dense = (row.stats_snapshot?.length || 0) > 10 || textLength > 850 || duties.length > 12;
   const ref = row.id.length > 12 ? row.id.slice(0, 4) + "…" + row.id.slice(-4) : row.id;
-  preview.innerHTML = `<article class="sheet${dense ? " dense" : ""}" aria-labelledby="paper-title">
+  preview.innerHTML = `<article class="sheet${dense ? " dense" : ""}${duties.length > 12 ? " duty-dense" : ""}" aria-labelledby="paper-title">
     <div class="head">
       <img src="../logo.png" alt="ตราโรงเรียน">
       <div><div class="school">${school}</div><h2 class="document-title" id="paper-title">ใบลา<small>· ${html(row.leave_type)}</small></h2></div>
@@ -204,8 +245,7 @@ function render(row, year) {
     ${statsSection(row, year)}
     ${row.attachment_path ? `<h3>เอกสารประกอบ</h3>
       <p class="hint">${row.leave_type === "ลาป่วย" ? "ใบรับรองแพทย์" : "เอกสารประกอบการลา"} · แนบในระบบแล้ว</p>` : ""}
-    <h3>ภาระงานระหว่างลา</h3>
-    <p class="hint">ฝ่ายบุคคลดูแลการจัดคนแทนในหน้าจัดคนแทนประจำวัน</p>
+    ${dutiesSection(row, duties, names, requiresSubstitute)}
     <div class="signs">
       <section class="sign"><h4>ผู้ลา</h4><div class="txt">ขอรับรองว่าข้อความข้างต้นเป็นความจริง</div>
         ${signatureBlock("applicant", row.staff_name, "", "วันที่ ........./........./.........", null)}</section>
@@ -219,7 +259,7 @@ function render(row, year) {
         ${signatureBlock("director", row.director_name, row.director_position, localDate(row.director_at), row.director_signature_id)}</section>
     </div>
     <footer class="foot"><span>ใบลาออนไลน์ CRS MIS · รหัสอ้างอิง ${html(ref)}</span>
-      <span>พิมพ์ ${thaiShortDateText(toDateStr(bangkokNow()))} · หน้า 1/1</span></footer>
+      <span>พิมพ์ ${thaiShortDateText(toDateStr(bangkokNow()))}<span data-single-page> · หน้า 1/1</span></span></footer>
   </article>`;
   preview.hidden = false;
 }
@@ -252,6 +292,12 @@ function fitPaper() {
   const area = sheet.getBoundingClientRect();
   sheet.classList.remove("measure");
   const fit = Math.min(1, (271 / 182 * area.width) / Math.ceil(area.height));
+  const hasDuties = !!sheet.querySelector(".paper-duties");
+  if (hasDuties && fit < 10.5 / 11.5) {
+    sheet.classList.add("print-pages");
+    sheet.querySelector("[data-single-page]").hidden = true;
+    return;
+  }
   sheet.style.setProperty("--print-fit", fit);
 }
 
@@ -267,12 +313,15 @@ async function init() {
     return;
   }
   const [result, years] = await Promise.all([
-    sb.from("staff_leave_requests").select("id,req_no,req_year,staff_name,staff_position,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,head_skipped,head_at,head_note,head_name,head_position,head_signature_id,stats_snapshot,director_at,director_note,director_name,director_position,director_signature_id,cancelled_at").eq("id", id).maybeSingle(),
+    sb.from("staff_leave_requests").select("id,req_no,req_year,staff_name,staff_position,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,head_skipped,head_at,head_note,head_name,head_position,head_signature_id,stats_snapshot,director_at,director_note,director_name,director_position,director_signature_id,cancelled_at,no_timetable_dates").eq("id", id).maybeSingle(),
     getAcademicYears()
   ]);
   const row = valueOf(result);
   if (!row) { notice.textContent = "ไม่พบใบลาหรือบัญชีนี้ไม่มีสิทธิ์เปิดดู"; return; }
-  render(row, academicYearOf(row.start_date, years));
+  const duties = await loadLeaveRequestDuties([id]);
+  const people = duties.length ? await listStaffPicker() : [];
+  const type = duties.length ? null : valueOf(await sb.from("leave_types").select("requires_substitute").eq("code", row.leave_type).maybeSingle());
+  render(row, academicYearOf(row.start_date, years), duties, new Map(people.map(person => [person.id, person.full_name])), type?.requires_substitute);
   notice.textContent = "กำลังเตรียมลายเซ็นบนใบลา…";
   await loadSignatures(row);
   await document.fonts.ready;

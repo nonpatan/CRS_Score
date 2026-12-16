@@ -15,7 +15,7 @@
 }
 * { box-sizing:border-box; }
 body { margin:0; padding:16px; font:16px/1.6 "Sarabun",sans-serif; color:var(--ink); background:var(--bg); }
-.wrap { max-width:720px; margin:auto; }
+.wrap { max-width:760px; margin:auto; }
 [hidden] { display:none !important; }
 .card { margin-bottom:16px; padding:16px; background:var(--white); border:1px solid var(--line); border-radius:14px; }
 h2, h3 { margin:0; line-height:1.35; }
@@ -57,6 +57,30 @@ button:disabled { opacity:.55; cursor:wait; }
 .toast { position:fixed; z-index:1500; inset:auto 16px max(20px,env(safe-area-inset-bottom)) auto; max-width:calc(100% - 32px);
   padding:10px 16px; border-radius:10px; background:var(--teal); color:var(--white); }
 .toast.err { background:var(--danger); }
+.view-nav { margin-bottom:12px; }
+.view-nav button[aria-current] { border-color:var(--teal); background:var(--teal-soft); }
+.sr-only { position:absolute; inline-size:1px; block-size:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); }
+.sub-count { margin-left:6px; min-width:2ch; font-variant-numeric:tabular-nums; }
+.duty-group { margin-top:10px; }
+.duty-fields { display:grid; gap:10px; }
+.duty-line { min-width:0; padding-block:8px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.duty-line:first-child { border-top:0; }
+.duty-line details { margin-top:4px; }
+.duty-line .actions { margin-top:8px; }
+.duty-line p:last-child { margin-bottom:0; }
+.error-summary, .duty-line select, #replace-title { scroll-margin-top:100px; }
+.required-error { border-color:var(--danger); }
+.error-summary { padding:12px; margin-bottom:12px; border:1px solid var(--danger); border-radius:8px; background:var(--danger-soft); color:var(--danger); }
+.error-summary a { display:block; min-height:44px; padding-block:8px; color:inherit; }
+.sub-people { margin-block:8px; }
+.sub-people details { margin-bottom:4px; }
+summary { min-height:44px; padding-block:8px; cursor:pointer; }
+.sub-people ul, .inbox-items { margin:0 0 10px; padding-left:24px; }
+.inbox-items li { margin-bottom:6px; }
+.inbox-items .hint { display:block; }
+.inbox-items .inactive { text-decoration:line-through; }
+#replace-box { margin-top:12px; }
+#duty-progress { margin:0; }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261214-2">
 </head>
@@ -65,14 +89,24 @@ button:disabled { opacity:.55; cursor:wait; }
 <header>
   <h1>ยื่นใบลา</h1>
   <nav class="nav" aria-label="ฝ่ายบุคคล"><a href="../dashboard.html">ภาพรวม</a><a href="#" id="btn-signout" class="crs-signout">ออกจากระบบ</a></nav>
-  <script src="../app-shell.js?v=20261215-2"></script>
+  <script src="../app-shell.js?v=20261216-1"></script>
 </header>
 <main class="academic-content" id="main">
   <p class="card" id="gate" role="status">กำลังโหลดข้อมูลใบลา…</p>
+  <nav class="actions view-nav" id="request-tabs" aria-label="รายการใบลา" hidden>
+    <button type="button" id="tab-own" aria-controls="own-view" aria-current="page">ใบลาของฉัน</button>
+    <button type="button" id="tab-sub" aria-controls="sub-view">ขอให้ฉันแทน <span class="sub-count" id="sub-count" aria-hidden="true"></span></button>
+  </nav>
+  <p class="sr-only" id="sub-count-live" role="status" aria-atomic="true"></p>
+  <div id="own-view">
   <section class="card request-form" id="request-card" aria-labelledby="form-title" hidden tabindex="-1">
     <h2 id="form-title">ยื่นใบลา</h2>
     <p id="edit-note" class="warn" hidden></p>
     <form id="request-form" novalidate>
+      <div class="error-summary" id="duty-summary" tabindex="-1" role="alert" hidden>
+        <strong id="duty-summary-text"></strong>
+        <div id="duty-summary-links"></div>
+      </div>
       <fieldset>
         <legend>ประเภทและวันที่ลา</legend>
         <div class="form-grid">
@@ -126,6 +160,19 @@ button:disabled { opacity:.55; cursor:wait; }
         <p class="hint" id="attachment-existing" hidden>มีไฟล์ของใบเดิมแล้ว เลือกไฟล์ใหม่หากต้องการแทนที่</p>
         <p class="error" id="attachment-error" hidden></p>
       </fieldset>
+      <fieldset id="duty-field" hidden>
+        <legend>ภาระระหว่างลา</legend>
+        <p class="hint">เลือกคนแทนให้ครบทุกรายการที่บังคับ</p>
+        <p id="duty-count" class="hint" role="status" aria-atomic="true"></p>
+        <p id="duty-progress" class="hint" role="status"></p>
+        <div class="actions"><button type="button" id="retry-duties" hidden>ลองโหลดภาระอีกครั้ง</button></div>
+        <div id="duty-content">
+          <p id="duty-warning" class="warn" hidden></p>
+          <p id="duty-picker-warning" class="warn" hidden></p>
+          <div id="duty-items"></div>
+        </div>
+        <p id="duty-fill-live" class="sr-only" role="status" aria-atomic="true"></p>
+      </fieldset>
       <div class="actions">
         <button class="primary" id="submit" type="submit">ยื่นใบลา</button>
         <button id="stop-edit" type="button" hidden>เลิกแก้ใบนี้</button>
@@ -139,6 +186,13 @@ button:disabled { opacity:.55; cursor:wait; }
     <p id="list-status" class="hint" role="status"></p>
     <div id="request-list"></div>
   </section>
+  </div>
+  <section class="card" id="sub-view" aria-labelledby="sub-title" hidden>
+    <h2 id="sub-title" tabindex="-1">ขอให้ฉันแทน</h2>
+    <p id="inbox-status" class="hint" role="status"></p>
+    <div class="actions"><button type="button" id="retry-inbox" hidden>ลองโหลดคำขออีกครั้ง</button></div>
+    <div id="inbox-list"></div>
+  </section>
   <div id="toast" class="toast" role="status" hidden></div>
 </main>
 </div>
@@ -147,9 +201,11 @@ import {
   sb, requireAuth, signOut, myStaffId, fetchAllRows, getAcademicYears,
   bangkokNow, toDateStr, addDaysStr, thaiShortDateText, evalThaiDateStr,
   createLeaveRequestStatsLoader, leaveRequestNumber, leaveRequestDates, leaveOverlaps,
-  LEAVE_PORTIONS, LEAVE_OPEN_STATUSES, markLeaveNotices
-} from "../supabase-client.js?v=20261215-2";
+  LEAVE_PORTIONS, LEAVE_OPEN_STATUSES, markLeaveNotices, listStaffPicker, loadLeaveRequestDuties,
+  groupLeaveDuties, leaveDutyLabel, leaveNoTimetableMessage, summarizeSubstitutes, substituteOptionsFor
+} from "../supabase-client.js?v=20261216-1";
 import { html, valueOf, userError, fieldError, makeToast, uploadAndSave } from "../general-affairs/saraban-core.js?v=20261215-2";
+import { busyStaffIds, loadTimetableForDate } from "../academic/timetable-fet.js?v=20261102-3";
 
 const el = id => document.getElementById(id);
 el("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
@@ -157,9 +213,14 @@ const form = el("request-form"), type = el("leave-type"), portion = el("portion"
 const start = el("start"), end = el("end"), reason = el("reason"), contact = el("contact"), attachment = el("attachment");
 const list = el("request-list"), toast = makeToast(el("toast"));
 const attachmentTypes = { "application/pdf":"pdf", "image/jpeg":"jpg", "image/png":"png" };
-const deepId = new URLSearchParams(location.search).get("id");
+const params = new URLSearchParams(location.search);
+const deepId = params.get("id");
+const subNoticeKinds = ["leave_sub_request", "leave_sub_final"];
 let session, staffId, types = [], rows = [], loadStats, editing = null, highlight = null;
 let busy = false, previewVersion = 0, previewTimer, lastStart = "";
+let picker, inbox = [], removedNotice, activeView = "own", responding = false;
+let dutyItems = [], dutyChoices = new Map(), dutyReady = false, dutyDays = [], dutyAttempted = false;
+let replacing = null, refreshVersion = 0, inboxVersion = 0, refreshTimer;
 
 function setMessage(id, message, warning = false) {
   const note = el(id);
@@ -174,6 +235,147 @@ function currentRequest() {
     start_date: start.value, end_date: portion.value === "full" ? end.value : start.value,
     reason: reason.value.trim(), contact: contact.value.trim()
   };
+}
+
+const dutyKey = item => item.duty_date + "|" + item.item_key;
+const dutyDate = date => new Intl.DateTimeFormat("th-TH", { weekday:"long", timeZone:"UTC" })
+  .format(new Date(date + "T00:00:00Z")) + " " + thaiShortDateText(date);
+const dutyParams = row => ({ p_start:row.start_date, p_end:row.end_date, p_portion:row.day_portion });
+const isPending = row => row.status === "รอคนแทน" && row.items.some(item => item.sub_status === "รอตอบ");
+
+function getPicker() {
+  picker ??= listStaffPicker().catch(error => { picker = null; throw error; });
+  return picker;
+}
+
+function teachingDuring(item, schedule) {
+  if (!schedule?.details) return new Map();
+  const from = item.start_time?.slice(0, 5) || "00:00";
+  const to = item.end_time?.slice(0, 5) || (item.kind === "ครูประจำชั้น" ? "12:00" : "24:00");
+  const ranges = (schedule.details.timetable_columns || []).filter(column =>
+    column.kind === "คาบเรียน" && column.start_time?.slice(0, 5) < to && column.end_time?.slice(0, 5) > from)
+    .map(column => ({ startSeq:column.seq, endSeq:column.seq }));
+  return busyStaffIds(schedule.details, null, ranges, { dateStr:item.duty_date, swaps:schedule.swaps });
+}
+
+async function loadDutyOptions(items, isCurrent) {
+  if (!items.length) return { options:new Map(), warning:"" };
+  const staff = await getPicker();
+  const dates = groupLeaveDuties(items);
+  const options = new Map();
+  let missing = false, next = 0;
+  async function readDays() {
+    while (isCurrent() && next < dates.length) {
+      const { date, items:day } = dates[next++];
+      const [available, schedule] = await Promise.allSettled([
+        sb.rpc("leave_substitute_availability", { p_date:date }).then(valueOf),
+        loadTimetableForDate({ sb, fetchAllRows, storage:localStorage, dateStr:date })
+      ]);
+      missing ||= available.status === "rejected" || schedule.status === "rejected";
+      for (const item of day) options.set(dutyKey(item), substituteOptionsFor(item, {
+        staff, staffId, availability:available.value || [], timetable:teachingDuring(item, schedule.value)
+      }));
+    }
+  }
+  await Promise.all(Array.from({ length:Math.min(4, dates.length) }, readDays));
+  return { options, warning:missing ? "โหลดข้อมูลคนไม่อยู่หรือคนติดสอนไม่ครบ กรุณาตรวจสอบกับคนแทนก่อนส่ง" : "" };
+}
+
+function dutyFields(items, choices, options, prefix) {
+  const indexes = new Map(items.map((item, index) => [dutyKey(item), index]));
+  return groupLeaveDuties(items).map(({ date, items:day }) => `<fieldset class="duty-group">
+    <legend>${html(dutyDate(date))}</legend><div class="duty-fields">${day.map(item => {
+      const key = dutyKey(item), id = prefix + "-" + indexes.get(key);
+      const choice = choices.get(key);
+      const people = options.get(key) || [];
+      const substitute = choice?.substitute_staff_id || "";
+      return `<div class="duty-line" data-duty-line>
+        <p id="${id}-title"><strong>${html(leaveDutyLabel(item))}</strong>
+          ${item.optional ? '<br><span class="chip">ไม่บังคับ · ยังไม่ผูกวิชา</span>' : ""}</p>
+        <label class="sr-only" for="${id}">คนแทน ${html(dutyDate(date))} ${html(leaveDutyLabel(item))}</label>
+        <select id="${id}" data-sub-choice="${indexes.get(key)}" ${item.optional ? "" : 'aria-required="true"'} aria-describedby="${id}-error">
+          <option value="">${item.optional ? "— ไม่หาคนแทน —" : "— ยังไม่เลือก —"}</option>
+          ${people.map(person => `<option value="${html(person.id)}" ${person.id === substitute ? "selected" : ""}>${html(person.label)}</option>`).join("")}
+        </select>
+        <p class="error" id="${id}-error" hidden></p>
+        ${prefix === "duty-select" ? `<div class="actions" data-fill-actions hidden><button type="button" data-fill="${indexes.get(key)}">ใช้คนนี้กับรายการที่ยังว่างทั้งหมด</button></div>` : ""}
+        ${item.kind === "คาบสอน" ? `<details ${choice?.worksheet_note ? "open" : ""}><summary>ใบงานที่ฝาก (ถ้ามี)</summary>
+          <label class="sr-only" for="${id}-worksheet">ใบงานที่ฝาก ${html(leaveDutyLabel(item))}</label>
+          <textarea id="${id}-worksheet" rows="2" maxlength="300" data-worksheet="${indexes.get(key)}">${html(choice?.worksheet_note)}</textarea></details>` : ""}
+      </div>`;
+    }).join("")}</div></fieldset>`).join("");
+}
+
+function readDutyField(event, items, choices) {
+  const control = event.target;
+  const index = control.dataset.subChoice ?? control.dataset.worksheet;
+  if (index == null) return false;
+  const item = items[Number(index)], key = dutyKey(item);
+  const choice = choices.get(key) || { date:item.duty_date, item_key:item.item_key, substitute_staff_id:"", worksheet_note:"" };
+  if (control.matches("[data-sub-choice]")) choice.substitute_staff_id = control.value;
+  else choice.worksheet_note = control.value;
+  choices.set(key, choice);
+  return true;
+}
+
+function showDutyValidation(focus = false) {
+  const required = dutyItems.filter(item => !item.optional);
+  const selects = [...el("duty-items").querySelectorAll("[data-sub-choice]")];
+  const missing = selects.filter(select => select.hasAttribute("aria-required") && !select.value);
+  const count = `เลือกแล้ว ${required.length - missing.length}/${required.length} รายการที่ต้องหาคนแทน`;
+  if (el("duty-count").textContent !== count) setMessage("duty-count", count);
+  for (const select of selects) {
+    const message = dutyAttempted && missing.includes(select) ? "กรุณาเลือกคนแทนรายการนี้" : "";
+    fieldError(select, select.id + "-error", message);
+    select.classList.toggle("required-error", !!message);
+  }
+  const showSummary = dutyAttempted && missing.length > 0;
+  el("duty-summary").hidden = !showSummary;
+  if (showSummary) {
+    el("duty-summary-text").textContent = `ยังไม่ได้เลือกคนแทน ${missing.length} รายการ`;
+    el("duty-summary-links").innerHTML = missing.map(select => {
+      const item = dutyItems[Number(select.dataset.subChoice)];
+      return `<a href="#${select.id}">${html(dutyDate(item.duty_date) + " · " + leaveDutyLabel(item))}</a>`;
+    }).join("");
+    if (focus) el("duty-summary").focus();
+  }
+  return !missing.length;
+}
+
+async function previewDuties(version, row) {
+  const current = () => version === previewVersion;
+  try {
+    const preview = valueOf(await sb.rpc("leave_duty_preview", dutyParams(row)));
+    if (!current()) return;
+    const items = preview.items || [];
+    const { options, warning } = await loadDutyOptions(items, current);
+    if (!current()) return;
+    dutyItems = items;
+    dutyDays = preview.no_timetable_dates || [];
+    setMessage("duty-warning", leaveNoTimetableMessage(dutyDays));
+    setMessage("duty-picker-warning", warning);
+    el("duty-items").innerHTML = items.length ? dutyFields(items, dutyChoices, options, "duty-select")
+      : '<p class="hint">ช่วงนี้ไม่มีคาบสอน เวร หรืองานครูประจำชั้น ส่งถึงหัวหน้าฝ่ายบุคคลได้เลย</p>';
+    for (const select of el("duty-items").querySelectorAll("[data-sub-choice]")) {
+      readDutyField({ target:select }, dutyItems, dutyChoices);
+    }
+    dutyReady = true;
+    setMessage("duty-progress", "");
+    showDutyValidation();
+  } catch (error) {
+    if (!current()) return;
+    el("duty-items").replaceChildren();
+    setMessage("duty-warning", "");
+    setMessage("duty-picker-warning", "");
+    setMessage("duty-count", "");
+    setMessage("duty-progress", userError(error, "โหลดภาระระหว่างลาไม่สำเร็จ กรุณาลองอีกครั้ง"));
+    el("retry-duties").hidden = false;
+  } finally {
+    if (current()) {
+      el("duty-content").inert = false;
+      el("duty-content").removeAttribute("aria-busy");
+    }
+  }
 }
 
 function validateDates(row, submitting = false) {
@@ -219,10 +421,25 @@ function queuePreview() {
   const version = ++previewVersion;
   const row = currentRequest();
   const invalid = validateDates(row);
+  const ready = row.leave_type && row.start_date && row.end_date && !invalid;
+  const withDuties = ready && types.find(item => item.code === row.leave_type)?.requires_substitute;
+  dutyReady = false;
+  dutyAttempted = false;
+  el("duty-summary").hidden = true;
+  el("duty-field").hidden = !withDuties;
+  el("retry-duties").hidden = true;
   for (const id of ["days-preview", "quota-preview", "overlap-preview"]) setMessage(id, "");
-  if (!row.leave_type || !row.start_date || !row.end_date || invalid) return;
+  if (!ready) return;
+  if (withDuties) {
+    el("duty-content").inert = true;
+    el("duty-content").setAttribute("aria-busy", "true");
+    setMessage("duty-progress", "กำลังโหลดภาระระหว่างลา…");
+  }
   setMessage("days-preview", "กำลังนับวันลา…");
-  previewTimer = setTimeout(() => void renderPreview(version, row), 180);
+  previewTimer = setTimeout(() => {
+    if (withDuties) void previewDuties(version, row);
+    void renderPreview(version, row);
+  }, 180);
 }
 
 async function renderPreview(version, row) {
@@ -260,10 +477,15 @@ function renderList() {
   list.innerHTML = rows.map(row => {
     const tone = row.status === "อนุญาต" ? "ok" : row.status === "ไม่อนุญาต" ? "err"
       : LEAVE_OPEN_STATUSES.includes(row.status) ? "wait" : "";
+    const people = summarizeSubstitutes(row.duties || []);
+    const acceptedAt = people.length && people.every(person => person.accepted === person.items.length)
+      ? row.duties.map(item => item.responded_at).filter(Boolean).sort().at(-1) : null;
     const timeline = [
-      [row.submitted_at, "ยื่น"], [row.returned_at, "ส่งกลับแก้"], [row.head_at, "หัวหน้าตรวจ"],
+      [row.submitted_at, "ยื่น"], [acceptedAt, "คนแทนรับครบ"], [row.returned_at, "ส่งกลับแก้"], [row.head_at, "หัวหน้าตรวจ"],
       [row.director_at, `ผอ. ${row.status}`], [row.cancelled_at, "ยกเลิก"]
-    ].filter(([date]) => date).map(([date, label]) => `${label} ${thaiShortDateText(evalThaiDateStr(date))}`).join(" → ");
+    ].filter(([date]) => date).sort(([a], [b]) => Date.parse(a) - Date.parse(b))
+      .map(([date, label]) => `${label} ${thaiShortDateText(evalThaiDateStr(date))}`).join(" → ");
+    const warning = leaveNoTimetableMessage(row.no_timetable_dates);
     return `<article class="leave-row${row.id === highlight ? " highlight" : ""}" id="leave-${html(row.id)}" tabindex="-1"
       aria-labelledby="label-${html(row.id)}">
       <div class="row-head"><h3 id="label-${html(row.id)}">${html(leaveRequestNumber(row))} · ${html(row.leave_type)}</h3>
@@ -271,13 +493,27 @@ function renderList() {
       <p class="date-line">${html(leaveRequestDates(row))} · ${LEAVE_PORTIONS[row.day_portion] || ""} · ${html(row.leave_days)} วัน</p>
       <p class="hint">${html(timeline)}</p>
       ${row.status === "ส่งกลับแก้" ? `<p class="warn"><strong>สิ่งที่ต้องแก้</strong> ${html(row.return_note)}</p>` : ""}
+      ${warning ? `<p class="warn">${html(warning)}</p>` : ""}
+      ${people.length ? `<div class="sub-people"><strong>คนแทน</strong>${people.map(person => `<details>
+        <summary>${html(staffName(person.staff_id))} · ${person.items.length} รายการ
+          ${person.accepted ? `<span class="chip ok">รับแล้ว ✓ ${person.accepted}</span>` : ""}
+          ${person.pending ? `<span class="chip wait">รอตอบ ${person.pending}</span>` : ""}
+          ${person.declined ? `<span class="chip err">ไม่สะดวก ${person.declined}</span>` : ""}</summary>
+        <ul>${person.items.map(item => `<li>${html(thaiShortDateText(item.duty_date) + " · " + leaveDutyLabel(item))}
+          <span class="hint">· ${html(subStatus(item.sub_status))}${item.worksheet_note ? ` · ใบงาน ${html(item.worksheet_note)}` : ""}</span></li>`).join("")}</ul>
+      </details>${person.note ? `<p class="hint">เหตุผลที่ไม่สะดวก · ${html(person.note)}</p>` : ""}`).join("")}</div>` : ""}
       <div class="actions">
         ${row.status === "ส่งกลับแก้" && !el("request-card").hidden ? '<button type="button" data-edit>แก้และยื่นใหม่</button>' : ""}
+        ${row.status === "รอคนแทน" ? '<button type="button" data-replace>เปลี่ยนคนแทน</button>' : ""}
         <a href="leave-print.html?id=${encodeURIComponent(row.id)}">พิมพ์ใบลา</a>
         ${LEAVE_OPEN_STATUSES.includes(row.status) ? '<button type="button" class="text-danger" data-cancel>ยกเลิกใบลา</button>' : ""}
       </div></article>`;
   }).join("");
 }
+
+const subStatus = status => status === "รับ" ? "รับแล้ว ✓" : status;
+const staffName = id => staffNames.get(id) || "บุคลากร";
+let staffNames = new Map();
 
 function focusRow(id) {
   const card = el("leave-" + id);
@@ -288,6 +524,11 @@ function focusRow(id) {
 
 function setEditing(row) {
   editing = row;
+  dutyChoices = new Map((row?.duties || []).map(item => [dutyKey(item), {
+    date:item.duty_date, item_key:item.item_key, substitute_staff_id:item.substitute_staff_id, worksheet_note:item.worksheet_note || ""
+  }]));
+  el("duty-items").replaceChildren();
+  for (const id of ["duty-warning", "duty-picker-warning", "duty-count"]) setMessage(id, "");
   form.reset();
   lastStart = row?.start_date || "";
   type.value = row?.leave_type || types[0]?.code || "";
@@ -307,10 +548,92 @@ function setEditing(row) {
 }
 
 async function loadRows() {
-  rows = valueOf(await fetchAllRows(() => sb.from("staff_leave_requests").select(
-    "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,director_at,cancelled_at"
+  const version = ++refreshVersion;
+  const fresh = valueOf(await fetchAllRows(() => sb.from("staff_leave_requests").select(
+    "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,head_skipped,director_at,cancelled_at,no_timetable_dates"
   ).eq("staff_id", staffId).order("submitted_at", { ascending:false }))) || [];
+  const duties = await loadLeaveRequestDuties(fresh.map(row => row.id));
+  const people = duties.length ? await getPicker().catch(() => []) : [];
+  if (version !== refreshVersion || replacing) return;
+  staffNames = new Map(people.map(person => [person.id, person.full_name]));
+  const byRequest = new Map(fresh.map(row => [row.id, []]));
+  for (const item of duties) byRequest.get(item.request_id)?.push(item);
+  for (const row of fresh) row.duties = byRequest.get(row.id);
+  if (JSON.stringify(fresh) === JSON.stringify(rows) && list.childElementCount) return;
+  rows = fresh;
   renderList();
+}
+
+function renderInbox() {
+  const count = inbox.filter(isPending).length;
+  el("sub-count").textContent = String(count);
+  el("tab-sub").setAttribute("aria-label", `ขอให้ฉันแทน รอตอบ ${count} ใบ`);
+  const live = `ขอให้ฉันแทน รอตอบ ${count} ใบ`;
+  if (el("sub-count-live").textContent !== live) el("sub-count-live").textContent = live;
+  setMessage("inbox-status", inbox.length || removedNotice ? "" : "ยังไม่มีใครขอให้คุณแทน");
+  el("inbox-list").innerHTML = inbox.map(row => {
+    const pending = isPending(row) ? row.items.filter(item => item.sub_status === "รอตอบ").length : 0;
+    const ended = ["ไม่อนุญาต", "ยกเลิก"].includes(row.status);
+    const allowed = row.status === "อนุญาต";
+    const state = allowed ? "อนุญาตแล้ว · ไปแทนตามนี้" : ended ? `${row.status} · ไม่ต้องไปแทน` : row.status;
+    return `<article class="leave-row${row.request_id === deepId ? " highlight" : ""}" id="sub-${html(row.request_id)}"
+      tabindex="-1" aria-labelledby="sub-title-${html(row.request_id)}">
+      <div class="row-head"><h3 id="sub-title-${html(row.request_id)}">${html(row.staff_name)} ขอให้คุณแทน</h3>
+        <span class="chip ${ended ? "err" : allowed ? "ok" : "wait"}">${html(state)}</span></div>
+      <p class="date-line">${html(leaveRequestNumber(row))} · ${html(leaveRequestDates(row))} · ${LEAVE_PORTIONS[row.day_portion] || ""}</p>
+      ${groupLeaveDuties(row.items).map(({ date, items }) => `<div class="duty-line">
+        <p><strong>${html(dutyDate(date))}</strong></p><ul class="inbox-items">${items.map(item => `<li>
+          <span${ended ? ' class="inactive"' : ""}>${html(leaveDutyLabel(item))}</span>
+          <span class="hint">${html(subStatus(item.sub_status))}${item.decline_note ? ` · ${html(item.decline_note)}` : ""}</span>
+          ${item.worksheet_note ? `<span class="hint">ใบงานที่ฝาก · ${html(item.worksheet_note)}</span>` : ""}</li>`).join("")}</ul></div>`).join("")}
+      ${pending ? `<div class="actions">
+        <button type="button" class="primary" data-answer="รับ">รับแทนทั้งหมด ${pending} รายการ</button>
+        <button type="button" data-answer="ไม่สะดวก">ไม่สะดวก</button>
+      </div><p class="hint" data-answer-progress role="status"></p>` : ""}
+    </article>`;
+  }).join("") + (removedNotice ? `<article class="leave-row highlight" id="sub-${html(removedNotice.ref_id)}" tabindex="-1">
+    <h3>${html(removedNotice.title)}</h3><p>${html(removedNotice.body)}</p></article>` : "");
+}
+
+function acknowledgeInbox() {
+  const ids = inbox.map(row => row.request_id);
+  if (removedNotice) ids.push(removedNotice.ref_id);
+  if (ids.length) void markLeaveNotices(session.user.id, ids, subNoticeKinds).catch(() => {});
+}
+
+async function loadInbox(force = false) {
+  const version = ++inboxVersion;
+  try {
+    const fresh = valueOf(await sb.rpc("leave_substitute_inbox")) || [];
+    if (version !== inboxVersion || (responding && !force)) return;
+    el("retry-inbox").hidden = true;
+    if (force || JSON.stringify(inbox) !== JSON.stringify(fresh)) {
+      inbox = fresh;
+      renderInbox();
+    } else setMessage("inbox-status", inbox.length || removedNotice ? "" : "ยังไม่มีใครขอให้คุณแทน");
+    if (activeView === "sub") acknowledgeInbox();
+  } catch (error) {
+    if (version !== inboxVersion) return;
+    setMessage("inbox-status", userError(error, "โหลดคำขอให้แทนไม่สำเร็จ กรุณาลองอีกครั้ง"));
+    el("retry-inbox").hidden = false;
+  }
+}
+
+function selectView(view, id) {
+  activeView = view;
+  el("own-view").hidden = view !== "own";
+  el("sub-view").hidden = view !== "sub";
+  el("gate").hidden = view !== "own" || !el("gate").textContent;
+  el("tab-" + view).setAttribute("aria-current", "page");
+  el(view === "own" ? "tab-sub" : "tab-own").removeAttribute("aria-current");
+  if (view === "sub") {
+    acknowledgeInbox();
+    const target = id && el("sub-" + id);
+    if (target) {
+      target.focus({ preventScroll:true });
+      target.scrollIntoView({ block:"nearest" });
+    }
+  } else if (id) focusRow(id);
 }
 
 async function submit(event) {
@@ -325,6 +648,17 @@ async function submit(event) {
   setMessage("save-error", "");
   const firstInvalid = !config ? type : dateField || (!row.reason ? reason : null);
   if (firstInvalid) return firstInvalid.focus();
+  let subs;
+  if (config.requires_substitute) {
+    if (!dutyReady) {
+      setMessage("save-error", "กรุณารอให้โหลดภาระระหว่างลาสำเร็จก่อนยื่นใบลา");
+      if (!el("retry-duties").hidden) el("retry-duties").focus();
+      return;
+    }
+    dutyAttempted = true;
+    if (!showDutyValidation(true)) return;
+    subs = dutyItems.map(item => dutyChoices.get(dutyKey(item)));
+  }
 
   const attach = config.attach_from_days != null;
   const file = attach ? attachment.files[0] : null;
@@ -334,6 +668,7 @@ async function submit(event) {
     return attachment.focus();
   }
   const original = editing;
+  closeReplacement();
   busy = true;
   form.setAttribute("aria-busy", "true");
   el("submit").disabled = el("stop-edit").disabled = true;
@@ -358,17 +693,24 @@ async function submit(event) {
       return sb.rpc("leave_request_save", {
         p_id: original?.id || null, p_leave_type: row.leave_type, p_day_portion: row.day_portion,
         p_start: row.start_date, p_end: row.end_date, p_reason: row.reason, p_contact: row.contact || null,
-        p_attachment_path: path
+        p_attachment_path: path, ...(subs ? { p_subs:subs } : {})
       });
     };
     if (file) el("progress").textContent = "ขั้น 1 จาก 2 · กำลังอัปโหลดเอกสาร…";
     const saved = file ? await uploadAndSave(sb, "staff-leave-files", path, file, file.type, save) : valueOf(await save());
     highlight = saved.id;
     const submittedAt = original?.submitted_at ?? new Date().toISOString();
-    rows = [{ ...row, ...saved, submitted_at: submittedAt }, ...rows.filter(item => item.id !== saved.id)];
+    rows = [{ ...row, ...saved, submitted_at: submittedAt, no_timetable_dates:subs ? dutyDays : [] },
+      ...rows.filter(item => item.id !== saved.id)];
     setEditing(null);
     renderList();
-    toast(`ยื่นใบลา ${leaveRequestNumber(saved)} แล้ว · ${saved.status === "รอ ผอ." ? "รอ ผอ. อนุญาต" : "รอหัวหน้าฝ่ายบุคคลตรวจ"}`);
+    if (subs) await loadRows().catch(() => setMessage("list-status", "ยื่นสำเร็จแล้ว โหลดรายการคนแทนไม่สำเร็จ กรุณาโหลดหน้าใหม่"));
+    const substituteCount = new Set(subs?.filter(item => item.substitute_staff_id).map(item => item.substitute_staff_id)).size;
+    const routedTo = rows.find(item => item.id === saved.id)?.head_skipped ? " ผอ." : "หัวหน้า";
+    const next = saved.status === "รอคนแทน"
+      ? `ส่งคำขอถึงคนแทน ${substituteCount} คนแล้ว · ใบลาจะไปถึง${routedTo}เมื่อทุกคนรับ`
+      : saved.status === "รอ ผอ." ? "รอ ผอ. อนุญาต" : "รอหัวหน้าฝ่ายบุคคลตรวจ";
+    toast(`ยื่นใบลา ${leaveRequestNumber(saved)} แล้ว · ${next}`);
     focusRow(saved.id);
   } catch (error) {
     setMessage("save-error", userError(error, "ยื่นใบลาไม่สำเร็จ กรุณาตรวจรายการของคุณก่อนลองอีกครั้ง"));
@@ -382,7 +724,183 @@ async function submit(event) {
   }
 }
 
+function closeReplacement() {
+  el("replace-box")?.remove();
+  replacing = null;
+}
+
+async function openReplacement(card, row) {
+  closeReplacement();
+  const state = { id:row.id };
+  replacing = state;
+  card.insertAdjacentHTML("beforeend", `<form id="replace-box" novalidate aria-labelledby="replace-title">
+    <h3 id="replace-title" tabindex="-1">เปลี่ยนคนแทน · ${html(leaveRequestNumber(row))}</h3>
+    <p class="hint" role="status" id="replace-progress">กำลังโหลดรายการคนแทน…</p>
+    <p class="warn" id="replace-warning" hidden></p>
+    <p class="error" id="replace-error" role="alert" hidden></p>
+    <div id="replace-fields"></div>
+    <div class="actions">
+      <button type="submit" class="primary" id="replace-save" hidden>บันทึกคนแทน</button>
+      <button type="button" id="replace-close">ปิดการเปลี่ยนคนแทน</button>
+    </div>
+  </form>`);
+  el("replace-title").focus();
+  el("replace-close").onclick = () => {
+    closeReplacement();
+    card.querySelector("[data-replace]").focus();
+    void loadRows().catch(() => {});
+  };
+  const current = () => replacing === state;
+  try {
+    const [preview, fresh] = await Promise.all([
+      sb.rpc("leave_duty_preview", dutyParams(row)).then(valueOf),
+      loadLeaveRequestDuties([row.id])
+    ]);
+    if (!current()) return;
+    const saved = new Map(fresh.map(item => [dutyKey(item), item]));
+    const items = (preview.items || []).filter(item => saved.get(dutyKey(item))?.sub_status !== "รับ");
+    const initial = new Map(items.map(item => {
+      const existing = saved.get(dutyKey(item));
+      return [dutyKey(item), { date:item.duty_date, item_key:item.item_key,
+        substitute_staff_id:existing?.substitute_staff_id || "", worksheet_note:existing?.worksheet_note || "" }];
+    }));
+    const choices = new Map([...initial].map(([key, choice]) => [key, { ...choice }]));
+    const { options, warning } = await loadDutyOptions(items, current);
+    if (!current()) return;
+    setMessage("replace-warning", warning);
+    setMessage("replace-progress", items.length ? "" : "ไม่มีรายการที่เปลี่ยนคนแทนได้");
+    el("replace-fields").innerHTML = dutyFields(items, choices, options, "replace-select");
+    const fields = el("replace-fields");
+    for (const select of fields.querySelectorAll("[data-sub-choice]")) {
+      readDutyField({ target:select }, items, choices);
+    }
+    const updateField = event => {
+      if (!readDutyField(event, items, choices)) return;
+      if (event.target.matches("[data-sub-choice]")) fieldError(event.target, event.target.id + "-error");
+      setMessage("replace-error", "");
+    };
+    fields.addEventListener("change", updateField);
+    fields.addEventListener("input", updateField);
+    el("replace-save").hidden = !items.length;
+    el("replace-box").onsubmit = async event => {
+      event.preventDefault();
+      if (busy) return;
+      const missing = [...fields.querySelectorAll('[aria-required="true"]')].filter(select => !select.value);
+      for (const select of missing) fieldError(select, select.id + "-error", "กรุณาเลือกคนแทนรายการนี้");
+      if (missing.length) { missing[0].focus(); return; }
+      const changes = [...choices].flatMap(([key, choice]) => {
+        const old = initial.get(key);
+        return choice.substitute_staff_id !== old.substitute_staff_id ||
+          (choice.substitute_staff_id && choice.worksheet_note !== old.worksheet_note) ? [choice] : [];
+      });
+      if (!changes.length) {
+        setMessage("replace-error", "กรุณาเปลี่ยนคนแทนหรือใบงานก่อนบันทึก");
+        return;
+      }
+      busy = true;
+      const controls = [...el("replace-box").querySelectorAll("select,textarea,button")];
+      for (const control of controls) control.disabled = true;
+      setMessage("replace-progress", "กำลังบันทึกคนแทน…");
+      try {
+        const result = valueOf(await sb.rpc("leave_request_set_substitutes", { p_id:row.id, p_subs:changes }));
+        closeReplacement();
+        row.status = result.status;
+        await loadRows().catch(() => setMessage("list-status", "บันทึกสำเร็จแล้ว โหลดรายการคนแทนไม่สำเร็จ กรุณาโหลดหน้าใหม่"));
+        focusRow(row.id);
+        toast("บันทึกคนแทนแล้ว");
+      } catch (error) {
+        setMessage("replace-error", userError(error, "บันทึกคนแทนไม่สำเร็จ กรุณาลองอีกครั้ง"));
+        setMessage("replace-progress", "");
+      } finally {
+        busy = false;
+        for (const control of controls) control.disabled = false;
+      }
+    };
+  } catch (error) {
+    if (!current()) return;
+    setMessage("replace-progress", "");
+    setMessage("replace-error", userError(error, "โหลดรายการคนแทนไม่สำเร็จ กรุณาปิดแล้วลองอีกครั้ง"));
+  }
+}
+
+el("inbox-list").addEventListener("click", async event => {
+  const button = event.target.closest("[data-answer]");
+  if (!button || responding) return;
+  const card = button.closest("article");
+  const row = inbox.find(item => "sub-" + item.request_id === card.id);
+  if (!row || !isPending(row)) return;
+  responding = true;
+  const buttons = [...card.querySelectorAll("button")];
+  for (const action of buttons) action.disabled = true;
+  const progress = card.querySelector("[data-answer-progress]");
+  const answer = button.dataset.answer;
+  let returnedFocus = false;
+  try {
+    const confirmed = answer === "ไม่สะดวก" ? await window.crsAskConfirm({
+      title:"แจ้งว่าไม่สะดวกรับแทน", message:`ระบบจะแจ้ง ${row.staff_name} ให้เลือกคนแทนใหม่`,
+      reasonLabel:"เหตุผลที่ไม่สะดวก (ไม่บังคับ)", reasonOptional:true, reasonMaxLength:200, okLabel:"ยืนยันว่าไม่สะดวก"
+    }) : null;
+    if (answer === "ไม่สะดวก" && !confirmed) return;
+    progress.textContent = "กำลังส่งคำตอบ…";
+    const result = valueOf(await sb.rpc("leave_substitute_respond", {
+      p_id:row.request_id, p_answer:answer, p_note:confirmed?.reason || null
+    }));
+    row.status = result.status;
+    for (const item of row.items.filter(item => item.sub_status === "รอตอบ")) {
+      item.sub_status = answer;
+      if (confirmed?.reason) item.decline_note = confirmed.reason;
+    }
+    renderInbox();
+    await loadInbox(true);
+    toast(answer === "รับ" ? `รับแทนแล้ว ${result.items} รายการ` : "แจ้งผู้ลาแล้วว่าคุณไม่สะดวก");
+    el(card.id)?.focus();
+    returnedFocus = true;
+  } catch (error) {
+    toast(userError(error, "ส่งคำตอบไม่สำเร็จ กรุณาลองอีกครั้ง"), false);
+  } finally {
+    responding = false;
+    progress.textContent = "";
+    for (const action of buttons) action.disabled = false;
+    if (!returnedFocus) button.focus();
+  }
+});
+
 form.addEventListener("submit", submit);
+el("retry-duties").addEventListener("click", queuePreview);
+el("duty-summary-links").addEventListener("click", event => {
+  const link = event.target.closest("a");
+  if (!link) return;
+  event.preventDefault();
+  el(link.hash.slice(1))?.focus();
+});
+el("duty-items").addEventListener("input", event => {
+  if (event.target.matches("[data-worksheet]")) readDutyField(event, dutyItems, dutyChoices);
+});
+el("duty-items").addEventListener("change", event => {
+  if (!readDutyField(event, dutyItems, dutyChoices) || !event.target.matches("[data-sub-choice]")) return;
+  for (const action of el("duty-items").querySelectorAll("[data-fill-actions]")) action.hidden = true;
+  event.target.closest("[data-duty-line]").querySelector("[data-fill-actions]").hidden = !event.target.value;
+  showDutyValidation();
+});
+el("duty-items").addEventListener("click", event => {
+  const button = event.target.closest("[data-fill]");
+  if (!button) return;
+  const choice = dutyChoices.get(dutyKey(dutyItems[Number(button.dataset.fill)]));
+  let filled = 0;
+  for (const select of el("duty-items").querySelectorAll('[aria-required="true"]')) {
+    if (select.value) continue;
+    select.value = choice.substitute_staff_id;
+    if (select.value) {
+      readDutyField({ target:select }, dutyItems, dutyChoices);
+      filled++;
+    }
+  }
+  setMessage("duty-fill-live", filled ? `เติมให้ ${filled} รายการ` : "ไม่มีรายการบังคับที่ยังว่าง");
+  showDutyValidation();
+});
+el("tab-own").onclick = () => selectView("own");
+el("tab-sub").onclick = () => selectView("sub");
+el("retry-inbox").onclick = () => void loadInbox(true);
 el("stop-edit").addEventListener("click", () => {
   const id = editing?.id;
   setEditing(null);
@@ -408,9 +926,11 @@ list.addEventListener("click", async event => {
   const row = rows.find(item => "leave-" + item.id === card?.id);
   if (!row || busy) return;
   if (event.target.closest("[data-edit]")) {
+    closeReplacement();
     setEditing(row);
     el("request-card").focus();
   }
+  if (event.target.closest("[data-replace]")) { void openReplacement(card, row); return; }
   if (!event.target.closest("[data-cancel]")) return;
   busy = true;
   try {
@@ -421,6 +941,7 @@ list.addEventListener("click", async event => {
     });
     if (!confirmed) return;
     valueOf(await sb.rpc("leave_request_cancel", { p_id: row.id, p_reason: confirmed.reason || null }));
+    closeReplacement();
     row.status = "ยกเลิก";
     row.cancelled_at = new Date().toISOString();
     if (editing?.id === row.id) setEditing(null);
@@ -449,17 +970,48 @@ async function init() {
     !types.length ? "ยังไม่มีประเภทการลาที่เปิดให้ยื่น กรุณาติดต่อฝ่ายบุคคล" : "";
   setMessage("gate", gate);
   el("request-card").hidden = !!gate;
-  if (!staffId) return;
-  el("history").hidden = false;
-  setMessage("list-status", "กำลังโหลดใบลาของฉัน…");
+  el("request-tabs").hidden = false;
+  el("history").hidden = !staffId;
+  setMessage("inbox-status", "กำลังโหลดคำขอให้แทน…");
+  if (staffId) setMessage("list-status", "กำลังโหลดใบลาของฉัน…");
   if (!gate) setEditing(null);
-  try { await loadRows(); }
-  catch { setMessage("list-status", "โหลดใบลาของฉันไม่สำเร็จ กรุณาโหลดหน้าใหม่"); return; }
+  if (params.get("tab") === "sub") selectView("sub");
+  await Promise.all([
+    staffId ? loadRows().catch(() => setMessage("list-status", "โหลดใบลาของฉันไม่สำเร็จ กรุณาโหลดหน้าใหม่")) : null,
+    loadInbox(true)
+  ]);
   if (deepId && rows.some(row => row.id === deepId)) {
     highlight = deepId;
     renderList();
-    focusRow(deepId);
-    void markLeaveNotices(session.user.id, [deepId], ["leave_returned", "leave_decided"]).catch(() => {});
+    selectView("own", deepId);
+    void markLeaveNotices(session.user.id, [deepId], ["leave_returned", "leave_decided", "leave_sub_declined"]).catch(() => {});
+  } else if (deepId && inbox.some(row => row.request_id === deepId)) {
+    selectView("sub", deepId);
+  } else if (deepId && /^[\da-f-]{36}$/i.test(deepId)) {
+    // เมื่อถูกเปลี่ยนออก RPC กล่องคำขอไม่มีรายการแล้ว ใช้ข้อความแจ้งเตือนของบัญชีนี้
+    removedNotice = await sb.from("staff_notifications").select("ref_id,title,body").eq("user_id", session.user.id)
+      .eq("kind", "leave_sub_final").eq("ref_id", deepId).maybeSingle().then(valueOf).catch(() => null);
+    if (removedNotice) {
+      renderInbox();
+      selectView("sub", deepId);
+    } else toast("ไม่พบใบลาหรือคำขอให้แทนจากลิงก์นี้", false);
+  }
+  function scheduleRefresh() {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      if (staffId && !busy && !replacing) void loadRows().catch(() => {});
+      if (!responding) void loadInbox();
+    }, 300);
+  }
+  if (staffId) {
+    sb.channel("leave-request")
+      .on("postgres_changes", { event:"*", schema:"public", table:"staff_leave_requests" }, scheduleRefresh)
+      .on("postgres_changes", { event:"*", schema:"public", table:"staff_leave_request_duties" }, scheduleRefresh)
+      .on("postgres_changes", { event:"INSERT", schema:"public", table:"staff_notifications", filter:`user_id=eq.${session.user.id}` }, scheduleRefresh)
+      .subscribe();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") scheduleRefresh();
+    });
   }
 }
 init().catch(error => setMessage("gate", userError(error, "โหลดข้อมูลใบลาไม่สำเร็จ กรุณาโหลดหน้าใหม่")));
