@@ -7427,6 +7427,23 @@ export function summarizeCoverageItem(item, rows = []) {
   return { taughtBySub, swapped, planned, remaining, complete };
 }
 
+// ใช้ 4 คาบเป็นจุดเตือนเมื่อไม่มีตารางหรือประวัติให้เทียบ เพื่อให้ตรวจยอดที่ผิดปกติก่อนบันทึก
+const COVERAGE_PERIODS_SOFT_MAX = 4;
+
+export function coveragePeriodsCheck(item, rows, { rowId, periods }) {
+  if (periods === null || item.kind !== "วิชา") return null;
+
+  const otherTotal = rows.reduce((sum, row) =>
+    row.id === rowId ? sum : sum + (Number(row.periods) || 0), 0);
+  const total = otherTotal + periods;
+  const suggested = Number(item.suggestedPeriods);
+  const limit = suggested > 0 ? suggested : COVERAGE_PERIODS_SOFT_MAX;
+  if (total <= limit) return null;
+
+  const source = suggested > 0 ? (item.scheduleSlots?.length ? "ตาราง" : "ประวัติ") : "ทั่วไป";
+  return { total, otherTotal, periods, limit, source };
+}
+
 // ---------- สิทธิ์เช็คชื่อของคนแทนในวันที่เลือก ----------
 // ต้องกรอง substitute_staff_id เสมอ: ฝ่ายบุคคลอ่าน coverage_assignments ได้ทุกแถว
 // ถ้าพึ่ง RLS อย่างเดียว หน้าจอของฝ่ายบุคคลจะปลดล็อกวิชา/ห้องของคนอื่นทั้งหมดผิด ๆ

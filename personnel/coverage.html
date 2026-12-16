@@ -174,7 +174,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261216-1"></script>
+    <script src="../app-shell.js?v=20261216-2"></script>
   </header>
   <main class="academic-content">
 
@@ -261,10 +261,11 @@
 <script type="module">
 import {
   sb, fetchAllRows, requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, personnelAccessDeniedHtml,
-  loadCoverageDay, summarizeCoverageItem, buildCoverageRow, createCoverageAssignment, updateCoverageAssignment,
+  loadCoverageDay, summarizeCoverageItem, coveragePeriodsCheck,
+  buildCoverageRow, createCoverageAssignment, updateCoverageAssignment,
   deleteCoverageAssignment, saveDutyRosterEntry, removeDutyRosterEntry,
   COVERAGE_DUTY_NOTE, isCoverageDutyRow, bangkokNow, toDateStr
-} from "../supabase-client.js?v=20261216-1";
+} from "../supabase-client.js?v=20261216-2";
 import { loadTimetableForDate, staffDaySchedule, subjectPeriodsFromSchedule, busyStaffIds } from "../academic/timetable-fet.js?v=20261102-3";
 
 const session = await requireAuth();
@@ -690,6 +691,23 @@ if (session) {
       return null;
     };
 
+    function confirmCoveragePeriods(item, { total, otherTotal, periods, limit, source }) {
+      const opening = {
+        "ตาราง": `ตารางสอนวันนี้ ${item.label} มี ${limit} คาบ แต่กรอกรวมเป็น ${total} คาบ`,
+        "ประวัติ": `ปกติ ${item.label} สอนวันละ ${limit} คาบ แต่กรอกรวมเป็น ${total} คาบ`,
+        "ทั่วไป": `${item.label} กรอกรวม ${total} คาบในวันเดียว ซึ่งมากผิดปกติ`
+      };
+      const breakdown = otherTotal > 0 ? ` (คนแทนคนอื่นรวม ${otherTotal} คาบ + แถวนี้ ${periods} คาบ)` : "";
+      return window.crsAskConfirm({
+        title: "จำนวนคาบมากกว่าปกติ",
+        message: opening[source] + breakdown + " · ตรวจตัวเลขอีกครั้ง ถ้าถูกแล้ว เช่น สอนเพิ่มนอกตาราง ให้กดบันทึก",
+        okLabel: `บันทึก ${periods} คาบ`,
+        cancelLabel: "กลับไปแก้",
+        danger: false,
+        enterConfirms: false
+      });
+    }
+
     // วิชาบันทึกแยกแถวตามคน จึงแก้คน/คาบ/วิธีจัดของแต่ละแถวได้อิสระ
     async function onSubjectPick(sel) {
       if (busy) return;
@@ -710,15 +728,25 @@ if (session) {
       if (periods !== null && !isValidPeriods(periods)) {
         toast(PERIODS_HINT, true); sel.value = saved?.substitute_staff_id || ""; return;
       }
+      const { item } = found;
+      const date = day.date;
+      const check = !saved && periods !== null && coveragePeriodsCheck(
+        item, day.byKey.get(item.key) || [], { rowId: null, periods }
+      );
       busy = true;
-      sel.disabled = true;
       try {
+        if (check && !await confirmCoveragePeriods(item, check)) {
+          sel.value = "";
+          periodsInput.focus();
+          return;
+        }
+        sel.disabled = true;
         if (saved) {
           await updateCoverageAssignment(saved.id, { substitute_staff_id: newId });
         } else {
           const arrangement = rowElement.querySelector("input.arrangement:checked").value;
           await createCoverageAssignment(buildCoverageRow({
-            date: day.date, item: found.item, absentee: found.entry,
+            date, item, absentee: found.entry,
             substituteStaffId: newId, arrangement, periods,
             worksheetNote: arrangement === "สอนแทน" ? rowElement.querySelector("input.worksheet")?.value.trim() : null,
             createdBy: session.user.id
@@ -887,9 +915,19 @@ if (session) {
         return;
       }
 
+      const found = findItem(input.closest(".item")?.dataset.itemKey);
+      const item = found?.item;
+      const check = item && coveragePeriodsCheck(
+        item, day.byKey.get(item.key) || [], { rowId: input.dataset.id, periods }
+      );
       busy = true;
-      input.disabled = true;
       try {
+        if (check && !await confirmCoveragePeriods(item, check)) {
+          input.value = oldValue;
+          input.focus();
+          return;
+        }
+        input.disabled = true;
         await updateCoverageAssignment(input.dataset.id, { periods });
         toast(periods == null ? "ล้างจำนวนคาบแล้ว" : "บันทึกจำนวนคาบแล้ว");
         await reload();
