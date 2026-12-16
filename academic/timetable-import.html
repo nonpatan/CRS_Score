@@ -42,6 +42,8 @@ button:disabled { opacity:.45; cursor:default; }
 .item { border-top:1px solid var(--line); padding:12px 0; }
 .item:first-child { border-top:0; }
 .item-title { font-weight:600; }
+#timetable-list .item { overflow-wrap:anywhere; }
+.edit-box input[aria-invalid="true"] { border-color:var(--danger); }
 .stepper { display:flex; flex-wrap:wrap; gap:8px; padding:0; list-style:none; }
 .stepper li { padding:6px 10px; border:1px solid var(--line); border-radius:99px; color:var(--muted); }
 .stepper li[aria-current="step"] { background:var(--teal-soft); border-color:var(--teal); color:var(--teal); font-weight:600; }
@@ -121,6 +123,7 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp
 const weekdayName = ['','จันทร์','อังคาร','พุธ','พฤหัสบดี','ศุกร์','เสาร์','อาทิตย์'];
 const dateThai = date => date ? new Intl.DateTimeFormat('th-TH',{day:'numeric',month:'short',year:'numeric'}).format(new Date(`${date}T12:00:00`)) : '—';
 let years=[], timetables=[], raw=null, lessons=[], filename='', replaceId=null, importedId=null;
+let listRequest=0;
 let staff=[], subjects=[], facilities=[], savedMaps=[], integrationMembers=[], subjectRows=[];
 const selections = { teachers:new Map(), subjects:new Map(), facilities:new Map() };
 function toast(message, ok=true) { const el=$('toast'); el.textContent=message; el.className=`toast ${ok?'ok':'err'}`; clearTimeout(toast.timer); toast.timer=setTimeout(()=>el.className='toast',4500); }
@@ -129,15 +132,168 @@ function setStep(n) { for(let i=1;i<=3;i++) { const el=$(`progress-${i}`); i===n
 function option(value,label,selected=false) { return `<option value="${esc(value)}" ${selected?'selected':''}>${esc(label)}</option>`; }
 function schoolYearOptions() { return years.map(year=>option(year.year,year.year)).join(''); }
 async function loadList() {
+  const request=++listRequest;
+  const year=$('list-year').value;
   $('timetable-list').textContent='กำลังโหลดตารางสอน…';
   try {
     const result=await sb.from('timetables').select('id,year,term,name,start_date,end_date,status,source_note,source,timetable_lessons(id,timetable_placements(id))')
-      .eq('year',$('list-year').value).order('start_date',{ascending:false});
+      .eq('year',year).order('start_date',{ascending:false});
+    if(request!==listRequest) return false;
     timetables=fail(result,'โหลดตารางสอน');
-    $('timetable-list').innerHTML=timetables.length ? timetables.map(row=>`<div class="item" data-id="${esc(row.id)}"><div class="item-title">${esc(row.name)} · ${esc(row.status)}</div><div class="meta">${dateThai(row.start_date)}–${dateThai(row.end_date)} · ${row.timetable_lessons?.reduce((n,lesson)=>n+(lesson.timetable_placements?.length||0),0) || 0} คาบ · ${esc(row.source_note || row.source || '—')}</div><div class="actions"><button type="button" class="ghost" data-action="edit">แก้ชื่อ/ช่วงวันที่</button>${row.status==='ร่าง'?'<button type="button" class="ghost" data-action="activate">เปิดใช้งาน</button><button type="button" class="ghost" data-action="replace">นำเข้าทับ</button><button type="button" class="danger" data-action="delete">ลบ</button>':'<button type="button" class="ghost" data-action="draft">กลับเป็นร่าง</button>'}</div><div class="edit-box" hidden></div></div>`).join('') : '<p class="empty">ยังไม่มีตารางสอนของปีนี้ · เริ่มที่ขั้นที่ 1 ด้านล่าง</p>';
-  } catch(error) { $('timetable-list').innerHTML=`<p class="error" role="alert">${esc(error.message)}</p>`; }
+    $('timetable-list').innerHTML=timetables.length ? timetables.map(renderTimetableRow).join('') : '<p class="empty">ยังไม่มีตารางสอนของปีนี้ · เริ่มที่ขั้นที่ 1 ด้านล่าง</p>';
+    return true;
+  } catch(error) {
+    if(request===listRequest) $('timetable-list').innerHTML=`<p class="error" role="alert">${esc(error.message)}</p>`;
+    return false;
+  }
 }
-function overlapName(row) { return timetables.find(other=>other.id!==row.id && other.status==='ใช้งาน' && other.start_date<=row.end_date && other.end_date>=row.start_date)?.name || 'ตารางอื่น'; }
+function renderTimetableRow(row) {
+  const id=esc(row.id);
+  const count=row.timetable_lessons?.reduce((n,lesson)=>n+(lesson.timetable_placements?.length||0),0) || 0;
+  return `<div class="item" data-id="${id}">
+    <div class="item-title">${esc(row.name)} · ${esc(row.status)}</div>
+    <div class="meta">${dateThai(row.start_date)}–${dateThai(row.end_date)} · ${count} คาบ · ${esc(row.source_note || row.source || '—')}</div>
+    <div class="actions">
+      <button type="button" class="ghost" data-action="edit" aria-controls="edit-box-${id}" aria-expanded="false">แก้ชื่อ/ช่วงวันที่</button>
+      <button type="button" class="ghost" data-action="copy" aria-controls="edit-box-${id}" aria-expanded="false">ก๊อปเป็นชุดใหม่</button>
+      ${row.status==='ร่าง'?'<button type="button" class="ghost" data-action="activate">เปิดใช้งาน</button><button type="button" class="ghost" data-action="replace">นำเข้าทับ</button><button type="button" class="danger" data-action="delete">ลบ</button>':'<button type="button" class="ghost" data-action="draft">กลับเป็นร่าง</button>'}
+    </div>
+    <div id="edit-box-${id}" class="edit-box" hidden></div>
+  </div>`;
+}
+function activeOverlaps(rows,start,end,excludedId) {
+  if(!start || !end || start>end) return [];
+  return rows.filter(row=>row.id!==excludedId && row.status==='ใช้งาน' && row.start_date<=end && row.end_date>=start);
+}
+function overlapName(row) {
+  return activeOverlaps(timetables,row.start_date,row.end_date,row.id)[0]?.name || 'ตารางอื่น';
+}
+function copyDuplicateMessage(year) {
+  return `มีตารางชื่อนี้แล้วในปี ${year} — ตั้งชื่ออื่น`;
+}
+function validateCopy({name,start,end},row,rows) {
+  name=name.trim();
+  const errors={};
+  if(!name) errors.name='ตั้งชื่อชุดใหม่';
+  else if(rows.some(other=>other.year===row.year && other.name===name)) errors.name=copyDuplicateMessage(row.year);
+  if(!start) errors.start='เลือกวันเริ่ม';
+  if(!end) errors.end='เลือกวันสิ้นสุด';
+  else if(start && end<start) errors.end='วันสิ้นสุดต้องไม่ก่อนวันเริ่ม';
+  return {name,errors};
+}
+function copyField(rowId,key,label,type,value) {
+  const id=`copy-${key}-${esc(rowId)}`;
+  return `<div class="field">
+    <label for="${id}">${label} *</label>
+    <input id="${id}" name="${key}" type="${type}" value="${esc(value)}" required aria-describedby="${id}-error">
+    <p id="${id}-error" class="error"></p>
+  </div>`;
+}
+function setCopyFieldError(input,message='') {
+  $(`${input.id}-error`).textContent=message;
+  if(message) input.setAttribute('aria-invalid','true');
+  else input.removeAttribute('aria-invalid');
+}
+function renderCopyForm(box,row) {
+  box.innerHTML=`<form novalidate aria-labelledby="copy-title-${esc(row.id)}">
+    <h3 id="copy-title-${esc(row.id)}">ก๊อป "${esc(row.name)}" เป็นตารางชุดใหม่</h3>
+    <div class="row3">
+      ${copyField(row.id,'name','ชื่อชุดใหม่','text',`${row.name} ช่วง 2`)}
+      ${copyField(row.id,'start','วันเริ่ม','date','')}
+      ${copyField(row.id,'end','วันสิ้นสุด','date',row.end_date)}
+    </div>
+    <p class="hint">ก๊อปช่องเวลา คาบทั้งหมด และจำนวนคาบเช็คชื่อที่ครูตั้งไว้ ณ ตอนนี้ · ชุดใหม่เป็น "ร่าง" ครูยังไม่เห็นจนกว่าจะกดเปิดใช้งาน</p>
+    <div role="status"><div class="warning"></div></div>
+    <div class="actions"><button type="submit" class="primary">ก๊อป</button><button type="button" class="ghost" data-action="cancel-copy">ยกเลิก</button></div>
+    <p class="error" role="alert"></p>
+  </form>`;
+  const form=box.querySelector('form');
+  const {start,end}=form.elements;
+  const warning=form.querySelector('.warning');
+  const updateWarning=()=>{
+    warning.innerHTML=activeOverlaps(timetables,start.value,end.value).map(overlap=>{
+      const title=esc(overlap.name);
+      const advice=overlap.start_date<start.value
+        ? `แก้วันสิ้นสุดของ "${title}" ให้จบก่อน ${dateThai(start.value)}`
+        : `แก้ช่วงวันที่หรือเปลี่ยน "${title}" เป็นร่าง`;
+      return `<div>ช่วงนี้ทับกับ "${title}" ที่ใช้งานอยู่ — ก๊อปได้ แต่ก่อนเปิดใช้ต้อง${advice}</div>`;
+    }).join('');
+  };
+  form.addEventListener('change',updateWarning);
+  form.addEventListener('focusout',event=>{
+    if(event.target===start || event.target===end) updateWarning();
+  });
+  form.addEventListener('input',event=>{
+    setCopyFieldError(event.target);
+    if(event.target===start && end.value && start.value<=end.value) setCopyFieldError(end);
+  });
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    submitCopy(form,row);
+  });
+}
+async function submitCopy(form,row) {
+  if(form.getAttribute('aria-busy')==='true') return;
+  const {name,start,end}=form.elements;
+  const submit=form.querySelector('[type="submit"]');
+  const cancel=form.querySelector('[data-action="cancel-copy"]');
+  const errorMessage=form.querySelector('[role="alert"]');
+  errorMessage.textContent='';
+  const copy=validateCopy({name:name.value,start:start.value,end:end.value},row,timetables);
+  const inputs=[name,start,end];
+  for(const input of inputs) setCopyFieldError(input,copy.errors[input.name]);
+  const invalid=inputs.find(input=>copy.errors[input.name]);
+  if(invalid) { invalid.focus(); return; }
+
+  form.setAttribute('aria-busy','true');
+  submit.disabled=cancel.disabled=true;
+  submit.textContent='กำลังก๊อป…';
+  for(const input of inputs) input.readOnly=true;
+  let result;
+  try {
+    result=await sb.rpc('copy_timetable',{p_source:row.id,p_name:copy.name,p_start:start.value,p_end:end.value});
+    if(result.error) throw result.error;
+  } catch(error) {
+    if(error.code==='23505') setCopyFieldError(name,copyDuplicateMessage(row.year));
+    else errorMessage.textContent=error.message;
+    return;
+  } finally {
+    for(const input of inputs) input.readOnly=false;
+    submit.disabled=cancel.disabled=false;
+    submit.textContent='ก๊อป';
+    form.removeAttribute('aria-busy');
+    if(name.getAttribute('aria-invalid')==='true') name.focus();
+  }
+
+  toast(`ก๊อปแล้ว: ${copy.name} (ร่าง) · ตรวจแล้วกด "เปิดใช้งาน"`);
+  if($('list-year').value!==String(row.year) || !await loadList()) return;
+  const activateButton=$('timetable-list').querySelector(`[data-id="${CSS.escape(result.data)}"] [data-action="activate"]`);
+  if(activateButton) {
+    activateButton.scrollIntoView({block:'center'});
+    activateButton.focus({preventScroll:true});
+  }
+}
+function toggleRowEditor(item,row,action) {
+  const box=item.querySelector('.edit-box');
+  const open=action!=='cancel-copy' && (box.hidden || box.dataset.mode!==action);
+  box.hidden=!open;
+  for(const mode of ['edit','copy']) {
+    item.querySelector(`[data-action="${mode}"]`).setAttribute('aria-expanded',String(open && action===mode));
+  }
+  if(!open) {
+    box.replaceChildren();
+    if(action==='cancel-copy') item.querySelector('[data-action="copy"]').focus();
+    return;
+  }
+  box.dataset.mode=action;
+  if(action==='copy') {
+    renderCopyForm(box,row);
+    box.querySelector('input').focus();
+    return;
+  }
+  const id=esc(row.id);
+  box.innerHTML=`<div class="row3"><div class="field"><label for="edit-name-${id}">ชื่อ</label><input id="edit-name-${id}" name="edit-name" type="text" value="${esc(row.name)}"></div><div class="field"><label for="edit-start-${id}">วันเริ่ม</label><input id="edit-start-${id}" name="edit-start" type="date" value="${esc(row.start_date)}"></div><div class="field"><label for="edit-end-${id}">วันสิ้นสุด</label><input id="edit-end-${id}" name="edit-end" type="date" value="${esc(row.end_date)}"></div></div><button type="button" class="ghost" data-action="save-edit">บันทึก</button>`;
+}
 async function activate(row) {
   if (!await window.crsAskConfirm({title:'เปิดใช้งานตารางสอน',message:`ครูทุกคนจะเห็นตาราง ${row.name} ใช้ตั้งแต่ ${dateThai(row.start_date)} ถึง ${dateThai(row.end_date)}`,okLabel:'เปิดใช้งาน'})) return;
   const result=await sb.from('timetables').update({status:'ใช้งาน'}).eq('id',row.id);
@@ -158,17 +314,17 @@ $('timetable-list').addEventListener('click',async event=>{
   const button=event.target.closest('button[data-action]'); if(!button) return;
   const item=button.closest('[data-id]'), row=timetables.find(value=>value.id===item.dataset.id); if(!row) return;
   const action=button.dataset.action;
+  if(item.querySelector('form[aria-busy="true"]')) return;
+  if(action==='edit' || action==='copy' || action==='cancel-copy') {
+    toggleRowEditor(item,row,action);
+    return;
+  }
   try {
     if(action==='activate') return await activate(row);
     if(action==='replace') { replaceId=row.id; $('replace-note').hidden=false; $('replace-note').textContent=`นำเข้าทับ: ${row.name} · เลือกไฟล์ FET ในขั้นที่ 1`; $('import-year').value=row.year; $('import-term').value=row.term||''; $('import-name').value=row.name; $('import-start').value=row.start_date; $('import-end').value=row.end_date; $('fet-file').focus(); return; }
     if(action==='draft') { if(!await window.crsAskConfirm({title:'กลับเป็นร่าง',message:'ครูจะไม่เห็นตารางนี้จนกว่าจะเปิดใช้อีกครั้ง',okLabel:'กลับเป็นร่าง'})) return; fail(await sb.from('timetables').update({status:'ร่าง'}).eq('id',row.id),'เปลี่ยนเป็นร่าง'); }
     if(action==='delete') { if(!await window.crsAskConfirm({title:'ลบตารางสอน',message:`ลบตาราง ${row.name} — คาบ ${row.timetable_lessons?.reduce((n,lesson)=>n+(lesson.timetable_placements?.length||0),0)||0} รายการจะหายทั้งหมด`,okLabel:'ลบ',requireText:row.name,danger:true})) return; fail(await sb.from('timetables').delete().eq('id',row.id),'ลบตาราง'); }
-    if(action==='edit') {
-      const box=item.querySelector('.edit-box'); box.hidden=!box.hidden;
-      if(!box.hidden) box.innerHTML=`<div class="row3"><div class="field"><label for="edit-name">ชื่อ</label><input id="edit-name" type="text" value="${esc(row.name)}"></div><div class="field"><label for="edit-start">วันเริ่ม</label><input id="edit-start" type="date" value="${esc(row.start_date)}"></div><div class="field"><label for="edit-end">วันสิ้นสุด</label><input id="edit-end" type="date" value="${esc(row.end_date)}"></div></div><button type="button" class="ghost" data-action="save-edit">บันทึก</button>`;
-      return;
-    }
-    if(action==='save-edit') { const box=item.querySelector('.edit-box'); const patch={name:box.querySelector('#edit-name').value.trim(),start_date:box.querySelector('#edit-start').value,end_date:box.querySelector('#edit-end').value}; if(!patch.name||!patch.start_date||!patch.end_date||patch.start_date>patch.end_date) throw new Error('กรอกชื่อและช่วงวันที่ให้ถูกต้อง'); const result=await sb.from('timetables').update(patch).eq('id',row.id); if(result.error) throw new Error(result.error.code==='23P01'?`ช่วงวันที่ทับกับตาราง ${overlapName({...row,...patch})} ที่ใช้งานอยู่ — แก้ช่วงวันที่หรือเปลี่ยนตารางนั้นเป็นร่างก่อน`:result.error.message); }
+    if(action==='save-edit') { const box=item.querySelector('.edit-box'); const patch={name:box.querySelector('[name="edit-name"]').value.trim(),start_date:box.querySelector('[name="edit-start"]').value,end_date:box.querySelector('[name="edit-end"]').value}; if(!patch.name||!patch.start_date||!patch.end_date||patch.start_date>patch.end_date) throw new Error('กรอกชื่อและช่วงวันที่ให้ถูกต้อง'); const result=await sb.from('timetables').update(patch).eq('id',row.id); if(result.error) throw new Error(result.error.code==='23P01'?`ช่วงวันที่ทับกับตาราง ${overlapName({...row,...patch})} ที่ใช้งานอยู่ — แก้ช่วงวันที่หรือเปลี่ยนตารางนั้นเป็นร่างก่อน`:result.error.message); }
     toast('บันทึกแล้ว'); await loadList();
   } catch(error) { toast(error.message,false); }
 });
