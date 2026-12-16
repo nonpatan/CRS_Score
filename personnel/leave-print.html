@@ -187,9 +187,9 @@ function statsSection(row, statsYear) {
       <p class="hint">ลามาแล้วนับรวมใบที่อนุญาตล่วงหน้า · ครึ่งวัน = 0.5</p>`}`;
 }
 
-function dutiesSection(row, duties, names, requiresSubstitute) {
+function dutiesSection(row, duties, names) {
   const warning = leaveNoTimetableMessage(row.no_timetable_dates);
-  const fallback = requiresSubstitute || warning ? "ไม่มีภาระที่ต้องหาคนแทน"
+  const fallback = row.needs_substitute ? "ไม่มีภาระที่ต้องหาคนแทน"
     : "ฝ่ายบุคคลดูแลการจัดคนแทนในหน้าจัดคนแทนประจำวัน";
   return `<h3>ภาระงานระหว่างลา</h3>
     ${warning ? `<p class="hint">${html(warning)}</p>` : ""}
@@ -209,7 +209,7 @@ function dutiesSection(row, duties, names, requiresSubstitute) {
       }).join("")}</tbody></table>` : `<p class="hint">${fallback}</p>`}`;
 }
 
-function render(row, year, duties, names, requiresSubstitute) {
+function render(row, year, duties, names) {
   const allowed = row.status === "อนุญาต", refused = row.status === "ไม่อนุญาต";
   const cancelled = row.status === "ยกเลิก";
   const state = {
@@ -245,7 +245,7 @@ function render(row, year, duties, names, requiresSubstitute) {
     ${statsSection(row, year)}
     ${row.attachment_path ? `<h3>เอกสารประกอบ</h3>
       <p class="hint">${row.leave_type === "ลาป่วย" ? "ใบรับรองแพทย์" : "เอกสารประกอบการลา"} · แนบในระบบแล้ว</p>` : ""}
-    ${dutiesSection(row, duties, names, requiresSubstitute)}
+    ${dutiesSection(row, duties, names)}
     <div class="signs">
       <section class="sign"><h4>ผู้ลา</h4><div class="txt">ขอรับรองว่าข้อความข้างต้นเป็นความจริง</div>
         ${signatureBlock("applicant", row.staff_name, "", "วันที่ ........./........./.........", null)}</section>
@@ -313,15 +313,14 @@ async function init() {
     return;
   }
   const [result, years] = await Promise.all([
-    sb.from("staff_leave_requests").select("id,req_no,req_year,staff_name,staff_position,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,head_skipped,head_at,head_note,head_name,head_position,head_signature_id,stats_snapshot,director_at,director_note,director_name,director_position,director_signature_id,cancelled_at,no_timetable_dates").eq("id", id).maybeSingle(),
+    sb.from("staff_leave_requests").select("id,req_no,req_year,staff_name,staff_position,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,head_skipped,head_at,head_note,head_name,head_position,head_signature_id,stats_snapshot,director_at,director_note,director_name,director_position,director_signature_id,cancelled_at,no_timetable_dates,needs_substitute").eq("id", id).maybeSingle(),
     getAcademicYears()
   ]);
   const row = valueOf(result);
   if (!row) { notice.textContent = "ไม่พบใบลาหรือบัญชีนี้ไม่มีสิทธิ์เปิดดู"; return; }
   const duties = await loadLeaveRequestDuties([id]);
   const people = duties.length ? await listStaffPicker() : [];
-  const type = duties.length ? null : valueOf(await sb.from("leave_types").select("requires_substitute").eq("code", row.leave_type).maybeSingle());
-  render(row, academicYearOf(row.start_date, years), duties, new Map(people.map(person => [person.id, person.full_name])), type?.requires_substitute);
+  render(row, academicYearOf(row.start_date, years), duties, new Map(people.map(person => [person.id, person.full_name])));
   notice.textContent = "กำลังเตรียมลายเซ็นบนใบลา…";
   await loadSignatures(row);
   await document.fonts.ready;

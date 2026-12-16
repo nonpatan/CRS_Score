@@ -394,11 +394,19 @@ function validateDates(row, submitting = false) {
   return badStart ? start : badEnd ? end : null;
 }
 
+function needsSubstitute(config, startDate) {
+  const referenceDate = editing ? evalThaiDateStr(editing.submitted_at) : toDateStr(bangkokNow());
+  return Boolean(config?.requires_substitute || (config?.substitute_if_advance && startDate > referenceDate));
+}
+
 function updateFields() {
   const config = types.find(row => row.code === type.value);
   const advance = config?.min_advance_days;
-  setMessage("start-help", advance == null ? (config ? "ยื่นย้อนหลังได้" : "") :
-    (Number(advance) === 0 ? "ยื่นได้ตั้งแต่วันนี้" : `ยื่นล่วงหน้าอย่างน้อย ${advance} วัน`));
+  const dateHelp = advance == null ? (config ? "ยื่นย้อนหลังได้" : "") :
+    (Number(advance) === 0 ? "ยื่นได้ตั้งแต่วันนี้" : `ยื่นล่วงหน้าอย่างน้อย ${advance} วัน`);
+  const substituteHelp = config?.substitute_if_advance
+    ? "ยื่นก่อนวันลา (เช่น หมอนัด) ต้องหาคนแทน · ป่วยวันนี้หรือยื่นย้อนหลังไม่ต้องหา" : "";
+  setMessage("start-help", [dateHelp, substituteHelp].filter(Boolean).join(" · "));
   const halfDay = portion.value !== "full";
   el("end-field").hidden = halfDay;
   end.required = !halfDay;
@@ -422,7 +430,7 @@ function queuePreview() {
   const row = currentRequest();
   const invalid = validateDates(row);
   const ready = row.leave_type && row.start_date && row.end_date && !invalid;
-  const withDuties = ready && types.find(item => item.code === row.leave_type)?.requires_substitute;
+  const withDuties = ready && needsSubstitute(types.find(item => item.code === row.leave_type), row.start_date);
   dutyReady = false;
   dutyAttempted = false;
   el("duty-summary").hidden = true;
@@ -550,7 +558,7 @@ function setEditing(row) {
 async function loadRows() {
   const version = ++refreshVersion;
   const fresh = valueOf(await fetchAllRows(() => sb.from("staff_leave_requests").select(
-    "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,head_skipped,director_at,cancelled_at,no_timetable_dates"
+    "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,head_skipped,director_at,cancelled_at,no_timetable_dates,needs_substitute"
   ).eq("staff_id", staffId).order("submitted_at", { ascending:false }))) || [];
   const duties = await loadLeaveRequestDuties(fresh.map(row => row.id));
   const people = duties.length ? await getPicker().catch(() => []) : [];
@@ -648,8 +656,8 @@ async function submit(event) {
   setMessage("save-error", "");
   const firstInvalid = !config ? type : dateField || (!row.reason ? reason : null);
   if (firstInvalid) return firstInvalid.focus();
-  let subs;
-  if (config.requires_substitute) {
+  let subs = null;
+  if (needsSubstitute(config, row.start_date)) {
     if (!dutyReady) {
       setMessage("save-error", "กรุณารอให้โหลดภาระระหว่างลาสำเร็จก่อนยื่นใบลา");
       if (!el("retry-duties").hidden) el("retry-duties").focus();
@@ -693,14 +701,14 @@ async function submit(event) {
       return sb.rpc("leave_request_save", {
         p_id: original?.id || null, p_leave_type: row.leave_type, p_day_portion: row.day_portion,
         p_start: row.start_date, p_end: row.end_date, p_reason: row.reason, p_contact: row.contact || null,
-        p_attachment_path: path, ...(subs ? { p_subs:subs } : {})
+        p_attachment_path: path, p_subs: subs
       });
     };
     if (file) el("progress").textContent = "ขั้น 1 จาก 2 · กำลังอัปโหลดเอกสาร…";
     const saved = file ? await uploadAndSave(sb, "staff-leave-files", path, file, file.type, save) : valueOf(await save());
     highlight = saved.id;
     const submittedAt = original?.submitted_at ?? new Date().toISOString();
-    rows = [{ ...row, ...saved, submitted_at: submittedAt, no_timetable_dates:subs ? dutyDays : [] },
+    rows = [{ ...row, ...saved, submitted_at: submittedAt, no_timetable_dates:saved.needs_substitute ? dutyDays : [] },
       ...rows.filter(item => item.id !== saved.id)];
     setEditing(null);
     renderList();
