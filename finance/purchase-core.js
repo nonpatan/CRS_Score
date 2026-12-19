@@ -4,7 +4,7 @@ import {
 
 export const STATUS_TEXT = Object.freeze({
   draft:"ร่าง", waiting:"รออนุมัติ", returned:"ส่งกลับให้แก้", approved:"อนุมัติแล้ว รอซื้อ",
-  rejected:"ไม่อนุมัติ", bought:"ซื้อแล้ว", received:"ได้รับของแล้ว", cancelled:"ยกเลิก"
+  rejected:"ไม่อนุมัติ", issued:"จ่ายจากคลังแล้ว", bought:"ซื้อแล้ว", received:"ได้รับของแล้ว", cancelled:"ยกเลิก"
 });
 export const PURCHASE_BUCKET = "purchase-files";
 export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -18,8 +18,10 @@ const errorMessages = {
   22023:"กรุณาตรวจข้อมูลที่กรอก", P0002:"ไม่พบใบขอซื้อหรือไฟล์แนบ"
 };
 
-export function reqLabel(request) {
-  return request.req_no == null ? "ร่าง ยังไม่มีเลข" : `ขซ. ${request.req_no}/${request.req_year}`;
+export function reqLabel(request, withChip = false) {
+  const label = request.req_no == null ? "ร่าง ยังไม่มีเลข" : `ขซ. ${request.req_no}/${request.req_year}`;
+  if (withChip) return esc(label) + (request.for_stock ? ' <span class="chip">ใบเติมคลัง</span>' : "");
+  return label + (request.for_stock ? " · ใบเติมคลัง" : "");
 }
 
 export function itemsEstimate(items) {
@@ -51,9 +53,11 @@ export function eventText(event) {
   const text = {
     submit:"ส่งขอ", approve:"ผู้จัดการอนุมัติ", return:`ส่งกลับให้แก้: ${detail.note || ""}`,
     reject:`ไม่อนุมัติ: ${detail.note || ""}`, bought:`ซื้อแล้ว ${formatMoney(detail.total)}`,
-    received:"ได้รับของแล้ว", cancel:`ยกเลิก: ${detail.reason || ""}`
+    received:"ได้รับของแล้ว", cancel:`ยกเลิก: ${detail.reason || ""}`,
+    issue:`จ่ายจากคลัง ${Number(detail.lines) || 0} รายการ${detail.complete ? " · ครบทั้งใบ" : ""}`
   }[event.action];
-  return [text, event.actor_name, event.at && timeFormat.format(new Date(event.at))].filter(Boolean).join(" · ");
+  return [text && text + (detail.restock ? " (ใบเติมคลัง)" : ""), event.actor_name,
+    event.at && timeFormat.format(new Date(event.at))].filter(Boolean).join(" · ");
 }
 
 export function esc(value) {
@@ -110,12 +114,39 @@ export function unitLabel(unit) {
 export function itemText(item) {
   const unit = unitLabel(item.unit);
   const price = item.est_price == null ? "" : ` · ประมาณ ${formatMoney(item.est_price)} / ${unit}`;
-  return `${item.description} × ${Number(item.qty)} ${unit}${price}`;
+  const fromStock = Number(item.qty_from_stock) > 0 ? ` · จากคลัง ${Number(item.qty_from_stock)}` : "";
+  const bought = item.qty_bought == null ? "" : ` · ซื้อจริง ${Number(item.qty_bought)}`;
+  return `${item.description} × ${Number(item.qty)} ${unit}${price}${fromStock}${bought}`;
 }
 
-export function itemsMarkup(items) {
+export function stockFlow(item, forStock) {
+  const fromStock = Number(item.qty_from_stock ?? 0);
+  const toBuy = (Math.round(Number(item.qty) * 100) - Math.round(fromStock * 100)) / 100;
+  const bought = Number(item.qty_bought ?? toBuy);
+  return { fromStock, toBuy, bought, intoStock:item.stock_item_id ? bought : 0, toRequester:forStock ? 0 : toBuy };
+}
+
+export async function loadStockCatalog() {
+  const rows = valueOf(await fetchAllRows(() => sb.rpc("supply_stock"), "item_id"));
+  return rows.sort((a, b) => a.name.localeCompare(b.name, "th"));
+}
+
+export function sameStockUnit(left, right) {
+  return left.trim().toLowerCase() === right.trim().toLowerCase();
+}
+
+export function stockAvailability(row) {
+  return `มีในคลัง ${Number(row.balance)} ${row.unit}`;
+}
+
+export function itemsMarkup(items, status) {
   if (!items.length) return '<p class="empty">ยังไม่มีรายการของ</p>';
-  const list = rows => `<ul class="purchase-items">${rows.map(item => `<li>${esc(itemText(item))}</li>`).join("")}</ul>`;
+  const list = rows => `<ul class="purchase-items">${rows.map(item => {
+    const { fromStock, toBuy } = stockFlow(item);
+    const partial = status === "approved" && fromStock > 0
+      ? `<div class="meta">ได้รับจากคลังแล้ว ${fromStock} ${esc(unitLabel(item.unit))}${toBuy > 0 ? " · ที่เหลือรอซื้อ" : ""}</div>` : "";
+    return `<li>${esc(itemText(item))}${item.is_asset ? ' <span class="chip">ครุภัณฑ์</span>' : ""}${partial}</li>`;
+  }).join("")}</ul>`;
   const extra = items.length > 5
     ? `<details><summary>อีก ${items.length - 5} รายการ</summary>${list(items.slice(5))}</details>` : "";
   const { total, missing } = itemsEstimate(items);
@@ -158,8 +189,9 @@ export function detailsMarkup({ request, items, events, files }, today) {
     <p class="multiline purpose">${esc(request.purpose)}</p>
     ${neededMarkup(request, today)}
     ${note ? `<p class="notice multiline">${cancelled ? "เหตุผลที่ยกเลิก" : "เหตุผลที่ไม่อนุมัติ"} · ${esc(note)}</p>` : ""}
-    ${request.status === "approved" ? '<p class="hint">ผู้จัดการอนุมัติแล้ว กำลังจัดซื้อ</p>' : ""}
-    <h3>รายการของ</h3>${itemsMarkup(items)}${bought}
+    ${request.status === "approved" ? `<p class="hint">${request.for_stock ? "ผู้จัดการกำลังจัดซื้อเพื่อเติมคลัง" : "ผู้จัดการอนุมัติแล้ว กำลังจัดซื้อ"}</p>` : ""}
+    ${request.status === "issued" ? '<p class="hint">ได้รับของจากคลังแล้ว</p>' : ""}
+    <h3>รายการของ</h3>${itemsMarkup(items, request.status)}${bought}
     ${timelineMarkup(events)}`;
 }
 

@@ -84,6 +84,13 @@
   .modal .field { margin-bottom: 12px; }
   .modal .actions { margin-top: 16px; justify-content: flex-end; }
   .modal h2, .modal p { overflow-wrap: anywhere; }
+  .restock-line {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 8rem); gap: 8px;
+    align-items: start; padding: 8px 0; border-top: 1px solid var(--line);
+  }
+  .restock-line .field { margin-bottom: 0; }
+  .restock-line input[type="checkbox"] { width: 18px; height: 18px; flex: none; }
+  .purchase-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--teal); }
   #count-print { display: none; }
   @media (min-width: 768px) {
     .count-table .count-qty { min-width: 88px; }
@@ -140,6 +147,10 @@
       <button id="stock-retry" class="ghost" type="button" hidden>โหลดยอดคงเหลือใหม่</button>
       <section id="panel-stock" aria-labelledby="stock-title" hidden>
         <h2 id="stock-title" tabindex="-1">คงเหลือ</h2>
+        <div class="actions section-actions">
+          <button id="open-restock" type="button" class="ghost" hidden>เปิดใบเติมคลัง</button>
+          <a id="restock-link" class="purchase-link" hidden></a>
+        </div>
         <div class="filters">
           <div class="field"><label for="stock-search">ค้นชื่อวัสดุ</label><input id="stock-search" type="search" autocomplete="off"></div>
           <div class="field"><label for="stock-category">หมวด</label><select id="stock-category"><option value="">ทุกหมวด</option></select></div>
@@ -196,7 +207,7 @@
       <form id="move-form">
         <h2 id="move-title"></h2>
         <p id="move-item"></p>
-        <p id="receive-help" class="hint" hidden>ของที่ซื้อผ่านใบขอซื้อ ภายหลังระบบจะรับเข้าให้เอง</p>
+        <p id="receive-help" class="hint" hidden>ของที่ซื้อผ่านใบขอซื้อหรือใบเติมคลัง ระบบรับเข้าให้เองแล้ว ไม่ต้องลงซ้ำ</p>
         <div class="field">
           <label for="move-qty">จำนวนที่ต้องการ *</label>
           <input id="move-qty" type="number" inputmode="decimal" min=".01" max="99999999.99" step=".01" required aria-describedby="move-balance move-qty-error">
@@ -217,6 +228,24 @@
         <div class="actions">
           <button type="button" class="ghost" data-close="move-dialog">ยกเลิก</button>
           <button type="submit" class="primary" id="move-save">บันทึก</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="restock-dialog" class="overlay modal no-print" aria-labelledby="restock-title">
+      <form id="restock-form">
+        <h2 id="restock-title">เปิดใบเติมคลัง</h2>
+        <div class="field"><label for="restock-purpose">เติมเพื่ออะไร *</label>
+          <textarea id="restock-purpose" maxlength="500" rows="2" required>เติมของใช้ประจำ</textarea></div>
+        <div class="field"><label for="restock-needed-by">ต้องการภายในวันที่</label>
+          <input id="restock-needed-by" type="date"></div>
+        <h3>วัสดุที่จะเติม</h3>
+        <div id="restock-lines"></div>
+        <p id="restock-error" class="error" role="alert" hidden></p>
+        <p id="restock-progress" role="status" hidden></p>
+        <div class="actions">
+          <button type="button" class="ghost" data-close="restock-dialog">ยกเลิก</button>
+          <button id="restock-save" type="submit" class="primary">เปิดใบเติมคลัง</button>
         </div>
       </form>
     </dialog>
@@ -244,6 +273,7 @@
 import { sb, requireAuth, signOut, fetchAllRows, getAcademicYears, academicYearOf, academicYearRange,
   evalThaiDateStr, listStaffPicker, checkDepartment, applyRestrictedMenuAccess } from "../supabase-client.js?v=20261216-2";
 import { toCsv } from "../finance/acc-core.js?v=20261215-1";
+import { isPurchaseManager, reqLabel, UUID, valueOf } from "../finance/purchase-core.js?v=20261219-1";
 import { KIND_TEXT, formatQty, moveText, countPreview, stockState } from "./supply-core.js?v=1";
 
 const session = await requireAuth();
@@ -267,6 +297,7 @@ if (session) {
   let stockReady = false;
   let canWrite = false;
   let canRead = false;
+  let manager = false;
   let mutating = false;
   let quickFilter = "";
   let activeTab = "stock";
@@ -341,6 +372,7 @@ if (session) {
 
   function renderStock() {
     const active = stock.filter(row => row.active);
+    el("open-restock").disabled = !stockReady || !active.length || mutating;
     el("stock-inactive").disabled = !stockReady;
     for (const button of document.querySelectorAll("[data-quick]")) {
       const low = button.dataset.quick === "low";
@@ -377,6 +409,81 @@ if (session) {
         <td role="cell">${chip(state, stockLabels[state])}<div class="meta">ล่าสุด ${displayDate(row.last_move_at)}</div></td>
         <td role="cell" class="wide-cell"><div class="actions">${issue}${receive}${more}</div></td></tr>`;
     })) : empty("ไม่พบวัสดุตามตัวกรอง");
+  }
+
+  function purchaseHref(id) {
+    return manager ? `../finance/purchase-approve.html?tab=history&id=${id}` : `../finance/purchase-request.html?id=${id}`;
+  }
+
+  function openRestock() {
+    if (!canWrite || !stockReady || mutating) return;
+    el("restock-form").reset();
+    el("restock-purpose").setCustomValidity("");
+    message("restock-error", "");
+    el("restock-lines").innerHTML = stock.filter(row => row.active).map(row => {
+      const id = esc(row.item_id);
+      return `<div class="restock-line">
+        <div><label class="switch"><input type="checkbox" value="${id}" aria-controls="restock-qty-${id}"
+          ${row.low ? "checked" : ""}> <strong>${esc(row.name)}</strong></label>
+          <div class="meta">คงเหลือ ${formatQty(row.balance)} ${esc(row.unit)}${row.low ? " · ควรสั่งเพิ่ม" : ""}</div></div>
+        <div class="field"><label for="restock-qty-${id}">จำนวน</label>
+          <input id="restock-qty-${id}" type="number" inputmode="decimal" min=".01" max="99999999.99" step=".01"
+            aria-label="จำนวน ${esc(row.name)}" required ${row.low ? "" : "disabled"}></div>
+      </div>`;
+    }).join("");
+    el("restock-dialog").showModal();
+  }
+
+  async function saveRestock(event) {
+    event.preventDefault();
+    if (!canWrite || !stockReady || mutating) return;
+    const purpose = el("restock-purpose");
+    purpose.setCustomValidity(purpose.value.trim() ? "" : "กรอกว่าเติมคลังเพื่ออะไร");
+    if (!purpose.reportValidity()) return;
+    const checks = [...el("restock-lines").querySelectorAll('input[type="checkbox"]')];
+    const lines = checks.filter(check => check.checked).map(check => ({ stock_item_id:check.value,
+      qty:el("restock-qty-" + check.value).valueAsNumber }));
+    if (!lines.length) {
+      message("restock-error", "เลือกวัสดุที่จะเติมอย่างน้อย 1 รายการ");
+      checks[0]?.focus();
+      return;
+    }
+    const dialog = el("restock-dialog"), save = el("restock-save");
+    const payload = { p_purpose:purpose.value.trim(), p_needed_by:el("restock-needed-by").value || null, p_lines:lines };
+    mutating = true;
+    dialog.close();
+    try {
+      const confirmed = await window.crsAskConfirm({
+        title:"ยืนยันเปิดใบเติมคลัง",
+        message:lines.map(line => {
+          const row = stockById.get(line.stock_item_id);
+          return `${row.name} × ${formatQty(line.qty)} ${row.unit}`;
+        }).join("\n"),
+        okLabel:"เปิดใบเติมคลัง", danger:false, enterConfirms:false
+      });
+      dialog.showModal();
+      save.focus();
+      if (!confirmed) return;
+      dialogBusy("restock", true);
+      message("restock-error", "");
+      message("restock-progress", "กำลังเปิดใบเติมคลัง…");
+      const [request] = valueOf(await sb.rpc("purchase_restock_create", payload));
+      dialog.close();
+      const label = reqLabel(request);
+      if (!manager) {
+        const link = el("restock-link");
+        link.href = purchaseHref(request.id);
+        link.textContent = `ดูใบเติมคลัง ${label}`;
+        link.hidden = false;
+      }
+      toast(`เปิดใบเติมคลัง ${label} แล้ว · ผู้จัดการจะเห็นในรายการรอซื้อ`, true);
+    } catch (error) {
+      message("restock-error", errorText(error, "เปิดใบเติมคลังไม่สำเร็จ ตรวจใบขอซื้อของฉันก่อนลองอีกครั้ง"));
+    } finally {
+      dialogBusy("restock", false);
+      message("restock-progress", "");
+      if (!dialog.open) (el("restock-link").hidden ? el("open-restock") : el("restock-link")).focus();
+    }
   }
 
   function readCount(row) {
@@ -653,7 +760,10 @@ if (session) {
           ${rowLabel(material?.name || "รายการวัสดุ")}
           <td role="cell">${chip(state, row.kind)}</td>
           <td role="cell">${signed(row.qty)} ${esc(material?.unit)}</td>
-          <td role="cell" class="wide-cell">${esc(row.recipient_name || "—")}${row.note ? `<div class="meta">${esc(row.note)}</div>` : ""}</td>
+          <td role="cell" class="wide-cell">${esc(row.recipient_name || "—")}
+            ${row.ref_type === "purchase" && UUID.test(row.ref_id) ?
+              `<div><a class="purchase-link" href="${purchaseHref(row.ref_id)}">${esc(row.note || "ดูใบขอซื้อ")}</a></div>` :
+              row.note ? `<div class="meta">${esc(row.note)}</div>` : ""}</td>
           <td role="cell" class="wide-cell"><span class="meta">ผู้บันทึก</span> ${esc(row.created_by_name || "—")}</td></tr>`;
       })) : empty("ไม่พบการเคลื่อนไหวตามตัวกรอง");
   }
@@ -674,7 +784,7 @@ if (session) {
     message("history-status", "กำลังโหลดประวัติ…");
     try {
       const { data, error } = await fetchAllRows(() => sb.from("supply_moves")
-        .select("id,item_id,kind,qty,move_date,recipient_staff_id,recipient_name,note,created_at,created_by_name,supply_items(name,unit)")
+        .select("id,item_id,kind,qty,move_date,recipient_staff_id,recipient_name,note,ref_type,ref_id,created_at,created_by_name,supply_items(name,unit)")
         .gte("move_date", from).lte("move_date", to)
         .order("move_date", { ascending:false }).order("created_at", { ascending:false }));
       if (request !== historyRequest) return;
@@ -1122,6 +1232,15 @@ if (session) {
   });
   el("item-form").addEventListener("submit", saveItem);
   el("item-dialog").addEventListener("close", () => delete el("item-save").dataset.loadFailed);
+  el("open-restock").onclick = openRestock;
+  el("restock-purpose").oninput = event => event.target.setCustomValidity("");
+  el("restock-form").addEventListener("submit", saveRestock);
+  el("restock-lines").addEventListener("change", event => {
+    const check = event.target;
+    if (!check.matches('[type="checkbox"]')) return;
+    el("restock-qty-" + check.value).disabled = !check.checked;
+    message("restock-error", "");
+  });
 
   document.getElementById("btn-signout")?.addEventListener("click", async event => {
     event.preventDefault();
@@ -1135,11 +1254,16 @@ if (session) {
       void Promise.all([checkDepartment("บริหารทั่วไป"), checkDepartment("บุคลากร")])
         .then(([canGeneral, canPersonnel]) => applyRestrictedMenuAccess(canGeneral || canPersonnel))
         .catch(() => { /* เมนูรายงานยังซ่อนอยู่ตามเดิม */ });
-      const writeAccess = await sb.rpc("supply_can_write");
+      const [writeAccess, managerAccess] = await Promise.all([
+        sb.rpc("supply_can_write"), isPurchaseManager().catch(() => false)
+      ]);
       canWrite = writeAccess.data === true && !writeAccess.error;
+      manager = managerAccess === true;
       el("gate").hidden = true;
       el("stock-workspace").hidden = false;
       el("read-only").hidden = canWrite;
+      el("open-restock").hidden = !canWrite;
+      el("open-restock").disabled = true;
       for (const tab of ["count", "items"]) document.querySelector(`[data-tab="${tab}"]`).hidden = !canWrite;
       el("count-date").value = el("count-date").max = today();
       options(el("history-kind"), "ทุกชนิด", kinds.map(([, label]) => [label, label]));

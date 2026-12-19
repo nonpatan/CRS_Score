@@ -28,13 +28,13 @@
   .actions > .primary { width:auto; }
   .field { min-width:0; margin-bottom:14px; }
   label { display:block; margin-bottom:4px; font-weight:600; }
-  input, textarea, button { font:inherit; }
-  input[type="text"], input[type="number"], input[type="date"], input[type="file"], textarea {
+  input, textarea, button, select { font:inherit; }
+  input[type="text"], input[type="number"], input[type="date"], input[type="file"], textarea, select {
     width:100%; min-width:0; min-height:44px; padding:8px 10px; border:1px solid var(--line);
     border-radius:8px; color:var(--ink); background:var(--white); font-size:16px;
   }
   textarea { min-height:78px; resize:vertical; }
-  :is(button,a,input,textarea,summary):focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  :is(button,a,input,textarea,select,summary):focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
   button, a.ghost {
     display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px;
     padding:8px 12px; border:0; border-radius:8px; text-align:center; font-weight:700; cursor:pointer;
@@ -50,7 +50,7 @@
   .chip { padding:2px 8px; border-radius:999px; font-size:13px; font-weight:700; color:var(--muted); background:var(--bg); }
   .chip:is([data-status="waiting"],[data-status="returned"],[data-status="approved"],[data-status="soon"],[data-status="pending-accounting"]) { color:var(--amber); background:var(--amber-soft); }
   .chip:is([data-status="rejected"],[data-status="cancelled"],[data-status="late"]) { color:var(--danger); background:var(--danger-soft); }
-  .chip:is([data-status="bought"],[data-status="received"],[data-status="posted-accounting"]) { color:var(--teal); background:var(--teal-soft); }
+  .chip:is([data-status="bought"],[data-status="received"],[data-status="issued"],[data-status="posted-accounting"]) { color:var(--teal); background:var(--teal-soft); }
   .empty { margin:0; padding:12px 0; }
   .multiline { white-space:pre-wrap; overflow-wrap:anywhere; }
   .purchase-items { margin:0 0 10px; padding-inline-start:22px; }
@@ -168,6 +168,28 @@
   .history-row .purpose { font-weight:400; min-width:0; overflow-wrap:anywhere; }
   .history-row + .history-row { margin-top:8px; }
   .section-actions { margin-bottom:14px; }
+  #buy-dialog, #issue-dialog { width:min(calc(100% - 24px), 880px); overflow-wrap:anywhere; }
+  .stock-table { width:100%; table-layout:fixed; border-collapse:collapse; margin-bottom:14px; }
+  .stock-table :is(th,td) { padding:8px; text-align:left; vertical-align:top; }
+  .stock-table thead th { font-size:14px; color:var(--muted); }
+  .stock-table th[scope="row"] { font-weight:700; }
+  .stock-table td > label:not(.check-line) { display:none; }
+  .stock-table tbody tr { border-top:1px solid var(--line); }
+  .stock-table .qty-column { width:20%; }
+  .stock-table .stock-column { width:46%; }
+  .stock-table p { margin:4px 0 0; font-variant-numeric:tabular-nums; }
+  .stock-table .line-error { color:var(--danger); }
+  .stock-table [aria-invalid="true"] { border-color:var(--danger); }
+  .check-line { display:flex; align-items:center; gap:8px; min-height:44px; }
+  .check-line input { width:18px; height:18px; flex:none; accent-color:var(--teal); }
+  #history-status { width:100%; }
+  @media (max-width:767px) {
+    .stock-table, .stock-table tbody, .stock-table tr, .stock-table :is(th,td) { display:block; }
+    .stock-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+    .stock-table tbody tr { padding:8px; margin-bottom:8px; border:1px solid var(--line); border-radius:8px; }
+    .stock-table :is(th,td) { padding:4px; }
+    .stock-table td > label:not(.check-line) { display:block; }
+  }
   @media (min-width:600px) { .row2 { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261214-2">
@@ -201,6 +223,7 @@
         <div class="field"><label for="history-from">ตั้งแต่วันที่</label><input id="history-from" type="date"></div>
         <div class="field"><label for="history-to">ถึงวันที่</label><input id="history-to" type="date"></div>
       </div>
+      <div class="field"><label for="history-status">สถานะ</label><select id="history-status"><option value="">ทุกสถานะ</option></select></div>
       <p id="history-summary" class="meta" role="status"></p>
     </div>
     <p id="queue-error" class="notice" role="alert" hidden></p>
@@ -220,9 +243,14 @@
     <form id="buy-form" data-fin-write>
       <h2 id="buy-title">บันทึกว่าซื้อแล้ว</h2>
       <p id="buy-label" class="meta"></p>
+      <h3>รายการที่ซื้อ</h3>
+      <p id="buy-stock-status" class="hint" role="status" hidden></p>
+      <button id="retry-buy-stock" type="button" class="ghost" hidden>โหลดยอดคลังใหม่</button>
+      <div id="buy-lines"></div>
       <div class="field">
         <label for="buy-total">ยอดที่จ่ายจริง (บาท) <span aria-hidden="true">*</span></label>
-        <input id="buy-total" type="number" min="0" max="9999999999.99" step="0.01" required>
+        <input id="buy-total" type="number" min="0" max="9999999999.99" step="0.01" aria-describedby="buy-total-hint" required>
+        <p id="buy-total-hint" class="hint">รวมส่วนที่ซื้อเกินเข้าคลังด้วย</p>
       </div>
       <div class="field">
         <label for="buy-note">หมายเหตุ</label>
@@ -241,6 +269,22 @@
       </div>
     </form>
   </dialog>
+  <dialog id="issue-dialog" aria-labelledby="issue-title">
+    <form id="issue-form" data-fin-write novalidate>
+      <h2 id="issue-title">จ่ายจากคลัง</h2>
+      <p id="issue-label" class="meta"></p>
+      <p id="issue-stock-status" class="hint" role="status" hidden></p>
+      <button id="retry-issue-stock" type="button" class="ghost" hidden>โหลดยอดคลังใหม่</button>
+      <div id="issue-lines"></div>
+      <p id="issue-summary" class="hint" role="status"></p>
+      <p id="issue-error" class="notice" role="alert" hidden></p>
+      <p id="issue-progress" class="status-line" role="status"></p>
+      <div class="actions">
+        <button id="close-issue" type="button" class="ghost">ปิด</button>
+        <button id="save-issue" type="submit" class="primary">จ่ายจากคลัง</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="receipt-dialog" aria-labelledby="receipt-title">
     <div class="card-heading"><h2 id="receipt-title">ไฟล์แนบการจัดซื้อ</h2><button type="button" class="ghost">ปิด</button></div>
     <div data-preview></div>
@@ -253,9 +297,10 @@ import {
   getAcademicYears, academicYearOf, academicYearRange, addDaysStr, bangkokNow, toDateStr, formatMoney, thaiShortDateText
 } from "../supabase-client.js?v=20261216-2";
 import {
-  PURCHASE_BUCKET, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemsEstimate,
-  loadDetails, neededState, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel, statusChip, unitLabel, valueOf
-} from "./purchase-core.js?v=20261215-1";
+  PURCHASE_BUCKET, STATUS_TEXT, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemsEstimate,
+  loadDetails, loadStockCatalog, neededState, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel,
+  sameStockUnit, statusChip, stockAvailability, stockFlow, unitLabel, valueOf
+} from "./purchase-core.js?v=20261219-1";
 import { entryLabel } from "./acc-core.js?v=20261215-1";
 
 const session = await requireAuth();
@@ -265,14 +310,15 @@ if (session) {
   const historyDetail = el("history-detail"), buyDialog = el("buy-dialog"), buyForm = el("buy-form");
   const today = toDateStr(bangkokNow());
   const tabs = ["waiting","buy","history"];
-  const historyDates = { bought:"bought_at", received:"bought_at", rejected:"decided_at", cancelled:"cancelled_at" };
+  const historyDates = { bought:"bought_at", received:"bought_at", issued:"updated_at", rejected:"decided_at", cancelled:"cancelled_at" };
+  for (const status of Object.keys(historyDates)) el("history-status").add(new Option(STATUS_TEXT[status], status));
   const requestQuery = () => sb.from("purchase_requests");
   const wasBought = row => row.status === "bought" || row.status === "received";
   let activeTab = "waiting", buyView = "items";
-  let queues = { waiting:[], buy:[] }, queueItems = new Map();
+  let queues = { waiting:[], buy:[] }, queueItems = new Map(), stockById = new Map();
   const roles = await getFinanceRoles();
   const { manager, view, failed } = await getPurchaseAccess(roles);
-  let initialRange, buyRequest, busy = false, revision = 0, toastTimer = 0;
+  let initialRange, activeRequest, busy = false, revision = 0, toastTimer = 0;
 
   document.getElementById("btn-signout").addEventListener("click", event => { event.preventDefault(); signOut(); });
 
@@ -311,12 +357,16 @@ if (session) {
 
   async function loadQueues() {
     const rows = valueOf(await fetchAllRows(() => requestQuery().select(
-      "id,req_no,req_year,requester_name,requester_user,purpose,needed_by,status,submitted_at,self_approved"
+      "id,req_no,req_year,requester_name,requester_user,purpose,needed_by,status,submitted_at,self_approved,for_stock"
     ).in("status", ["waiting","approved"])));
     rows.sort((a, b) => Date.parse(a.submitted_at) - Date.parse(b.submitted_at));
-    const items = valueOf(await fetchAllRowsByIds(ids => sb.from("purchase_items")
-      .select("id,request_id,sort_no,description,qty,unit,est_price").in("request_id", ids),
-    rows.map(row => row.id), ["sort_no","id"]));
+    const [items, stock] = await Promise.all([
+      fetchAllRowsByIds(ids => sb.from("purchase_items")
+        .select("id,request_id,sort_no,description,qty,unit,est_price,stock_item_id,qty_from_stock,is_asset").in("request_id", ids),
+      rows.map(row => row.id), ["sort_no","id"]).then(valueOf),
+      rows.length ? loadStockCatalog().catch(() => null) : []
+    ]);
+    stockById = stock && new Map(stock.map(row => [row.item_id, row]));
     queueItems = new Map(rows.map(row => [row.id, []]));
     for (const item of items) queueItems.get(item.request_id)?.push(item);
     queues = { waiting:rows.filter(row => row.status === "waiting"), buy:rows.filter(row => row.status === "approved") };
@@ -327,19 +377,23 @@ if (session) {
   const priceNumber = value => formatMoney(value).replace(/ บาท$/, "");
   const noItems = '<p class="empty">ยังไม่มีรายการของ</p>';
 
-  function itemRow(item, request) {
+  function itemRow(item, request, showStock = false) {
     const qty = Number(item.qty);
     const unit = esc(unitLabel(item.unit));
     const { total, missing } = itemsEstimate([item]);
     const perUnit = !missing && qty > 1 ? `<div class="meta">${priceNumber(item.est_price)} / ${unit}</div>` : "";
     const price = missing ? '<span class="none">ไม่ระบุราคา</span>' : `<b>≈ ${priceNumber(total)}</b>${perUnit}`;
+    const stock = stockById?.get(item.stock_item_id);
+    const fromStock = Number(item.qty_from_stock ?? 0);
     return `<li class="item">
       <div class="qty" role="group" aria-label="จำนวน ${qty} ${unit}">
         <b aria-hidden="true">${qty}</b><span aria-hidden="true">${unit}</span>
       </div>
       <div class="item-info">
         <div class="name">${esc(item.description)}</div>
-        ${request ? `<div class="meta">${esc(reqLabel(request))} · ${esc(request.requester_name)}</div>` : ""}
+        ${request ? `<div class="meta">${reqLabel(request, true)} · ${esc(request.requester_name)}</div>` : ""}
+        ${showStock && item.stock_item_id ? `<div class="meta">${stock ? esc(stockAvailability(stock)) : "โหลดยอดคลังไม่สำเร็จ"}</div>` : ""}
+        ${!request && fromStock > 0 ? `<div class="meta">จ่ายจากคลังแล้ว ${fromStock} ${unit}</div>` : ""}
       </div>
       <div class="price">${price}</div>
     </li>`;
@@ -347,8 +401,10 @@ if (session) {
 
   function queueCard(row) {
     const items = queueItems.get(row.id);
-    const { total, missing } = itemsEstimate(items);
-    const hasPrice = missing < items.length;
+    const estimateItems = row.status === "approved" ? items.map(item => ({ ...item, qty:stockFlow(item).toBuy }))
+      .filter(item => item.qty > 0) : items;
+    const { total, missing } = itemsEstimate(estimateItems);
+    const hasPrice = missing < estimateItems.length;
     const totalLabel = hasPrice && missing ? `ราคาประมาณ (ไม่รวม ${missing} รายการ)` : "ราคาประมาณ";
     const state = neededState(row.needed_by, today);
     const fullDate = thaiShortDateText(row.needed_by);
@@ -363,16 +419,17 @@ if (session) {
            <button type="button" class="ghost" data-fin-write data-action="return">ส่งกลับให้แก้</button>
            <button type="button" class="primary" data-fin-write data-action="approve">อนุมัติ</button>`
         : `<button type="button" class="text-danger" data-fin-write data-action="cancel">ซื้อไม่ได้ · ยกเลิก</button>
+           ${!row.for_stock && items.some(canIssueLine) ? '<button type="button" class="ghost" data-fin-write data-action="issue">จ่ายจากคลัง</button>' : ""}
            <button type="button" class="primary" data-fin-write data-action="buy">บันทึกว่าซื้อแล้ว</button>`;
     }
     return `<article class="req${state ? ` is-${state}` : ""}" data-request="${esc(row.id)}" aria-labelledby="${headingId}" tabindex="-1">
       <div class="req-head">
-        <div><h3 class="req-no" id="${headingId}">${esc(reqLabel(row))}</h3>
+        <div><h3 class="req-no" id="${headingId}">${reqLabel(row, true)}</h3>
           <p class="who">${esc(row.requester_name)}${yours}</p></div>
         ${fullDate ? `<time class="pill${state ? ` ${state}` : ""}" datetime="${esc(row.needed_by)}" title="${esc(fullDate)}">${esc(dateLabel)}</time>` : ""}
       </div>
-      <div class="purpose"><small>เหตุผลที่ขอ</small><div class="multiline">${esc(row.purpose)}</div></div>
-      ${items.length ? `<ul class="items" role="list">${items.map(item => itemRow(item)).join("")}</ul>` : noItems}
+      <div class="purpose"><small>${row.for_stock ? "เติมเพื่ออะไร" : "เหตุผลที่ขอ"}</small><div class="multiline">${esc(row.purpose)}</div></div>
+      ${items.length ? `<ul class="items" role="list">${items.map(item => itemRow(item, null, row.status === "waiting")).join("")}</ul>` : noItems}
       <footer class="req-foot">
         <div class="total"><span class="meta">${totalLabel}</span><b>${hasPrice ? formatMoney(total) : "ไม่ได้ระบุ"}</b></div>
         ${actions ? `<div class="actions">${actions}</div>` : ""}
@@ -429,7 +486,8 @@ if (session) {
   function renderQueues() {
     const rows = queues[activeTab];
     const showShopping = activeTab === "buy" && buyView === "items";
-    const items = activeTab === "buy" ? rows.flatMap(request => queueItems.get(request.id).map(item => ({ request, item }))) : [];
+    const items = activeTab === "buy" ? rows.flatMap(request => queueItems.get(request.id)
+      .map(item => ({ request, item:{ ...item, qty:stockFlow(item).toBuy } })).filter(({ item }) => item.qty > 0)) : [];
     el("queue-summary").innerHTML = queueSummary(activeTab, showShopping, rows, items);
     el("queue-toolbar").hidden = false;
     if (!rows.length) {
@@ -473,12 +531,13 @@ if (session) {
       return;
     }
     queueList.innerHTML = '<p class="empty" role="status">กำลังโหลดประวัติ…</p>';
-    // ใช้วันซื้อสำหรับใบที่ซื้อแล้วหรือรับแล้ว วันตัดสินสำหรับไม่อนุมัติ และวันยกเลิกสำหรับใบยกเลิก
+    // ใบ issued เป็นสถานะปลายทาง updated_at จึงตรงกับวันจ่ายครบทั้งใบ
     const start = `${from}T00:00:00+07:00`, end = `${addDaysStr(to, 1)}T00:00:00+07:00`;
-    const clauses = Object.entries(historyDates).map(([status, column]) =>
-      `and(status.eq.${status},${column}.gte.${start},${column}.lt.${end})`);
+    const selected = el("history-status").value;
+    const clauses = Object.entries(historyDates).filter(([status]) => !selected || status === selected)
+      .map(([status, column]) => `and(status.eq.${status},${column}.gte.${start},${column}.lt.${end})`);
     const rows = valueOf(await fetchAllRows(() => requestQuery().select(
-      "id,req_no,req_year,requester_name,purpose,status,decided_at,bought_at,bought_total,cancelled_at,self_approved"
+      "id,req_no,req_year,requester_name,purpose,status,decided_at,bought_at,bought_total,cancelled_at,updated_at,self_approved,for_stock"
     ).or(clauses.join(","))));
     if (ticket !== revision) return;
     const accounting = await loadAccountingStatuses(rows);
@@ -489,7 +548,7 @@ if (session) {
     summary.textContent = `ซื้อแล้ว ${bought.length} ใบ · รวม ${formatMoney(sum)}`;
     queueList.innerHTML = rows.map(row => `
       <button type="button" class="ghost history-row" data-open="${row.id}">
-        <strong>${reqLabel(row)} · ${esc(row.requester_name)}</strong> ${statusChip(row)}
+        <strong>${reqLabel(row, true)} · ${esc(row.requester_name)}</strong> ${statusChip(row)}
         ${accountingChip(row, accounting)}
         ${row.self_approved ? '<span class="chip">อนุมัติใบของตนเอง</span>' : ""}
         <span class="purpose">${esc(row.purpose)}</span>
@@ -515,11 +574,11 @@ if (session) {
     body.innerHTML = '<p class="empty" role="status">กำลังโหลดใบขอซื้อ…</p>';
     try {
       const row = UUID.test(id) && valueOf(await requestQuery()
-        .select("*").eq("id", id).in("status", Object.keys(historyDates)).maybeSingle());
-      if (!row) throw new Error("ไม่พบประวัติใบขอซื้อ");
+        .select("*").eq("id", id).in("status", [...Object.keys(historyDates), "waiting", "returned", "approved"]).maybeSingle());
+      if (!row) throw new Error("ไม่มีสิทธิ์ดูใบนี้");
       const [data, accounting] = await Promise.all([loadDetails(row), loadAccountingStatuses([row])]);
       if (revision !== ticket) return;
-      title.textContent = reqLabel(row);
+      title.innerHTML = reqLabel(row, true);
       const chip = accountingChip(row, accounting);
       body.innerHTML = `<p class="meta">ผู้ขอ · ${esc(row.requester_name)}</p>${chip ? `<p class="chips">${chip}</p>` : ""}`
         + detailsMarkup(data, today);
@@ -571,7 +630,7 @@ if (session) {
     busy = active;
     queue.setAttribute("aria-busy", String(active));
     el("operation-status").textContent = message;
-    queue.querySelectorAll("button, input").forEach(control => { control.disabled = active; });
+    queue.querySelectorAll("button, input, select").forEach(control => { control.disabled = active; });
   }
 
   const decisionLabels = { approve:"อนุมัติ", return:"ส่งกลับให้แก้", reject:"ไม่อนุมัติ", cancel:"ยกเลิก (ซื้อไม่ได้)" };
@@ -604,38 +663,285 @@ if (session) {
     }
   }
 
-  function openBuy(row) {
-    if (!manager || busy) return;
-    buyRequest = row;
-    buyForm.reset();
-    el("buy-label").textContent = `${reqLabel(row)} · ${row.requester_name}`;
-    el("buy-progress").textContent = "";
-    el("buy-error").hidden = true;
-    el("save-buy").textContent = "บันทึกว่าซื้อแล้ว";
-    buyDialog.showModal();
+  const issueDialog = el("issue-dialog"), issueForm = el("issue-form");
+  const dialogForms = { buy:buyForm, issue:issueForm };
+  const canIssueLine = item => !item.is_asset && !Number(item.qty_from_stock);
+  const cents = value => Math.round(Number(value) * 100);
+  let dialogStock = new Map();
+  let stockLoadRevision = 0;
+
+  function compatibleOptions(item, issue) {
+    const required = !issue && (activeRequest.for_stock || Number(item.qty_from_stock) > 0);
+    const options = [`<option value=""${required ? " disabled" : ""}>${issue || required ? "เลือกรายการ" : "ไม่ผูกคลัง"}</option>`];
+    const bound = dialogStock.get(item.stock_item_id);
+    if (item.stock_item_id && (!bound || !sameStockUnit(bound.unit, item.unit))) {
+      options.push(`<option value="${esc(item.stock_item_id)}" selected>${esc(bound?.name || "รายการที่ผูกไว้")}</option>`);
+    }
+    for (const row of dialogStock.values()) {
+      if (!sameStockUnit(row.unit, item.unit) || (!row.active && row.item_id !== item.stock_item_id)) continue;
+      options.push(`<option value="${esc(row.item_id)}"${row.item_id === item.stock_item_id ? " selected" : ""}>
+        ${esc(row.name)}${row.active ? "" : " (ปิดใช้)"}</option>`);
+    }
+    return options.join("");
   }
 
-  buyDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
-  el("close-buy").onclick = () => { if (!busy) buyDialog.close(); };
+  function stockLines(mode) {
+    const issue = mode === "issue";
+    const items = queueItems.get(activeRequest.id).filter(item => !issue || canIssueLine(item));
+    const qtyLabel = issue ? "จำนวนที่จ่าย" : "ซื้อจริง";
+    el(mode + "-lines").innerHTML = `<table class="stock-table" role="table" aria-label="${issue ? "รายการจ่ายจากคลัง" : "รายการที่ซื้อ"}">
+      <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">รายการ</th>
+        <th scope="col" role="columnheader" class="qty-column">${qtyLabel}</th>
+        <th scope="col" role="columnheader" class="stock-column">ของในคลัง</th></tr></thead>
+      <tbody role="rowgroup">${items.map(item => {
+        const id = mode + "-" + item.id;
+        const flow = stockFlow(item);
+        const stock = dialogStock.get(item.stock_item_id);
+        const qty = issue ? (stock ? Math.min(flow.toBuy, Number(stock.balance)) : "") : flow.toBuy;
+        return `<tr role="row" data-line="${esc(item.id)}">
+          <th scope="row" role="rowheader">
+            ${issue ? `<label class="check-line"><input type="checkbox" data-pick> ${esc(item.description)}</label>` : esc(item.description)}
+            <div class="meta">ขอ ${Number(item.qty)} ${esc(unitLabel(item.unit))}${issue ? "" : ` · จากคลังแล้ว ${flow.fromStock}`}</div>
+          </th>
+          <td role="cell">
+            <label for="${id}-qty">${qtyLabel}</label>
+            <input id="${id}-qty" type="number" data-qty min="${issue ? "0.01" : "0"}" max="${issue ? flow.toBuy : 99999999.99}" step="0.01"
+              value="${qty}" aria-label="${qtyLabel} ${esc(item.description)}" aria-describedby="${id}-error" ${issue ? "" : "required"}>
+          </td>
+          <td role="cell">
+            <label for="${id}-stock">ของในคลัง</label>
+            <select id="${id}-stock" data-stock aria-label="ของในคลัง ${esc(item.description)}"
+              aria-describedby="${id}-preview ${id}-error">
+              ${compatibleOptions(item, issue)}
+            </select>
+            ${issue ? "" : `<label class="check-line" data-asset-label><input type="checkbox" data-asset${item.is_asset ? " checked" : ""}> ครุภัณฑ์</label>`}
+            <p id="${id}-preview" class="hint" data-preview role="status"></p>
+            <p id="${id}-error" class="meta line-error" data-error role="alert" hidden></p>
+          </td>
+        </tr>`;
+      }).join("")}</tbody></table>`;
+    previewLines(mode);
+  }
+
+  function previewLines(mode) {
+    const issue = mode === "issue";
+    const items = queueItems.get(activeRequest.id);
+    const itemsById = new Map(items.map(item => [item.id, item]));
+    const left = new Map([...dialogStock].map(([id, row]) => [id, cents(row.balance)]));
+    const payload = [], effects = [];
+    let pending = items.filter(item => stockFlow(item).toBuy > 0).length;
+    let invalid;
+    for (const line of el(mode + "-lines").querySelectorAll("[data-line]")) {
+      const item = itemsById.get(line.dataset.line);
+      const select = line.querySelector("[data-stock]"), qty = line.querySelector("[data-qty]");
+      const preview = line.querySelector("[data-preview]"), problem = line.querySelector("[data-error]");
+      const stock = dialogStock.get(select.value);
+      const picked = !issue || line.querySelector("[data-pick]").checked;
+      const amount = qty.valueAsNumber;
+      let text = "", error = "", field = select;
+      if (!issue) {
+        const asset = line.querySelector("[data-asset]");
+        asset.parentElement.hidden = Boolean(stock) || activeRequest.for_stock || Number(item.qty_from_stock) > 0;
+        if (asset.parentElement.hidden) asset.checked = false;
+      }
+      if (stock) text = `คงเหลือ ${left.get(stock.item_id) / 100} ${stock.unit}`;
+      else if (select.options.length === 1) {
+        text = "ไม่มีรายการในคลังที่หน่วยตรงกัน";
+      }
+      if (picked) {
+        if (!stock && select.value) {
+          error = "ไม่พบรายการที่ผูกไว้ในคลังวัสดุ";
+        } else if (!stock && (issue || activeRequest.for_stock || Number(item.qty_from_stock) > 0)) {
+          error = "เลือกของในคลังที่หน่วยตรงกับรายการ";
+        } else if (stock && !sameStockUnit(stock.unit, item.unit)) {
+          error = "หน่วยของรายการไม่ตรงกับหน่วยในคลังวัสดุ";
+        } else if (!qty.value || !qty.validity.valid) {
+          field = qty;
+          error = issue ? "ใส่จำนวนที่จ่ายมากกว่า 0 และไม่เกินจำนวนที่ขอ" : "ใส่จำนวนที่ซื้อจริงตั้งแต่ 0 ขึ้นไป (ทศนิยมไม่เกิน 2 ตำแหน่ง)";
+        } else if (issue) {
+          const balance = left.get(stock.item_id) - cents(amount);
+          if (balance < 0) {
+            field = qty;
+            error = `คงเหลือ ${left.get(stock.item_id) / 100} ${stock.unit} ไม่พอจ่าย`;
+          } else {
+            left.set(stock.item_id, balance);
+            if (cents(amount) === cents(item.qty)) pending--;
+            payload.push({ item_id:item.id, stock_item_id:stock.item_id, qty:amount });
+          }
+        } else {
+          const flow = stockFlow({ ...item, qty_bought:amount, stock_item_id:select.value }, activeRequest.for_stock);
+          const recipient = activeRequest.requester_name;
+          if (stock) {
+            const balance = left.get(stock.item_id) + cents(flow.intoStock) - cents(flow.toRequester);
+            if (balance < 0) {
+              field = qty;
+              error = `ซื้อจริง ${flow.bought} ${stock.unit} แล้วคลังยังไม่พอส่งให้ผู้ขอ ${flow.toRequester} ${stock.unit}`;
+            } else {
+              left.set(stock.item_id, balance);
+              text = `เข้าคลัง +${flow.intoStock}${flow.toRequester ? ` · ส่ง${recipient} −${flow.toRequester}` : ""} · คงเหลือหลังบันทึก ${balance / 100} ${stock.unit}`;
+              if (flow.intoStock || flow.toRequester) effects.push(`${stock.name} · ${text}`);
+            }
+          }
+          payload.push({ item_id:item.id, stock_item_id:stock?.item_id ?? null, qty_bought:flow.bought,
+            is_asset:line.querySelector("[data-asset]").checked });
+        }
+      }
+      if (error) invalid ??= field;
+      for (const control of [select, qty]) {
+        if (error && control === field) control.setAttribute("aria-invalid", "true");
+        else control.removeAttribute("aria-invalid");
+      }
+      if (preview.textContent !== text) preview.textContent = text;
+      if (problem.textContent !== error) problem.textContent = error;
+      problem.hidden = !error;
+    }
+    const summary = pending ? `ยังเหลือต้องซื้อ ${pending} รายการ` : "หลังจ่าย: ครบทั้งใบ — ไม่ต้องไปซื้อ";
+    if (issue) el("issue-summary").textContent = invalid ? "ตรวจรายการที่เลือกก่อนจ่ายจากคลัง" : summary;
+    return { payload, invalid, summary, effects };
+  }
+
+  async function loadDialogStock(mode, preserve = false) {
+    const dialog = el(mode + "-dialog"), request = activeRequest;
+    const ticket = ++stockLoadRevision;
+    const retry = el("retry-" + mode + "-stock"), status = el(mode + "-stock-status");
+    const save = el("save-" + mode);
+    retry.hidden = true;
+    save.disabled = true;
+    status.hidden = false;
+    status.textContent = "กำลังโหลดยอดคลัง…";
+    try {
+      const rows = await loadStockCatalog();
+      if (!dialog.open || request !== activeRequest || ticket !== stockLoadRevision) return;
+      dialogStock = new Map(rows.map(row => [row.item_id, row]));
+      if (preserve) previewLines(mode);
+      else stockLines(mode);
+      save.disabled = false;
+      status.hidden = true;
+    } catch {
+      if (!dialog.open || request !== activeRequest || ticket !== stockLoadRevision) return;
+      status.textContent = "โหลดยอดคลังไม่สำเร็จ";
+      retry.hidden = false;
+    }
+  }
+
+  function openStockDialog(mode, row) {
+    if (!manager || busy) return;
+    activeRequest = row;
+    dialogForms[mode].reset();
+    el(mode + "-label").innerHTML = `${reqLabel(row, true)} · ${esc(row.requester_name)}`;
+    el(mode + "-progress").textContent = "";
+    el(mode + "-error").hidden = true;
+    el(mode + "-lines").replaceChildren();
+    el("issue-summary").textContent = "";
+    el("save-buy").textContent = "บันทึกว่าซื้อแล้ว";
+    el(mode + "-dialog").showModal();
+    void loadDialogStock(mode);
+  }
+
+  async function confirmStockDialog(dialog, submit, options) {
+    busy = true;
+    // กล่องยืนยันกลางอยู่ใน body จึงพัก dialog เพื่อให้โฟกัสไปที่กล่องยืนยันได้
+    dialog.close();
+    try {
+      return await window.crsAskConfirm({ ...options, danger:false, enterConfirms:false });
+    } finally {
+      dialog.showModal();
+      submit.focus();
+      busy = false;
+    }
+  }
+
+  for (const [mode, form] of Object.entries(dialogForms)) {
+    const dialog = el(mode + "-dialog");
+    dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+    el("close-" + mode).onclick = () => { if (!busy) dialog.close(); };
+    el("retry-" + mode + "-stock").onclick = () => loadDialogStock(mode, !!el(mode + "-lines").children.length);
+    form.addEventListener("input", event => {
+      if (event.target.closest("[data-line]")) previewLines(mode);
+    });
+  }
+
+  issueForm.addEventListener("change", event => {
+    if (!event.target.matches("[data-stock]")) return;
+    const line = event.target.closest("[data-line]");
+    const input = line.querySelector("[data-qty]");
+    const stock = dialogStock.get(event.target.value);
+    input.value = stock ? Math.min(Number(input.max), Number(stock.balance)) : "";
+    previewLines("issue");
+  });
+
+  issueForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!manager || busy || !activeRequest || el("save-issue").disabled) return;
+    const request = activeRequest;
+    const { payload, invalid, summary } = previewLines("issue");
+    const problem = el("issue-error"), progress = el("issue-progress");
+    problem.hidden = true;
+    if (invalid) { invalid.focus(); return; }
+    if (!payload.length) {
+      problem.textContent = "เลือกรายการที่จะจ่ายจากคลังอย่างน้อย 1 รายการ";
+      problem.hidden = false;
+      issueForm.querySelector("[data-pick]")?.focus();
+      return;
+    }
+    if (!await confirmStockDialog(issueDialog, el("save-issue"), {
+      title:"ยืนยันจ่ายจากคลัง", message:`${reqLabel(request)} · จ่ายให้${request.requester_name} ${payload.length} รายการ\n${summary}`,
+      okLabel:"จ่ายจากคลัง"
+    })) return;
+    busy = true;
+    const controls = issueForm.querySelectorAll("button,input,select");
+    controls.forEach(control => { control.disabled = true; });
+    progress.textContent = "กำลังจ่ายจากคลัง…";
+    try {
+      const status = valueOf(await sb.rpc("purchase_issue_from_stock", { p_request:request.id, p_lines:payload }));
+      issueDialog.close();
+      await refreshQueues();
+      notify(status === "issued" ? "จ่ายจากคลังครบทั้งใบแล้ว" : `จ่ายจากคลังแล้ว · ${summary}`);
+      el("queue-title").focus();
+    } catch (error) {
+      if (error.code === "55000") {
+        issueDialog.close();
+        await refreshQueues();
+        queueError(purchaseError(error, "สถานะใบขอซื้อเปลี่ยนแล้ว"));
+      } else {
+        problem.textContent = purchaseError(error, "จ่ายจากคลังไม่สำเร็จ กรุณาลองอีกครั้ง");
+        problem.hidden = false;
+      }
+    } finally {
+      busy = false;
+      progress.textContent = "";
+      controls.forEach(control => { control.disabled = false; });
+    }
+    if (issueDialog.open && problem.textContent) await loadDialogStock("issue", true);
+  });
+
   buyForm.addEventListener("submit", async event => {
     event.preventDefault();
-    if (!manager || busy || !buyRequest) return;
-    const rid = buyRequest.id;
+    if (!manager || busy || !activeRequest || el("save-buy").disabled) return;
+    const request = activeRequest, rid = request.id;
     const total = el("buy-total").valueAsNumber, note = el("buy-note").value.trim();
     const files = [...el("buy-files").files];
     const progress = el("buy-progress"), problem = el("buy-error"), save = el("save-buy");
-    const controls = [...buyForm.querySelectorAll("input,textarea,button")];
+    const controls = [...buyForm.querySelectorAll("input,textarea,select,button")];
+    const { payload, invalid, effects } = previewLines("buy");
     problem.hidden = true;
+    if (invalid) { invalid.focus(); return; }
     if (files.length > 10) {
       problem.textContent = "แนบได้ไม่เกิน 10 ไฟล์ กรุณาเลือกใหม่";
       problem.hidden = false;
       el("buy-files").focus();
       return;
     }
+    if (!await confirmStockDialog(buyDialog, save, {
+      title:"ยืนยันบันทึกว่าซื้อแล้ว",
+      message:[`${reqLabel(request)} · ยอดที่จ่ายจริง ${formatMoney(total)}`, ...effects].join("\n"),
+      okLabel:"บันทึกว่าซื้อแล้ว"
+    })) return;
     busy = true;
     controls.forEach(control => { control.disabled = true; });
     save.textContent = "กำลังบันทึก…";
     const bucket = sb.storage.from(PURCHASE_BUCKET), attempted = [];
+    let failed = false;
     try {
       for (const [index, file] of files.entries()) {
         progress.textContent = `กำลังเตรียมไฟล์ ${index + 1} / ${files.length}`;
@@ -646,8 +952,11 @@ if (session) {
         valueOf(await bucket.upload(path, prepared, { contentType:prepared.type }));
       }
       progress.textContent = "กำลังบันทึกยอดซื้อจริง…";
-      valueOf(await sb.rpc("purchase_mark_bought", { p_request:rid, p_total:total, p_note:note || null, p_files:attempted }));
+      valueOf(await sb.rpc("purchase_mark_bought_lines", {
+        p_request:rid, p_total:total, p_note:note || null, p_files:attempted, p_lines:payload
+      }));
     } catch (error) {
+      failed = true;
       let cleanupFailed = false;
       if (attempted.length) {
         try {
@@ -661,18 +970,22 @@ if (session) {
       save.textContent = "ลองบันทึกอีกครั้ง";
       if (error.code === "55000") {
         buyDialog.close();
-        queueError(purchaseError(error, "สถานะใบขอซื้อเปลี่ยนแล้ว"), true);
+        await refreshQueues();
+        queueError(purchaseError(error, "สถานะใบขอซื้อเปลี่ยนแล้ว"));
       }
-      return;
     } finally {
       busy = false;
       progress.textContent = "";
       controls.forEach(control => { control.disabled = false; });
     }
+    if (failed) {
+      if (buyDialog.open) await loadDialogStock("buy", true);
+      return;
+    }
     buyDialog.close();
     lockQueue(true, "กำลังโหลดรายการล่าสุด…");
     try { await refreshQueues(); } finally { lockQueue(false); }
-    notify("บันทึกว่าซื้อแล้ว");
+    notify(request.for_stock ? "บันทึกว่าซื้อแล้วและรับของเข้าคลังแล้ว" : "บันทึกว่าซื้อแล้ว");
     el("queue-title").focus();
   });
 
@@ -689,7 +1002,7 @@ if (session) {
   document.querySelectorAll("[data-view]").forEach(button => button.onclick = () => {
     if (!busy) selectBuyView(button.dataset.view);
   });
-  for (const id of ["history-from","history-to"]) el(id).onchange = () => followRoute();
+  for (const id of ["history-from","history-to","history-status"]) el(id).onchange = () => followRoute();
   queueList.addEventListener("click", event => {
     if (busy) return;
     const button = event.target.closest("button");
@@ -706,7 +1019,7 @@ if (session) {
     if (!button.dataset.action) return;
     const row = queues[activeTab]?.find(item => item.id === button.closest("[data-request]")?.dataset.request);
     if (!row) return;
-    if (button.dataset.action === "buy") openBuy(row);
+    if (["buy","issue"].includes(button.dataset.action)) openStockDialog(button.dataset.action, row);
     else void decide(row, button.dataset.action, button);
   });
   el("back-to-history").onclick = async () => {

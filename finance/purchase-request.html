@@ -28,13 +28,13 @@
   .actions > .primary { width:auto; }
   .field { min-width:0; margin-bottom:14px; }
   label { display:block; margin-bottom:4px; font-weight:600; }
-  input, textarea, button { font:inherit; }
-  input[type="text"], input[type="number"], input[type="date"], input[type="file"], textarea {
+  input, textarea, button, select { font:inherit; }
+  input[type="text"], input[type="search"], input[type="number"], input[type="date"], input[type="file"], textarea, select {
     width:100%; min-width:0; min-height:44px; padding:8px 10px; border:1px solid var(--line);
     border-radius:8px; color:var(--ink); background:var(--white); font-size:16px;
   }
   textarea { min-height:78px; resize:vertical; }
-  :is(button,a,input,textarea,summary):focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  :is(button,a,input,textarea,select,summary):focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
   button, a.ghost {
     display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px;
     padding:8px 12px; border:0; border-radius:8px; text-align:center; font-weight:700; cursor:pointer;
@@ -50,7 +50,7 @@
   .chip { padding:2px 8px; border-radius:999px; font-size:13px; font-weight:700; color:var(--muted); background:var(--bg); }
   .chip:is([data-status="waiting"],[data-status="returned"],[data-status="approved"],[data-status="soon"]) { color:var(--amber); background:var(--amber-soft); }
   .chip:is([data-status="rejected"],[data-status="cancelled"],[data-status="late"]) { color:var(--danger); background:var(--danger-soft); }
-  .chip:is([data-status="bought"],[data-status="received"]) { color:var(--teal); background:var(--teal-soft); }
+  .chip:is([data-status="bought"],[data-status="received"],[data-status="issued"]) { color:var(--teal); background:var(--teal-soft); }
   .empty { margin:0; padding:12px 0; }
   .multiline { white-space:pre-wrap; overflow-wrap:anywhere; }
   .purchase-items { margin:0 0 10px; padding-inline-start:22px; }
@@ -77,6 +77,10 @@
   .item-unit input[aria-invalid="true"] { border-color:var(--danger) !important; }
   .item-unit-error { display:block; margin-top:4px; color:var(--danger); font-size:13px; font-weight:400; }
   .item-description { grid-column:1/-1; }
+  .stock-picker { grid-column:1/-1; }
+  .stock-picker .field { margin-bottom:8px; }
+  .stock-picker .hint, .stock-picker .item-unit-error { margin-bottom:4px; }
+  .item-editor input[readonly] { background:var(--bg); }
   .edit-actions { border-top:1px solid var(--line); padding-top:14px; }
   .delete-area { margin-top:24px; }
   @media (min-width:768px) {
@@ -148,9 +152,9 @@ import {
   sb, requireAuth, myStaffId, fetchAllRows, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, signOut, bangkokNow, toDateStr
 } from "../supabase-client.js?v=20261216-2";
 import {
-  UUID, bindReceipts, detailsMarkup, esc, hasUnitLetters, loadDetails,
-  neededMarkup, purchaseError, reqLabel, statusChip, timelineMarkup, valueOf
-} from "./purchase-core.js?v=20261215-1";
+  UUID, bindReceipts, detailsMarkup, esc, hasUnitLetters, loadDetails, loadStockCatalog,
+  neededMarkup, purchaseError, reqLabel, sameStockUnit, statusChip, stockAvailability, timelineMarkup, valueOf
+} from "./purchase-core.js?v=20261219-1";
 
 const session = await requireAuth();
 if (session) {
@@ -162,6 +166,12 @@ if (session) {
   const actionPriority = status => ["returned","bought"].includes(status) ? 0 : 1;
   const requestQuery = () => sb.from("purchase_requests");
   let staffId, current, savedItems = [], revision = 0, busy = false, toastTimer = 0, rowCounter = 0, dirty = false;
+  let catalog;
+
+  function getCatalog() {
+    catalog ??= loadStockCatalog().catch(error => { catalog = null; throw error; });
+    return catalog;
+  }
 
   window.crsHasUnsavedChanges = () => dirty;
   document.getElementById("btn-signout").addEventListener("click", event => { event.preventDefault(); signOut(); });
@@ -205,12 +215,12 @@ if (session) {
     target.innerHTML = '<p class="empty" role="status">กำลังโหลดใบขอซื้อ…</p>';
     try {
       const rows = valueOf(await fetchAllRows(() => requestQuery().select(
-        "id,req_year,req_no,status,purpose,needed_by,created_at,purchase_items(count)"
+        "id,req_year,req_no,status,purpose,needed_by,created_at,for_stock,purchase_items(count)"
       ).eq("requester_staff_id", staffId)));
       rows.sort((a, b) => actionPriority(a.status) - actionPriority(b.status) || Date.parse(b.created_at) - Date.parse(a.created_at));
       target.innerHTML = rows.map(row => `
         <a class="request-row" href="?id=${row.id}">
-          <span class="chips"><strong>${reqLabel(row)}</strong> ${statusChip(row)}</span>
+          <span class="chips"><strong>${reqLabel(row, true)}</strong> ${statusChip(row)}</span>
           <span class="short-purpose">${esc(row.purpose)}</span>
           <span class="meta">${row.purchase_items[0]?.count || 0} รายการ</span>${neededMarkup(row, today)}
         </a>`).join("") || '<p class="empty">ยังไม่มีใบขอซื้อ กดขอซื้อของใหม่เพื่อเริ่ม</p>';
@@ -226,6 +236,7 @@ if (session) {
     const row = document.createElement("div");
     row.className = "item-editor";
     row.dataset.id = item.id || "";
+    row.dataset.stockId = item.stock_item_id || "";
     row.innerHTML = `
       <label class="item-description" for="${id}-description">ชื่อของ <span aria-hidden="true">*</span><input id="${id}-description" type="text" name="description" value="${esc(item.description)}" maxlength="300" required></label>
       <label for="${id}-qty">จำนวน <span aria-hidden="true">*</span><input id="${id}-qty" type="number" name="qty" value="${item.qty ?? 1}" min="0.01" max="99999999.99" step="0.01" required></label>
@@ -234,16 +245,104 @@ if (session) {
         <span id="${id}-unit-error" class="item-unit-error" hidden>ใส่หน่วยเป็นคำ เช่น ชิ้น ขวด กล่อง</span>
       </div>
       <label for="${id}-price">ราคาต่อหน่วย<input id="${id}-price" type="number" name="est_price" value="${item.est_price ?? ""}" min="0" max="9999999999.99" step="0.01" aria-describedby="price-hint"></label>
-      <button type="button" class="danger">ลบแถว</button>`;
-    row.querySelector("button").onclick = () => {
+      <button type="button" class="danger" data-remove>ลบแถว</button>
+      <div class="stock-picker">
+        <details data-stock-picker>
+          <summary>ค้นและเลือกจากคลังวัสดุ</summary>
+          <div class="field"><label for="${id}-search">ค้นชื่อวัสดุ</label>
+            <input id="${id}-search" type="search" autocomplete="off"></div>
+          <div class="field"><label for="${id}-stock">รายการในคลัง</label>
+            <select id="${id}-stock" disabled><option value="">เลือกรายการ</option></select></div>
+          <p class="hint" data-stock-status role="status" hidden></p>
+          <button type="button" class="ghost" data-stock-retry hidden>โหลดรายการวัสดุใหม่</button>
+        </details>
+        <p class="hint" data-stock-balance role="status" hidden></p>
+        <button type="button" class="ghost" data-unlink hidden>ไม่ใช้รายการจากคลัง</button>
+      </div>`;
+    row.querySelector("[data-remove]").onclick = () => {
       const next = (row.nextElementSibling || row.previousElementSibling)?.querySelector("input") || el("add-item");
       row.remove();
       next.focus();
       dirty = true;
     };
     editor.append(row);
+    setupStockPicker(row, id);
     if (focus) row.querySelector("input").focus();
     el("items-error").hidden = true;
+  }
+
+  function setupStockPicker(row, id) {
+    const picker = row.querySelector("[data-stock-picker]");
+    const hint = row.querySelector("[data-stock-status]");
+    const balance = row.querySelector("[data-stock-balance]");
+    const unlink = row.querySelector("[data-unlink]");
+    const retry = row.querySelector("[data-stock-retry]");
+    const search = el(id + "-search"), select = el(id + "-stock");
+    const description = el(id + "-description"), unit = el(id + "-unit");
+    let rows = [];
+    let ready = false;
+
+    function showLink() {
+      const linked = Boolean(row.dataset.stockId);
+      picker.hidden = linked;
+      unlink.hidden = balance.hidden = !linked;
+      description.readOnly = unit.readOnly = linked;
+      const stock = rows.find(material => material.item_id === row.dataset.stockId);
+      balance.textContent = !stock ? "ผูกกับรายการในคลัง" : Number(stock.balance) > 0
+        ? stockAvailability(stock) : "คลังหมด ผู้จัดการจะไปซื้อ";
+    }
+
+    function filter() {
+      const query = search.value.trim().toLowerCase();
+      const matches = rows.filter(material => material.active && material.name.toLowerCase().includes(query));
+      select.replaceChildren(new Option(matches.length ? "เลือกรายการ" : "ไม่พบวัสดุ", ""),
+        ...matches.map(material => new Option(material.name, material.item_id)));
+      select.disabled = !matches.length;
+    }
+
+    async function load() {
+      hint.textContent = "กำลังโหลดรายการวัสดุ…";
+      hint.hidden = false;
+      retry.hidden = true;
+      try {
+        rows = await getCatalog();
+        ready = true;
+        hint.hidden = true;
+        filter();
+        showLink();
+      } catch {
+        hint.textContent = "โหลดรายการวัสดุไม่สำเร็จ";
+        retry.hidden = false;
+        if (row.dataset.stockId) balance.textContent = "ผูกกับรายการในคลัง · โหลดยอดไม่สำเร็จ";
+      }
+    }
+
+    picker.ontoggle = () => { if (picker.open && !ready && retry.hidden) void load(); };
+    retry.onclick = load;
+    search.oninput = filter;
+    select.onchange = () => {
+      const stock = rows.find(material => material.item_id === select.value);
+      if (!stock) return;
+      row.dataset.stockId = stock.item_id;
+      description.value = stock.name;
+      unit.value = stock.unit;
+      description.setCustomValidity("");
+      validateUnit(unit);
+      picker.open = false;
+      showLink();
+      unlink.focus();
+      dirty = true;
+    };
+    unlink.onclick = () => {
+      row.dataset.stockId = "";
+      select.value = "";
+      showLink();
+      validateUnit(unit);
+      description.focus();
+      dirty = true;
+    };
+    showLink();
+    if (row.dataset.stockId) void load();
   }
 
   function showEditor(row, items) {
@@ -266,10 +365,11 @@ if (session) {
     detail.hidden = false;
     form.hidden = true;
     errorMessage("");
-    detailTitle.textContent = row ? reqLabel(row) : "ขอซื้อของใหม่";
+    detailTitle.innerHTML = row ? reqLabel(row, true) : "ขอซื้อของใหม่";
     body.innerHTML = "";
     actions.innerHTML = "";
-    if (!row || ["draft","returned"].includes(row.status)) {
+    const own = row?.requester_staff_id === staffId;
+    if (!row || (own && !row.for_stock && ["draft","returned"].includes(row.status))) {
       if (row?.status === "returned") {
         body.innerHTML = `<p class="notice multiline">ผู้จัดการส่งกลับ · ${esc(row.decision_note)}</p>`;
         actions.innerHTML = timelineMarkup(data.events);
@@ -280,8 +380,8 @@ if (session) {
     } else {
       body.innerHTML = detailsMarkup(data, today);
       bindReceipts(body, data.files, el("receipt-dialog"));
-      if (row.status === "waiting") actions.innerHTML = '<div class="actions"><button type="button" class="danger" id="cancel-request">ยกเลิกคำขอ</button></div>';
-      if (row.status === "bought") actions.innerHTML = '<div class="actions"><button type="button" class="primary" id="receive-request">ได้รับของแล้ว</button></div>';
+      if (own && !row.for_stock && row.status === "waiting") actions.innerHTML = '<div class="actions"><button type="button" class="danger" id="cancel-request">ยกเลิกคำขอ</button></div>';
+      if (own && !row.for_stock && row.status === "bought") actions.innerHTML = '<div class="actions"><button type="button" class="primary" id="receive-request">ได้รับของแล้ว</button></div>';
     }
     el("delete-draft")?.addEventListener("click", deleteDraft);
     el("cancel-request")?.addEventListener("click", cancelRequest);
@@ -304,8 +404,8 @@ if (session) {
       let data = null;
       if (id !== "new") {
         const row = UUID.test(id) && valueOf(await requestQuery().select("*")
-          .eq("id", id).eq("requester_staff_id", staffId).maybeSingle());
-        if (!row) throw Object.assign(new Error("ไม่พบใบขอซื้อของคุณ"), { code:"P0002" });
+          .eq("id", id).maybeSingle());
+        if (!row) throw Object.assign(new Error("ไม่มีสิทธิ์ดูใบนี้"), { code:"P0002" });
         data = await loadDetails(row);
       }
       if (revision !== ticket) return false;
@@ -328,6 +428,7 @@ if (session) {
       description:row.querySelector('[name="description"]').value.trim(),
       qty:Number(row.querySelector('[name="qty"]').value),
       unit:row.querySelector('[name="unit"]').value.trim(),
+      stock_item_id:row.dataset.stockId || null,
       est_price:row.querySelector('[name="est_price"]').valueAsNumber
     })).map(item => ({ ...item, est_price:Number.isNaN(item.est_price) ? null : item.est_price }));
   }
@@ -348,18 +449,28 @@ if (session) {
       original.delete(itemId);
       const same = prior.sort_no === values.sort_no && prior.description === values.description &&
         Number(prior.qty) === values.qty && prior.unit === values.unit &&
+        (prior.stock_item_id ?? null) === values.stock_item_id &&
         (prior.est_price == null ? null : Number(prior.est_price)) === values.est_price;
-      if (!same) checkedRow(await items().update(values).eq("request_id", id).eq("id", itemId).select("id").maybeSingle());
+      if (!same) {
+        const result = await items().update(values).eq("request_id", id).eq("id", itemId).select("id").maybeSingle();
+        if (result.error) throw Object.assign(result.error, { itemRows:[values] });
+        checkedRow(result);
+        Object.assign(prior, values);
+      }
     }
-    if (added.length) valueOf(await items().insert(added));
+    if (added.length) {
+      const result = await items().insert(added);
+      if (result.error) throw Object.assign(result.error, { itemRows:added });
+    }
     for (const itemId of original.keys()) {
       checkedRow(await items().delete().eq("request_id", id).eq("id", itemId).select("id").maybeSingle());
     }
   }
 
-  function validateUnit(input) {
-    const valid = hasUnitLetters(input.value);
+  function validateUnit(input, message = "") {
+    const valid = !message && (input.readOnly || hasUnitLetters(input.value));
     const error = el(input.id + "-error");
+    error.textContent = message || "ใส่หน่วยเป็นคำ เช่น ชิ้น ขวด กล่อง";
     error.hidden = valid;
     input.setCustomValidity(valid ? "" : error.textContent);
     if (valid) {
@@ -374,11 +485,16 @@ if (session) {
   async function save(event) {
     event.preventDefault();
     if (busy) return;
-    for (const input of form.querySelectorAll('textarea[required], input[type="text"][required]')) {
+    for (const input of form.querySelectorAll('textarea[required], input[type="text"][required]:not([readonly])')) {
       if (input.name === "unit") validateUnit(input);
       else input.setCustomValidity(input.value.trim() ? "" : "กรุณากรอกข้อมูลในช่องนี้");
     }
     if (!form.reportValidity()) return;
+    const invalidLink = editor.querySelector('[name="unit"][readonly][aria-invalid="true"]');
+    if (invalidLink) {
+      invalidLink.closest(".item-editor").querySelector("[data-unlink]").focus();
+      return;
+    }
     const send = event.submitter?.id === "send-request";
     const entries = readForm();
     if (send && !entries.length) {
@@ -399,13 +515,35 @@ if (session) {
       if (id) {
         checkedRow(await requestQuery().update(payload).eq("id", id).eq("status", current.status).select("id").maybeSingle());
       } else {
-        id = valueOf(await requestQuery().insert(payload).select("id").single()).id;
+        current = valueOf(await requestQuery().insert(payload).select("*").single());
+        id = current.id;
         setRoute(id, "replace");
       }
       await syncItems(id, entries);
       if (send) valueOf(await sb.rpc("purchase_submit", { p_request:id }));
       if (await openRequest(id)) notify(send ? "ส่งใบขอซื้อให้ผู้จัดการแล้ว" : "บันทึกใบขอซื้อแล้ว");
     } catch (error) {
+      if (error.code === "22023" && error.itemRows && error.message?.includes("ไม่ตรงกับหน่วยในคลังวัสดุ")) {
+        catalog = null;
+        const fresh = await getCatalog().catch(() => []);
+        const linked = error.itemRows.filter(item => item.stock_item_id);
+        const wrong = linked.filter(item => {
+          const stock = fresh.find(row => row.item_id === item.stock_item_id);
+          return stock && !sameStockUnit(item.unit, stock.unit);
+        });
+        const invalid = (wrong.length ? wrong : linked).map(item => {
+          const row = editor.children[item.sort_no - 1];
+          const input = row.querySelector('[name="unit"]');
+          validateUnit(input, error.message);
+          return row.querySelector("[data-unlink]");
+        });
+        if (invalid.length) {
+          dirty = true;
+          setBusy(false);
+          invalid[0].focus();
+          return;
+        }
+      }
       const refreshed = id && await openRequest(id, false);
       const explanation = purchaseError(error, "บันทึกใบขอซื้อไม่สำเร็จ");
       const message = refreshed ? `${explanation} · โหลดข้อมูลที่บันทึกไว้ล่าสุดแล้ว กรุณาตรวจรายการก่อนลองใหม่`
@@ -496,8 +634,8 @@ if (session) {
     if (target.name === "unit" && target.hasAttribute("aria-invalid") && hasUnitLetters(target.value)) validateUnit(target);
     dirty = true;
   });
-  form.addEventListener("focusout", ({ target }) => { if (target.name === "unit") validateUnit(target); });
-  form.addEventListener("invalid", ({ target }) => { if (target.name === "unit") validateUnit(target); }, true);
+  form.addEventListener("focusout", ({ target }) => { if (target.name === "unit" && !target.readOnly) validateUnit(target); });
+  form.addEventListener("invalid", ({ target }) => { if (target.name === "unit" && !target.readOnly) validateUnit(target); }, true);
   form.addEventListener("submit", save);
   window.addEventListener("popstate", () => { if (staffId && !busy) void followRoute(false); });
   window.addEventListener("beforeunload", event => { if (dirty && !busy) event.preventDefault(); });
