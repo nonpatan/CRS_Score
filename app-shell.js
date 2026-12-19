@@ -643,6 +643,11 @@ function syncFinanceKpiTones() {
           ]
         },
         {
+          label: "พัสดุ",
+          supply: true,
+          items: [["supply-stock.html", "คลังวัสดุ"]]
+        },
+        {
           label: "บันทึก",
           items: [
             ["daily-attendance.html", "เช็คชื่อรายวัน"],
@@ -681,6 +686,7 @@ function syncFinanceKpiTones() {
         "saraban-order.html": { title:"หนังสือรอสั่งการ", card:"#waiting-card", description:"เปิดหนังสือ ตรวจตัวอย่างเกษียน แล้วบันทึกคำสั่ง", steps:["เลือกหนังสือ","เขียนเกษียน","ยืนยัน"] },
         "saraban-view.html": { title:"ดูหนังสือ", card:"#receipt-card", description:"เปิดหนังสือและติดตามการรับทราบหรือรายงานผล", steps:["เปิดหนังสือ","ดูความคืบหน้า"] },
         "saraban-register.html": { title:"ทะเบียนหนังสือรับ", card:"#register-filters", description:"ค้นหนังสือตามช่วงวันที่ และพิมพ์ทะเบียนที่แสดง", steps:["เลือกช่วงวันที่","ค้นหรือพิมพ์"] },
+        "supply-stock.html": { title:"คลังวัสดุ", card:"#stock-workspace", steps:["ดูยอดคงเหลือ","รับเข้า จ่ายออก หรือตรวจนับ","ดูประวัติ"] },
         "kg-growth.html": {
           title: "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)",
           description: "เลือกห้องและวันที่วัด ระบบแปลผลและบันทึกเมื่อออกจากช่อง",
@@ -1001,7 +1007,8 @@ function syncFinanceKpiTones() {
     const scoringGroup = moduleKey === "academic" && group.label === "ลงคะแนน" ? " shell-scoring-group" : "";
     const links = group.items.map(([href, label, metadata]) => buildLink(href, label, "", metadata)).join("");
     const saraban = group.saraban ? " data-saraban-menu" : "";
-    return `<span class="shell-nav-sep" aria-hidden="true"${saraban}></span><div class="nav-group${isCurrent ? " current" : ""}${scoringGroup}"${saraban}><span class="nav-group-label">${group.label}</span><div class="nav-group-links">${links}</div></div>`;
+    const supply = group.supply ? ' data-supply-menu hidden style="display:none"' : "";
+    return `<span class="shell-nav-sep" aria-hidden="true"${saraban}${supply}></span><div class="nav-group${isCurrent ? " current" : ""}${scoringGroup}"${saraban}${supply}><span class="nav-group-label">${group.label}</span><div class="nav-group-links">${links}</div></div>`;
   }).join("") + `<div class="shell-side-foot"><a href="#" id="btn-signout" class="crs-signout">${signoutIcon}${signoutLabel}</a></div>`;
 
   // แบรนด์ไม่ใช้ heading และ crumb ไม่ใช้ p เพื่อคง selector ของหน้าเดิม
@@ -1208,6 +1215,18 @@ function syncFinanceKpiTones() {
         attendanceLink.hidden = !(canGeneral || [...rooms.values()].some(byYear => byYear.size));
       } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์นี้เป็นซ่อน */ }
     })();
+    const supplyMenu = nav.querySelectorAll("[data-supply-menu]");
+    if (supplyMenu.length) void (async () => {
+      const { sb } = await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return;
+      const { data, error } = await sb.rpc("supply_can_read");
+      if (error || data !== true) return;
+      for (const element of supplyMenu) {
+        element.hidden = false;
+        element.style.removeProperty("display");
+      }
+    })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้คงเมนูพัสดุเป็นซ่อน */ });
     const sarabanGroup = nav.querySelector(".nav-group[data-saraban-menu]");
     const sarabanStyle = document.createElement("style");
     sarabanStyle.textContent = '.nav-group[data-saraban-menu]:not(:has(a:not([hidden]))), .shell-nav-sep[data-saraban-menu]:not(:has(+ .nav-group a:not([hidden]))) { display:none !important; }';
