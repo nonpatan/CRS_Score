@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ครุภัณฑ์</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56;
+    --teal-soft:#e1f5ee; --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d;
+    --danger-soft:#fceaea; --amber:#8a5a00; --amber-soft:#fff4df;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; padding:16px; color:var(--ink); background:var(--bg); font:16px/1.6 "Sarabun",sans-serif; }
+  .wrap { max-width:560px; margin:auto; }
+  .card { padding:18px; background:var(--white); border:1px solid var(--line); border-radius:12px; }
+  .asset-number { margin:0; color:var(--teal); font-size:1.85rem; font-weight:700; }
+  .asset-name { margin:4px 0 14px; line-height:1.3; overflow-wrap:anywhere; }
+  .fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px 24px; margin:16px 0; }
+  dt,.hint { color:var(--muted); font-size:14px; }
+  dd { margin:0; overflow-wrap:anywhere; }
+  .chip { display:inline-block; border-radius:999px; padding:4px 10px; font-size:14px; font-weight:700; }
+  .good { color:var(--teal); background:var(--teal-soft); }
+  .bad { color:var(--danger); background:var(--danger-soft); }
+  .wait { color:var(--amber); background:var(--amber-soft); }
+  .neutral { color:var(--muted); background:var(--bg); }
+  .notice { padding:12px; border-radius:8px; }
+  .primary,.ghost { display:inline-flex; align-items:center; justify-content:center; border:0; border-radius:8px; min-height:44px; padding:8px 14px; font:inherit; font-weight:600; cursor:pointer; }
+  .primary { width:100%; background:var(--teal); color:var(--white); }
+  .ghost { width:100%; margin-top:8px; background:var(--teal-soft); color:var(--teal); text-decoration:none; }
+  textarea { width:100%; min-height:100px; display:block; margin-top:6px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; color:var(--ink); background:var(--white); resize:vertical; }
+  :focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  button:disabled { opacity:.55; cursor:wait; }
+  #report-form { margin-top:18px; }
+  #report-form h3 { margin:0 0 8px; }
+  #report-form .hint { text-align:end; margin:4px 0 10px; }
+  #report-feedback:empty { display:none; }
+</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261214-2">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>ครุภัณฑ์</h1>
+    <div class="nav"><a href="../dashboard.html">ภาพรวม</a></div>
+    <script src="../app-shell.js?v=20261220-1"></script>
+  </header>
+  <main class="academic-content">
+    <section id="asset-card" class="card">
+      <div id="load-state" role="status">กำลังโหลดครุภัณฑ์…</div>
+      <button id="retry" type="button" class="ghost" hidden>ลองโหลดอีกครั้ง</button>
+      <div id="asset-info" hidden>
+        <p class="asset-number" id="asset-number"></p>
+        <h2 class="asset-name" id="asset-name"></h2>
+        <div id="asset-status"></div>
+        <dl class="fields">
+          <div><dt>หมวด</dt><dd id="asset-category"></dd></div>
+          <div><dt>ยี่ห้อ/รุ่น</dt><dd id="asset-brand"></dd></div>
+          <div><dt>ห้อง</dt><dd id="asset-room"></dd></div>
+          <div><dt>ผู้ดูแล</dt><dd id="asset-custodian"></dd></div>
+        </dl>
+        <p id="open-report" class="notice wait" hidden></p>
+        <button type="button" id="report-toggle" class="primary" aria-controls="report-form" aria-expanded="false" hidden>แจ้งของชำรุด</button>
+        <form id="report-form" hidden>
+          <h3>แจ้งของชำรุด</h3>
+          <label for="report-detail">อาการชำรุด</label>
+          <textarea id="report-detail" required maxlength="500" aria-describedby="report-count report-feedback"></textarea>
+          <p id="report-count" class="hint">0 / 500 ตัวอักษร</p>
+          <button id="report-send" type="submit" class="primary">ส่งเรื่อง</button>
+          <button id="report-cancel" type="button" class="ghost">ยกเลิก</button>
+        </form>
+        <p id="report-feedback" class="notice" role="status"></p>
+        <a id="registry-link" class="ghost" hidden>เปิดในทะเบียน</a>
+      </div>
+    </section>
+  </main>
+</div>
+<script type="module">
+import { sb, requireAuth, signOut } from "../supabase-client.js?v=20261216-2";
+import { UUID, displayDate, statusChip } from "./asset-core.js?v=20261220-1";
+
+const $ = id => document.getElementById(id);
+const id = new URLSearchParams(location.search).get("id") ?? "";
+const detail = $("report-detail");
+const form = $("report-form");
+const toggle = $("report-toggle");
+const feedback = $("report-feedback");
+
+function collapseReport() {
+  form.hidden = true;
+  toggle.setAttribute("aria-expanded", "false");
+}
+
+function showCard(asset) {
+  $("asset-number").textContent = asset.asset_no;
+  $("asset-name").textContent = asset.name;
+  $("asset-status").innerHTML = statusChip(asset.status);
+  $("asset-category").textContent = asset.category_name || "—";
+  $("asset-brand").textContent = asset.brand_model || "—";
+  $("asset-room").textContent = asset.location || "—";
+  $("asset-custodian").textContent = asset.custodian_name || "—";
+  $("open-report").hidden = !asset.open_report_status;
+  $("open-report").textContent = asset.open_report_status
+    ? `แจ้งชำรุดแล้วเมื่อ ${displayDate(asset.open_report_at, true)} · สถานะ ${asset.open_report_status}`
+    : "";
+  toggle.hidden = Boolean(asset.open_report_status) || ["สูญหาย", "จำหน่ายแล้ว"].includes(asset.status);
+  $("registry-link").href = `assets.html?id=${encodeURIComponent(asset.id)}`;
+  $("registry-link").hidden = !asset.can_write;
+  $("asset-info").hidden = false;
+}
+
+async function loadCard() {
+  $("retry").hidden = true;
+  $("load-state").textContent = "กำลังโหลดครุภัณฑ์…";
+  try {
+    const result = UUID.test(id) ? await sb.rpc("asset_card", { p_asset: id }) : { data: [] };
+    if (result.error) throw result.error;
+    const asset = result.data?.[0];
+    $("load-state").textContent = asset ? "" : "ไม่พบครุภัณฑ์นี้ หรือบัญชีนี้ไม่ใช่บัญชีครู";
+    if (asset) showCard(asset);
+  } catch (error) {
+    $("load-state").textContent = `โหลดครุภัณฑ์ไม่สำเร็จ · ${error.message}`;
+    $("retry").hidden = false;
+  }
+}
+
+async function sendReport(event) {
+  event.preventDefault();
+  const send = $("report-send");
+  if (send.disabled) return;
+  const message = detail.value.trim();
+  if (!message || message.length > 500) {
+    feedback.className = "notice bad";
+    feedback.textContent = "กรอกอาการชำรุด 1–500 ตัวอักษรก่อนส่ง";
+    detail.focus();
+    return;
+  }
+  send.disabled = detail.disabled = $("report-cancel").disabled = true;
+  send.textContent = "กำลังส่ง…";
+  feedback.textContent = "";
+  try {
+    const { error } = await sb.rpc("asset_report_create", { p_asset: id, p_detail: message });
+    if (error) throw error;
+    collapseReport();
+    toggle.hidden = true;
+    feedback.className = "notice good";
+    feedback.textContent = "ส่งเรื่องแล้ว เจ้าหน้าที่พัสดุจะได้รับเรื่อง";
+    await loadCard();
+  } catch (error) {
+    if (error.code === "55000") {
+      await loadCard();
+      if (toggle.hidden) collapseReport();
+    }
+    feedback.className = "notice bad";
+    feedback.textContent = error.message || "ส่งเรื่องไม่สำเร็จ กรุณาลองอีกครั้ง";
+  } finally {
+    send.disabled = detail.disabled = $("report-cancel").disabled = false;
+    send.textContent = "ส่งเรื่อง";
+  }
+}
+
+$("btn-signout")?.addEventListener("click", async event => {
+  event.preventDefault();
+  await signOut();
+});
+try {
+  if (await requireAuth()) {
+    $("retry").addEventListener("click", loadCard);
+    toggle.addEventListener("click", () => {
+      toggle.setAttribute("aria-expanded", "true");
+      form.hidden = false;
+      toggle.hidden = true;
+      detail.focus();
+    });
+    $("report-cancel").addEventListener("click", () => {
+      collapseReport();
+      toggle.hidden = false;
+      toggle.focus();
+    });
+    detail.addEventListener("input", () => {
+      $("report-count").textContent = `${detail.value.length} / 500 ตัวอักษร`;
+    });
+    form.addEventListener("submit", sendReport);
+    await loadCard();
+  }
+} catch (error) {
+  $("load-state").textContent = `เปิดหน้าครุภัณฑ์ไม่สำเร็จ · ${error.message}`;
+}
+</script>
+</body>
+</html>

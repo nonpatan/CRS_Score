@@ -645,7 +645,10 @@ function syncFinanceKpiTones() {
         {
           label: "พัสดุ",
           supply: true,
-          items: [["supply-stock.html", "คลังวัสดุ"]]
+          items: [
+            ["supply-stock.html", "คลังวัสดุ"],
+            ["assets.html", "ทะเบียนครุภัณฑ์"]
+          ]
         },
         {
           label: "บันทึก",
@@ -687,6 +690,8 @@ function syncFinanceKpiTones() {
         "saraban-view.html": { title:"ดูหนังสือ", card:"#receipt-card", description:"เปิดหนังสือและติดตามการรับทราบหรือรายงานผล", steps:["เปิดหนังสือ","ดูความคืบหน้า"] },
         "saraban-register.html": { title:"ทะเบียนหนังสือรับ", card:"#register-filters", description:"ค้นหนังสือตามช่วงวันที่ และพิมพ์ทะเบียนที่แสดง", steps:["เลือกช่วงวันที่","ค้นหรือพิมพ์"] },
         "supply-stock.html": { title:"คลังวัสดุ", card:"#stock-workspace", steps:["ดูยอดคงเหลือ","รับเข้า จ่ายออก หรือตรวจนับ","ดูประวัติ"] },
+        "assets.html": { title:"ทะเบียนครุภัณฑ์", card:"#asset-workspace", steps:["ค้นและเปิดทะเบียน","ลงทะเบียน","ติดตามซ่อมและตรวจสอบ"] },
+        "asset.html": { title:"ครุภัณฑ์", card:"#asset-card", steps:["ดูข้อมูลครุภัณฑ์","แจ้งชำรุด"] },
         "kg-growth.html": {
           title: "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)",
           description: "เลือกห้องและวันที่วัด ระบบแปลผลและบันทึกเมื่อออกจากช่อง",
