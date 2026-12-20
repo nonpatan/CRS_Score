@@ -136,7 +136,7 @@
   <header>
     <h1>ทะเบียนครุภัณฑ์</h1>
     <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="supply-stock.html">คลังวัสดุ</a><a href="assets.html" aria-current="page">ทะเบียนครุภัณฑ์</a></div>
-    <script src="../app-shell.js?v=20261220-1"></script>
+    <script src="../app-shell.js?v=20261220-2"></script>
   </header>
   <main class="academic-content">
     <section id="asset-workspace" class="card">
@@ -415,7 +415,13 @@ function updateLocalAsset(updated) {
 }
 
 function setTab(tab, updateUrl = true) {
-  activeTab = tabs.includes(tab) && (canWrite || !["register","checks"].includes(tab)) ? tab : "registry";
+  const nextTab = tabs.includes(tab) && (canWrite || !["register","checks"].includes(tab)) ? tab : "registry";
+  if (nextTab !== activeTab) {
+    clearTimeout(toastTimer);
+    $("toast").hidden = true;
+    $("toast").textContent = "";
+  }
+  activeTab = nextTab;
   for (const link of $("asset-tabs").querySelectorAll("[data-tab]")) {
     const current = link.dataset.tab === activeTab;
     if (current) link.setAttribute("aria-current", "page");
@@ -719,17 +725,17 @@ function changeStatus(asset) {
   });
 }
 
-async function syncDetail(id, saved) {
+async function syncDetail(id, saved, originTab = activeTab) {
   try {
     await readAsset(id);
     if (detailId === id) {
       renderDetail();
       message($("detail-feedback"), saved);
-    } else {
+    } else if (activeTab === originTab) {
       toast(saved);
     }
   } catch (error) {
-    toast(`${saved} แต่โหลดข้อมูลล่าสุดไม่สำเร็จ · ${error.message}`, false);
+    if (activeTab === originTab) toast(`${saved} แต่โหลดข้อมูลล่าสุดไม่สำเร็จ · ${error.message}`, false);
   }
 }
 
@@ -815,10 +821,11 @@ function openRepair(report) {
       ${field("สถานะใหม่", selectInput("status", option("", "เลือกสถานะ") + statuses.map(key => option(key,key)).join(""), "required"))}
       ${field("ผลการดำเนินการ", '<textarea name="note" rows="3" maxlength="500"></textarea>', "wide")}
     </div>`, "บันทึกเรื่องซ่อม", async form => {
+    const originTab = activeTab;
     const note = nullable(form.note);
     if (form.status === "ซ่อมไม่ได้" && !note) throw new Error("กรอกเหตุผลที่ซ่อมไม่ได้ก่อนบันทึก");
     value(await sb.rpc("asset_report_update", { p_report: report.id, p_status: form.status, p_note: note }));
-    await Promise.all([loadReports(), syncDetail(report.asset_id, "บันทึกเรื่องซ่อมแล้ว")]);
+    await Promise.all([loadReports(), syncDetail(report.asset_id, "บันทึกเรื่องซ่อมแล้ว", originTab)]);
   });
   const form = $("action-form");
   form.elements.status.addEventListener("change", () => {

@@ -137,7 +137,7 @@
   <h1>บันทึกรับ-จ่าย</h1>
   <p>ลงใบสำคัญและตรวจรายการบัญชีล่าสุด</p>
   <div class="nav"><a href="../dashboard.html">ภาพรวม</a><a href="index.html">ภาพรวมการเงิน</a><a href="acc-entry.html" aria-current="page">บันทึกรับ-จ่าย</a></div>
-  <script src="../app-shell.js?v=20261220-1"></script>
+  <script src="../app-shell.js?v=20261220-2"></script>
 </header>
 <main class="academic-content">
   <div id="gate" class="card"><p role="status">กำลังตรวจสิทธิ์…</p><button type="button" class="ghost" hidden>ลองโหลดใหม่</button></div>
@@ -350,6 +350,7 @@ await startAccPage("acc-entry.html", async ({ write }, session, roles) => {
           <div class="field"><label for="${tab}-amount">จำนวนเงิน (บาท) <span aria-hidden="true">*</span></label>
             ${amountInput(tab + "-amount", "amount", true)}</div>` : ""}
         ${!transfer ? `<h3>${general ? "บรรทัดบัญชี" : "หมวด"}</h3>
+          ${request ? '<p class="purchase-callout" data-asset-warning role="status" hidden></p>' : ""}
           <div class="line-list"></div><button type="button" class="ghost" data-add>เพิ่มบรรทัด</button>
           <p class="totals money" role="status"></p>` : ""}
         <div class="field">
@@ -621,13 +622,19 @@ await startAccPage("acc-entry.html", async ({ write }, session, roles) => {
     return form;
   }
 
-  async function loadPurchaseSource(request, target) {
+  async function loadPurchaseSource(request, target, assetWarning) {
     target.innerHTML = '<p class="hint" role="status">กำลังโหลดรายการของและใบเสร็จ…</p>';
     const byRequest = (table, columns, order) => fetchAllRows(() => sb.from(table).select(columns)
       .eq("request_id", request.id), order).then(valueOf);
     try {
       const [items, files] = await Promise.all([
-        byRequest("purchase_items", "id,description,qty,unit", ["sort_no","id"]),
+        byRequest("purchase_items", "id,description,qty,unit,is_asset", ["sort_no","id"]).then(items => {
+          const assetCount = items.filter(item => item.is_asset === true).length;
+          assetWarning.textContent = assetCount
+            ? `มีครุภัณฑ์ ${assetCount} รายการ · ลงส่วนนี้ที่ 1230 ครุภัณฑ์และอุปกรณ์ (หรือ 1240 ยานพาหนะ) ไม่ใช่ค่าใช้จ่าย` : "";
+          assetWarning.hidden = assetCount === 0;
+          return items;
+        }),
         byRequest("purchase_files", "id,file_path")
       ]);
       target.innerHTML = `<h4>รายการของ</h4>${items.length
@@ -642,7 +649,7 @@ await startAccPage("acc-entry.html", async ({ write }, session, roles) => {
     } catch (error) {
       target.innerHTML = `<p class="notice" role="alert">${esc(accError(error, "โหลดรายการของและใบเสร็จไม่สำเร็จ"))}</p>
         <button type="button" class="ghost">ลองโหลดใบขอซื้อใหม่</button>`;
-      target.querySelector("button").onclick = () => loadPurchaseSource(request, target);
+      target.querySelector("button").onclick = () => loadPurchaseSource(request, target, assetWarning);
     }
   }
 
@@ -656,7 +663,7 @@ await startAccPage("acc-entry.html", async ({ write }, session, roles) => {
     form.hidden = false;
     editor.append(form);
     purchaseForms.set(request.id, editor);
-    void loadPurchaseSource(request, editor.querySelector(".purchase-source"));
+    void loadPurchaseSource(request, editor.querySelector(".purchase-source"), form.querySelector("[data-asset-warning]"));
     return editor;
   }
 

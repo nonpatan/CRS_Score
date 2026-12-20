@@ -771,6 +771,7 @@ function syncFinanceKpiTones() {
             ["acc-entry.html", "บันทึกรับ-จ่าย"],
             ["acc-book.html", "สมุดเงินสด/ธนาคาร"],
             ["acc-report.html", "รายงานบัญชี"],
+            ["acc-assets.html", "ค่าเสื่อมราคาครุภัณฑ์"],
             ["acc-accounts.html", "ผังบัญชี"]
           ]
         },
@@ -802,6 +803,7 @@ function syncFinanceKpiTones() {
         "acc-entry.html": { title:"บันทึกรับ-จ่าย", card:"#entry-card", description:"ลงใบสำคัญและตรวจรายการบัญชีล่าสุด", steps:["เลือกชนิด","ระบุรายการ","บันทึก"] },
         "acc-book.html": { title:"สมุดเงินสด/ธนาคาร", card:"#book-filters", description:"ตรวจรับ จ่าย และยอดคงเหลือรายบัญชี", steps:["เลือกบัญชี","เลือกช่วงวันที่","ตรวจยอด"] },
         "acc-report.html": { title:"รายงานบัญชี", card:"#report-filters", description:"ดูรายรับ-รายจ่าย งบดุล และงบทดลองของโรงเรียน", steps:["เลือกงบ","เลือกช่วงเวลา","ตรวจยอด"] },
+        "acc-assets.html": { title:"ค่าเสื่อมราคาครุภัณฑ์", card:"#asset-accounting", description:"ลงค่าเสื่อมประจำปีและตรวจยอดครุภัณฑ์กับบัญชี", steps:["เลือกงาน","ตรวจยอด","ลงบัญชีหรือออกรายงาน"] },
         "acc-accounts.html": { title:"ผังบัญชี", card:"#chart-card", description:"ดูผังบัญชีและยอดคงเหลือของโรงเรียน", steps:["ตรวจยอดตั้งต้น","ดูผังบัญชี"] },
         "savings-entry.html": {
           title: "รับฝากออมทรัพย์",
@@ -1176,8 +1178,9 @@ function syncFinanceKpiTones() {
       await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
     const links = [...nav.querySelectorAll("[data-finance-href]")];
     const approval = links.find(link => link.dataset.financeHref === "purchase-approve.html");
+    const assets = links.find(link => link.dataset.financeHref === "acc-assets.html");
     for (const link of links) {
-      if (link !== approval && !Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.hidden = false;
+      if (link !== approval && link !== assets && !Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.hidden = false;
     }
     const { data:{ session } } = await sb.auth.getSession();
     if (!session) return;
@@ -1187,6 +1190,8 @@ function syncFinanceKpiTones() {
       if (Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.dataset.restricted = "1";
     }
     applyRestrictedMenuAccess(false, visible, nav);
+    // ใช้สิทธิ์อ่านเดียวกับหน้าบันทึกรับ-จ่าย
+    if (assets) assets.hidden = !visible.includes("acc-entry.html");
     if (approval) {
       const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261215-1", appRootUrl).href);
       approval.hidden = !(await getPurchaseAccess(roles)).view;
