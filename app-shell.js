@@ -210,6 +210,13 @@ function syncFinanceKpiTones() {
 
   // ไฟล์ shell อยู่รากเว็บเสมอ จึงใช้สร้าง URL ที่ถูกต้องจากทุกโฟลเดอร์ฝ่าย
   const appRootUrl = new URL("./", document.currentScript.src);
+  try {
+    window.navigator?.serviceWorker?.register(new URL("sw.js", appRootUrl), {
+      scope: appRootUrl.pathname
+    }).catch(() => {});
+  } catch {
+    // ให้หน้าเว็บทำงานตามปกติเมื่อเบราว์เซอร์ไม่อนุญาต
+  }
   const shellVersion = new URL(document.currentScript.src).searchParams.get("v");
   const dashboardUrl = new URL("dashboard.html", appRootUrl).href;
 
@@ -962,25 +969,837 @@ function syncFinanceKpiTones() {
     document.head.appendChild(style);
   }
 
+  const staffClient = () => import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
+  async function getStaffUser() {
+    const { sb } = await staffClient();
+    const { data: { session } } = await sb.auth.getSession();
+    return session?.user ?? null;
+  }
+
+  function initializeStaffBottomBar() {
+    if (!window.matchMedia || !document.body) return;
+    const narrow = window.matchMedia("(max-width: 1023px)");
+    const isHome = window.location.pathname === new URL(dashboardUrl).pathname;
+    const countPrefix = "crs.my-alerts-count:";
+    const maxCountAge = 30 * 60 * 1000;
+    const styles = document.createElement("style");
+    styles.textContent = `
+      .staff-bottom-nav { display:none; }
+      @media screen and (max-width:1023px) {
+        .staff-nav-ready { --shell-bottom-bar:calc(82px + env(safe-area-inset-bottom)); scroll-padding-bottom:var(--shell-bottom-bar); }
+        .staff-nav-ready body:not(:has(#dashboard-title))::after { content:""; display:block; height:var(--shell-bottom-bar); }
+        .staff-nav-ready main:has(> .dash-grid) { padding-bottom:var(--shell-bottom-bar); }
+        .staff-menu-ready header .nav, .staff-menu-ready main button[data-dashboard-signout] { display:none !important; }
+        .staff-bottom-nav {
+          --staff-nav-bg:#04241d; --staff-nav-active:#7fe0c4; --staff-nav-ink:#fff;
+          box-sizing:border-box; position:fixed; inset:auto 12px calc(12px + env(safe-area-inset-bottom));
+          z-index:8; display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+          gap:4px; max-width:560px; margin-inline:auto; padding:6px; border-radius:22px;
+          background:var(--staff-nav-bg); box-shadow:0 12px 30px -12px var(--staff-nav-bg);
+          font-family:Sarabun,sans-serif;
+        }
+        .staff-nav-editing .staff-bottom-nav { display:none; }
+        .staff-bottom-nav a, .staff-bottom-nav button {
+          box-sizing:border-box; position:relative; display:grid; place-content:center; justify-items:center; gap:2px;
+          min-width:0; min-height:52px; margin:0; padding:4px 2px; border:0; border-radius:16px;
+          background:none; color:var(--staff-nav-ink); font:600 12px/1.25 Sarabun,sans-serif;
+          text-decoration:none; cursor:pointer;
+        }
+        .staff-bottom-nav svg { width:22px; height:22px; }
+        .staff-bottom-nav [aria-current="page"], .staff-bottom-nav [data-staff-open="menu"][aria-expanded="true"] {
+          background:var(--staff-nav-active); color:var(--staff-nav-bg);
+        }
+        .staff-bottom-nav :focus-visible { outline:2px solid var(--staff-nav-active); outline-offset:2px; }
+        .staff-nav-count {
+          position:absolute; top:2px; left:calc(50% + 5px); min-width:18px; padding:2px 4px; border-radius:20px;
+          background:var(--staff-nav-active); color:var(--staff-nav-bg); font-size:11px; text-align:center;
+        }
+        .staff-nav-count[hidden] { display:none; }
+      }
+      @media print { .staff-bottom-nav { display:none !important; } }
+    `;
+    document.head.appendChild(styles);
+    const bar = document.createElement("nav");
+    bar.className = "staff-bottom-nav";
+    bar.setAttribute("aria-label", "เมนูด้านล่าง");
+    bar.innerHTML = `
+      <a href="${menuUrl("dashboard.html")}" aria-label="หน้าแรก"${isHome ? ' aria-current="page"' : ""}>${dashboardIcon}<span>หน้าแรก</span></a>
+      <button type="button" data-staff-open="search" aria-label="ค้นหา" aria-expanded="false" disabled>${icon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>')}<span>ค้นหา</span></button>
+      <a href="${isHome ? "#my-alerts" : menuUrl("dashboard.html") + "#my-alerts"}" aria-label="แจ้งเตือน">${icon('<path d="M5 17h14l-2-4V9a5 5 0 0 0-10 0v4zm4 3a3 3 0 0 0 6 0"/>')}<span>แจ้งเตือน</span><span class="staff-nav-count" aria-hidden="true" hidden></span></a>
+      <button type="button" data-staff-open="menu" aria-label="เมนู" aria-expanded="false" disabled>${icon('<path d="M4 6h16M4 12h16M4 18h16"/>')}<span>เมนู</span></button>
+    `;
+    document.body.appendChild(bar);
+    document.documentElement.classList.add("staff-nav-ready");
+    const countBadge = bar.querySelector(".staff-nav-count");
+    const alertLink = countBadge.parentElement;
+    let expiresTimer;
+    function displayCount(count, at) {
+      clearTimeout(expiresTimer);
+      const age = Date.now() - at;
+      const visible = Number.isInteger(count) && count > 0 && age >= 0 && age <= maxCountAge;
+      countBadge.hidden = !visible;
+      countBadge.textContent = visible ? (count > 99 ? "99+" : String(count)) : "";
+      alertLink.setAttribute("aria-label", visible ? `แจ้งเตือน ${count} รายการ` : "แจ้งเตือน");
+      if (visible) expiresTimer = setTimeout(() => displayCount(0), maxCountAge - age + 1);
+    }
+    async function readCount() {
+      if (!narrow.matches) return;
+      try {
+        if (!Object.keys(sessionStorage).some(key => key.startsWith(countPrefix))) {
+          displayCount(0);
+          return;
+        }
+        const user = await getStaffUser();
+        const saved = user && JSON.parse(sessionStorage.getItem(countPrefix + user.id));
+        displayCount(saved?.count, saved?.at);
+      } catch {
+        displayCount(0);
+      }
+    }
+    window.crsStaffNavigation = {
+      publishAlertCount(userId, count) {
+        if (!userId) return;
+        const at = Date.now();
+        try { sessionStorage.setItem(countPrefix + userId, JSON.stringify({ count, at })); } catch { /* ยังแสดงในหน้าปัจจุบัน */ }
+        displayCount(count, at);
+      }
+    };
+    const editable = 'input:not([type="checkbox"],[type="radio"],[type="button"],[type="range"],[type="submit"],[type="reset"],[type="image"],[type="file"],[type="hidden"]),textarea,select,[contenteditable]:not([contenteditable="false"])';
+    const syncFocus = () => {
+      const editing = Boolean(document.activeElement?.closest(editable));
+      document.documentElement.classList.toggle("staff-nav-editing", narrow.matches && editing);
+    };
+    document.addEventListener("focusin", syncFocus);
+    document.addEventListener("focusout", () => queueMicrotask(syncFocus));
+    narrow.addEventListener("change", () => { syncFocus(); void readCount(); });
+    window.addEventListener("pageshow", readCount);
+    return bar;
+  }
+
+  const staffBottomBar = initializeStaffBottomBar();
+
+  const staffModuleLabels = {
+    academic: "วิชาการ", finance: "การเงิน", personnel: "บุคคล",
+    "general-affairs": "บริหารทั่วไป", system: MODULES.system.label
+  };
+
+  function staffLocation() {
+    const path = window.location.pathname;
+    const segments = path.split("/").filter(Boolean);
+    const directory = path.endsWith("/");
+    const folder = segments.at(directory ? -1 : -2);
+    const page = directory ? "" : segments.at(-1);
+    const isSystem = MODULES.system.groups.some(group => group.items.some(([href]) => href === page));
+    const moduleKey = Object.hasOwn(MODULES, folder) ? folder : isSystem ? "system" : "academic";
+    return { moduleKey, current: page || MODULES[moduleKey].home };
+  }
+
+  function staffMenuGroups(moduleKey) {
+    const module = MODULES[moduleKey];
+    const groups = module.moduleHome ? [{ label: "ภาพรวม", items: [module.moduleHome] }, ...module.groups] : module.groups;
+    return groups.map(group => ({
+      label: group.label,
+      items: group.items.map(([name, label, metadata]) => ({
+        name, label, metadata,
+        href: moduleKey === "system" ? name : moduleKey + "/" + name,
+        supply: group.supply,
+        saraban: group.saraban
+      }))
+    }));
+  }
+
+  const staffGateChecks = new Map();
+  const incompleteMenuResults = new WeakSet();
+  // ด่านการเงินปกติอิง FINANCE_PAGES · กรณีโหลดโมดูลไม่ได้ แสดงเฉพาะหน้าที่รู้ว่าไม่มีด่านในเมนู
+  const staffFinanceUngated = new Set([
+    "savings-entry.html", "savings-withdraw.html", "transport-entry.html", "purchase-request.html"
+  ]);
+  const leaveMenuPages = new Set(["leave-request.html", "leave-approve.html", "leave-print.html"]);
+  let currentKgEntryVisibility;
+
+  function readStaffMenuCache(key) {
+    try { return sessionStorage.getItem(key); } catch { return null; }
+  }
+
+  function saveStaffMenuCache(key, value) {
+    try { sessionStorage.setItem(key, value); } catch { /* ยังใช้ผลในหน้านี้ได้ */ }
+  }
+
+  function staffGate(userId, key, load) {
+    const cacheKey = userId + ":" + key;
+    if (!staffGateChecks.has(cacheKey)) {
+      const task = Promise.resolve().then(load).catch(error => {
+        staffGateChecks.delete(cacheKey);
+        throw error;
+      });
+      staffGateChecks.set(cacheKey, task);
+    }
+    return staffGateChecks.get(cacheKey);
+  }
+
+  function staffProjectApproval(userId) {
+    return staffGate(userId, "projectApproval", async () => (await staffClient()).isProjectApprover());
+  }
+
+  function staffMenuRequirements(key, item, legacyPage) {
+    const legacy = legacyPage !== undefined;
+    const gates = [];
+    const { name, metadata } = item;
+    const mod = MODULES[key];
+    if (key === "academic") {
+      if (metadata?.kgEntry && legacyPage !== "kg-entry.html") gates.push("kgEntry");
+      if (metadata?.kgBook) gates.push("kgBook");
+      if (!legacy && name === "project-approval.html") gates.push("projectApproval");
+    } else if (key === "personnel") {
+      if (metadata?.leaveApproval) gates.push("leaveApproval");
+      if (mod.hrOnly?.includes(name) && (!legacy || leaveMenuPages.has(legacyPage))) gates.push("hr");
+    } else if (key === "general-affairs") {
+      if (metadata?.attendanceReport) {
+        if (legacyPage !== "attendance-report.html") gates.push("attendance");
+      } else if (!legacy && mod.reportOnly?.includes(name)) {
+        gates.push("reports");
+      }
+      if (item.supply) gates.push("supply");
+      if (item.saraban && !legacyPage?.startsWith("saraban-")) gates.push("saraban");
+      if (metadata?.kgHealth) gates.push("kgHealth");
+    } else if (key === "system" && !legacy && mod.adminOnly?.includes(name)) {
+      gates.push("admin");
+    }
+    return gates;
+  }
+
+  function fallbackStaffMenu(moduleKey) {
+    const items = staffMenuGroups(moduleKey).flatMap(group => group.items);
+    const ungated = moduleKey === "finance"
+      ? items.filter(item => staffFinanceUngated.has(item.name))
+      : items.filter(item => staffMenuRequirements(moduleKey, item).length === 0);
+    const result = new Set(ungated.map(item => item.href));
+    incompleteMenuResults.add(result);
+    return result;
+  }
+
+  async function resolveMenuVisibility(moduleKey, { legacyPage, user: knownUser, hrefs } = {}) {
+    if (!Object.hasOwn(staffModuleLabels, moduleKey)) return new Set();
+    const items = staffMenuGroups(moduleKey).flatMap(group => group.items).filter(item => !hrefs || hrefs.has(item.href));
+    const user = knownUser ?? await getStaffUser();
+    if (!user) return new Set();
+    const cacheKey = "crs.menu-visible:v1:" + user.id + ":" + moduleKey;
+    const persistent = legacyPage === undefined && !hrefs;
+    const cached = legacyPage === undefined || moduleKey === "finance" ? readStaffMenuCache(cacheKey) : null;
+    if (cached) {
+      try {
+        const stored = JSON.parse(cached);
+        if (Array.isArray(stored)) return new Set(items.filter(item => stored.includes(item.href)).map(item => item.href));
+      } catch { /* ตรวจสิทธิ์อีกครั้งเมื่อแคชอ่านไม่ได้ */ }
+    }
+
+    const client = await staffClient();
+    const { sb } = client;
+    const userId = user.id;
+    const check = (key, load) => staffGate(userId, key, load);
+    let complete = true;
+    const maybe = async promise => {
+      try { return await promise; }
+      catch { complete = false; return false; }
+    };
+    let visible;
+    if (moduleKey === "finance") {
+      const ordinary = items.filter(item => !Object.hasOwn(client.FINANCE_PAGES, item.name) &&
+        !["purchase-approve.html", "acc-assets.html"].includes(item.name)).map(item => item.name);
+      const allowed = new Set(ordinary);
+      const needsFinance = items.some(item => Object.hasOwn(client.FINANCE_PAGES, item.name) || item.name === "acc-assets.html");
+      const needsPurchase = items.some(item => item.name === "purchase-approve.html");
+      if (needsFinance || needsPurchase) {
+        const roles = await maybe(check("financeRoles", () => client.getFinanceRoles()));
+        if (roles?.failed) complete = false;
+        if (roles && needsFinance) {
+          const verified = await maybe(check("financeHrefs", () => client.financeVisibleHrefs(roles, userId)));
+          for (const name of verified || []) allowed.add(name);
+          if (allowed.has("acc-entry.html")) allowed.add("acc-assets.html");
+        }
+        if (roles && needsPurchase) {
+          const purchase = await maybe(check("purchase", async () => {
+            const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261215-1", appRootUrl).href);
+            return getPurchaseAccess(roles);
+          }));
+          if (purchase?.failed) complete = false;
+          if (purchase?.view) allowed.add("purchase-approve.html");
+        }
+      }
+      visible = new Set(items.filter(item => allowed.has(item.name)).map(item => item.href));
+    } else {
+      const department = name => check("department:" + name, () => client.checkDepartment(name));
+      const leave = () => check("leave", () => client.getLeaveApprovalRoles());
+      const rpcAllowed = async result => {
+        const { data, error } = await result;
+        if (error) throw error;
+        return data === true;
+      };
+      const rooms = activeOnly => check("rooms:" + activeOnly, () =>
+        client.loadMyHomeroomRooms(userId, activeOnly ? { activeOnly: true } : undefined));
+      const kgAccess = () => check("kgAccess", () => client.getKgEntryAccess(userId));
+      const hasKgRoom = async () => [...(await rooms(true)).values()].some(year => [...year].some(room => room.startsWith("อ.")));
+      const gates = {
+        kgEntry: async () => {
+          const { allowed, failed } = await check("kgEntry", async () => {
+            if (currentKgEntryVisibility !== undefined) return { allowed: currentKgEntryVisibility };
+            const key = "crs.kg-entry-menu:" + userId;
+            const saved = readStaffMenuCache(key);
+            if (saved === "1" || saved === "0") return { allowed: saved === "1" };
+            const { data, error } = await sb.from("subjects").select("id").eq("level", "อนุบาล").eq("owner_id", userId).limit(1);
+            const allowed = Boolean(data?.length) || (await kgAccess()).canViewAll || await hasKgRoom();
+            if (!error) saveStaffMenuCache(key, allowed ? "1" : "0");
+            return { allowed, failed: Boolean(error) };
+          });
+          if (failed) complete = false;
+          return allowed;
+        },
+        kgBook: () => check("kgBook", async () => {
+          const key = "crs.kg-book-menu:" + userId;
+          const saved = readStaffMenuCache(key);
+          if (saved === "1" || saved === "0") return saved === "1";
+          const allowed = (await kgAccess()).canViewAll || await hasKgRoom();
+          saveStaffMenuCache(key, allowed ? "1" : "0");
+          return allowed;
+        }),
+        leaveApproval: async () => (await leave()).view,
+        hr: async () => (await leave()).hr,
+        attendance: () => check("attendance", async () =>
+          await department("บริหารทั่วไป") || [...(await rooms(false)).values()].some(byYear => byYear.size)),
+        reports: async () => {
+          const [general, personnel] = await Promise.all([department("บริหารทั่วไป"), department("บุคลากร")]);
+          return general || personnel;
+        },
+        supply: () => check("supply_can_read", () => rpcAllowed(sb.rpc("supply_can_read"))),
+        saraban: () => check("saraban_is_clerk", () => rpcAllowed(sb.rpc("saraban_is_clerk"))),
+        kgHealth: () => check("kgHealth", async () => {
+          const key = "crs.ga-health-menu:v3:" + userId;
+          const saved = readStaffMenuCache(key);
+          if (saved === "11" || saved === "00") return saved === "11";
+          let allowed = (await client.getKgHealthAccess(userId)).canViewAll;
+          if (!allowed) {
+            const [years, byYear] = await Promise.all([sb.from("academic_years").select("year,start_date"), rooms(true)]);
+            if (years.error) throw years.error;
+            const today = client.toDateStr(client.bangkokNow());
+            const year = (years.data || []).filter(row => row.start_date && row.start_date <= today)
+              .sort((a, b) => b.start_date.localeCompare(a.start_date))[0]?.year;
+            allowed = [...(byYear.get(String(year)) || [])].some(room => room.startsWith("อ.") || room.startsWith("ป."));
+          }
+          saveStaffMenuCache(key, allowed ? "11" : "00");
+          return allowed;
+        }),
+        projectApproval: () => staffProjectApproval(userId),
+        admin: () => check("admin", async () => (await client.getProfile(userId))?.role === "admin"),
+      };
+      const checks = new Map();
+      const decisions = await Promise.all(items.map(async item => {
+        const required = staffMenuRequirements(moduleKey, item, legacyPage);
+        const results = await Promise.all(required.map(key => {
+          if (!checks.has(key)) checks.set(key, maybe(gates[key]()));
+          return checks.get(key);
+        }));
+        return results.every(Boolean) ? item.href : null;
+      }));
+      visible = new Set(decisions.filter(Boolean));
+    }
+    if (!complete) incompleteMenuResults.add(visible);
+    if (persistent && complete) saveStaffMenuCache(cacheKey, JSON.stringify([...visible]));
+    return visible;
+  }
+
+  function initializeStaffMenu(bar) {
+    if (!bar) return;
+    const dialog = document.createElement("dialog");
+    if (typeof dialog.showModal !== "function") return;
+    const styles = document.createElement("style");
+    styles.textContent = `
+      html.staff-menu-open, html.staff-menu-open body { overflow:hidden !important; }
+      .staff-menu {
+        --menu-ink:var(--ink,#1f2a2e); --menu-muted:var(--muted,#5f6b70);
+        --menu-line:var(--line,#dfe4e3); --menu-teal:var(--teal,#0f6e56);
+        --menu-tint:var(--teal-soft,#e1f5ee); --menu-paper:var(--white,#fff);
+        box-sizing:border-box; position:fixed; inset:0; margin:0; padding:0; border:0;
+        width:100%; height:100%; max-width:none; max-height:none;
+        color:var(--menu-ink); background:var(--menu-paper); font:16px/1.5 Sarabun,sans-serif;
+      }
+      .staff-menu[open] { display:flex; flex-direction:column; overflow:hidden; }
+      .staff-menu::backdrop { background:rgba(4,36,29,.44); }
+      @media (min-width:700px) { .staff-menu { width:380px; inset-inline-end:auto; } }
+      .staff-menu-head, .staff-menu-footer { flex:none; padding:12px max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left)); }
+      .staff-menu-head { padding-top:max(12px,env(safe-area-inset-top)); border-bottom:1px solid var(--menu-line); }
+      .staff-menu-footer { padding-bottom:max(12px,env(safe-area-inset-bottom)); border-top:1px solid var(--menu-line); }
+      .staff-menu-title-row, .staff-menu-chips { display:flex; gap:8px; }
+      .staff-menu-title-row { justify-content:space-between; align-items:center; }
+      .staff-menu h2 { margin:0; font-size:19px; }
+      .staff-menu button:not(.crs-signout), .staff-menu a {
+        box-sizing:border-box; min-height:44px; color:inherit; font:inherit; cursor:pointer;
+      }
+      .staff-menu button:not(.crs-signout) { border:1px solid var(--menu-line); border-radius:10px; background:var(--menu-paper); padding:6px 10px; }
+      .staff-menu :focus-visible { outline:2px solid var(--menu-teal); outline-offset:2px; }
+      .staff-menu-account { display:flex; align-items:center; gap:8px; color:var(--menu-teal) !important; font-weight:700 !important; overflow-wrap:anywhere; }
+      .staff-menu svg { width:18px; height:18px; flex:none; vertical-align:middle; }
+      .staff-menu label { display:block; margin:2px 0 4px; font-size:14px; color:var(--menu-muted); }
+      .staff-menu input { box-sizing:border-box; width:100%; min-height:44px; padding:8px 10px; border:1px solid var(--menu-line); border-radius:10px; background:var(--menu-paper); color:var(--menu-ink); font:inherit; }
+      .staff-menu-chips { flex-wrap:wrap; margin-top:10px; }
+      .staff-menu-chips button[aria-pressed="true"] { background:var(--menu-teal); border-color:var(--menu-teal); color:var(--menu-paper); }
+      .staff-menu [hidden] { display:none !important; }
+      .staff-menu-results { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; padding:12px 16px 16px; }
+      .staff-menu-results section { margin-bottom:8px; }
+      .staff-menu-results h3 { margin:0; }
+      .staff-menu-results .staff-group-toggle { display:flex; align-items:center; justify-content:space-between; width:100%; font-weight:700; text-align:start; }
+      .staff-group-toggle[aria-expanded="true"] svg { transform:rotate(180deg); }
+      .staff-menu-results a, .staff-menu-results .staff-menu-entry {
+        display:flex; flex-direction:column; justify-content:center; min-height:48px; margin-top:4px;
+        padding:6px 10px; border-radius:10px; overflow-wrap:anywhere; text-decoration:none;
+      }
+      .staff-menu-results a:hover, .staff-menu-results a[aria-current="page"] { background:var(--menu-tint); color:var(--menu-teal); }
+      .staff-menu-results a[aria-current="page"] { font-weight:700; }
+      .staff-menu-results button.staff-menu-entry {
+        display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:0 8px;
+        width:100%; min-height:48px; text-align:start; color:var(--menu-ink);
+      }
+      .staff-menu-results button.staff-menu-entry[aria-pressed="true"] {
+        border-color:var(--menu-teal); background:var(--menu-tint);
+      }
+      .staff-menu-entry small:not(.staff-pin-action) { grid-column:1 / -1; }
+      .staff-pin-action { color:var(--menu-teal) !important; font-weight:700; }
+      .staff-menu-results small, .staff-menu-status { color:var(--menu-muted); font-size:14px; }
+      .staff-menu-status { display:block; margin:0 0 6px; }
+      .staff-menu mark { background:var(--menu-tint); color:var(--menu-teal); font-weight:700; }
+      .staff-menu-footer .crs-signout { width:100%; }
+      .staff-menu-pin-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+      .staff-menu .staff-menu-pin-tools button { color:var(--menu-paper); background:var(--menu-teal); border-color:var(--menu-teal); }
+      @media print { .staff-menu { display:none !important; } }
+    `;
+    document.head.appendChild(styles);
+    dialog.className = "staff-menu";
+    dialog.id = "crs-staff-menu";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "staff-menu-title");
+    dialog.innerHTML = `
+      <div class="staff-menu-head">
+        <div class="staff-menu-title-row"><h2 id="staff-menu-title">เมนู</h2><button type="button" data-staff-close>ปิด</button></div>
+        <a class="staff-menu-account" href="${menuUrl("profile.html")}">${moduleIcons.personnel}<span>ข้อมูลส่วนตัว</span></a>
+        <label for="staff-menu-search">ค้นหาเมนูทุกฝ่าย</label>
+        <input id="staff-menu-search" type="search" placeholder="เช่น เช็คชื่อ ค่ารถ" autocomplete="off">
+        <div class="staff-menu-chips" role="group" aria-label="เลือกฝ่าย"></div>
+      </div>
+      <div class="staff-menu-results">
+        <p class="staff-menu-status" role="status" hidden></p>
+        <div class="staff-menu-groups"></div>
+      </div>
+      <div class="staff-menu-footer">
+        <button type="button" class="crs-signout crs-signout--light">${signoutIcon}${signoutLabel}</button>
+        <div class="staff-menu-pin-tools" hidden>
+          <span role="status"></span><button type="button" data-staff-done>เสร็จ</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(dialog);
+    const { moduleKey, current } = staffLocation();
+    const currentHref = moduleKey === "system" ? current : moduleKey + "/" + current;
+    const modules = Object.keys(staffModuleLabels);
+    const search = dialog.querySelector("#staff-menu-search");
+    const chips = dialog.querySelector(".staff-menu-chips");
+    const content = dialog.querySelector(".staff-menu-groups");
+    const status = dialog.querySelector(".staff-menu-status");
+    const closeButton = dialog.querySelector("[data-staff-close]");
+    const account = dialog.querySelector(".staff-menu-account");
+    const title = dialog.querySelector("#staff-menu-title");
+    const signout = dialog.querySelector(".crs-signout");
+    const pinTools = dialog.querySelector(".staff-menu-pin-tools");
+    const pinStatus = pinTools.querySelector('[role="status"]');
+    const buttons = [...bar.querySelectorAll("[data-staff-open]")];
+    const visible = new Map();
+    const pending = new Map();
+    const rememberedGroups = new Map();
+    const chevron = icon('<path d="m6 9 6 6 6-6"/>');
+    let selected = moduleKey;
+    let opener, closeAfterBack;
+    let revertingHistory = false;
+    let loadedAccount;
+    let editor;
+    for (const key of modules) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.dataset.staffModule = key;
+      chips.appendChild(chip);
+    }
+
+    function openGroups(key) {
+      if (rememberedGroups.has(key)) return rememberedGroups.get(key);
+      let names;
+      try {
+        const saved = JSON.parse(sessionStorage.getItem("crs.menu-groups:" + key));
+        if (Array.isArray(saved)) names = saved;
+      } catch { /* เปิดกลุ่มของหน้าปัจจุบัน */ }
+      const groups = staffMenuGroups(key);
+      const activeGroup = groups.find(group => group.items.some(item => item.href === currentHref));
+      names ??= activeGroup || !groups.length ? [] : [groups[0].label];
+      if (activeGroup) names.push(activeGroup.label);
+      const opened = new Set(names);
+      rememberedGroups.set(key, opened);
+      return opened;
+    }
+    function highlight(text, query) {
+      const fragment = document.createDocumentFragment();
+      const at = query ? text.toLocaleLowerCase("th").indexOf(query) : -1;
+      if (at === -1) {
+        fragment.append(text);
+      } else {
+        const mark = document.createElement("mark");
+        mark.textContent = text.slice(at, at + query.length);
+        fragment.append(text.slice(0, at), mark, text.slice(at + query.length));
+      }
+      return fragment;
+    }
+    function appendItem(container, item, key, group, query) {
+      const link = document.createElement(editor ? "button" : "a");
+      if (editor) {
+        link.type = "button";
+        link.className = "staff-menu-entry";
+        link.dataset.staffPin = item.href;
+        link.setAttribute("aria-pressed", String(editor.hrefs.has(item.href)));
+      } else {
+        link.href = menuUrl(item.href);
+        if (item.href === currentHref) link.setAttribute("aria-current", "page");
+      }
+      const label = document.createElement("span");
+      label.append(highlight(item.label, query));
+      link.appendChild(label);
+      if (editor) {
+        const action = document.createElement("small");
+        action.className = "staff-pin-action";
+        action.textContent = editor.hrefs.has(item.href) ? "ถอด" : "ปักหมุด";
+        action.setAttribute("aria-hidden", "true");
+        link.appendChild(action);
+      }
+      if (query) {
+        const detail = document.createElement("small");
+        detail.append(highlight(staffModuleLabels[key] + " › " + group.label, query));
+        link.appendChild(detail);
+      }
+      container.appendChild(link);
+    }
+    function render() {
+      if (!dialog.open) return;
+      const query = search.value.trim().toLocaleLowerCase("th");
+      const displayedModules = query ? modules : [selected];
+      for (const chip of chips.children) {
+        const key = chip.dataset.staffModule;
+        const result = visible.get(key);
+        const count = result?.size;
+        chip.hidden = count === 0 && !incompleteMenuResults.has(result);
+        chip.setAttribute("aria-pressed", String(key === selected && !query));
+        chip.textContent = staffModuleLabels[key] + (count ? " " + count : "");
+      }
+      content.replaceChildren();
+      const loading = displayedModules.some(key => !visible.has(key));
+      const incomplete = displayedModules.some(key => incompleteMenuResults.has(visible.get(key)));
+      status.textContent = loading ? "กำลังตรวจสิทธิ์เมนู…" : incomplete ? "ตรวจสิทธิ์บางเมนูไม่สำเร็จ" : "";
+      status.hidden = !status.textContent;
+      for (const key of displayedModules) {
+        const allowed = visible.get(key);
+        if (!allowed?.size) continue;
+        for (const group of staffMenuGroups(key)) {
+          const items = group.items.filter(item => allowed.has(item.href) &&
+            !(editor && key === "system" && item.href.includes("/")) && (!query ||
+            item.label.toLocaleLowerCase("th").includes(query) || group.label.toLocaleLowerCase("th").includes(query)));
+          if (!items.length) continue;
+          if (query) {
+            for (const item of items) appendItem(content, item, key, group, query);
+            continue;
+          }
+          const section = document.createElement("section");
+          const heading = document.createElement("h3");
+          const toggle = document.createElement("button");
+          const list = document.createElement("div");
+          const expanded = openGroups(key).has(group.label);
+          toggle.type = "button";
+          toggle.className = "staff-group-toggle";
+          toggle.dataset.staffGroup = group.label;
+          toggle.setAttribute("aria-expanded", String(expanded));
+          list.id = "staff-menu-group-" + content.children.length;
+          toggle.setAttribute("aria-controls", list.id);
+          toggle.textContent = group.label;
+          toggle.insertAdjacentHTML("beforeend", chevron);
+          list.hidden = !expanded;
+          for (const item of items) appendItem(list, item, key, group, "");
+          heading.appendChild(toggle);
+          section.append(heading, list);
+          content.appendChild(section);
+        }
+      }
+      if (!content.children.length && !loading && !incomplete) {
+        status.textContent = query ? "ไม่พบเมนูนี้ในสิทธิ์ของคุณ ลองใช้คำค้นที่สั้นลง" : "ฝ่ายนี้ไม่มีเมนูในสิทธิ์ของคุณ";
+        status.hidden = false;
+      }
+    }
+    function requestModule(key) {
+      if (visible.has(key)) return;
+      if (!pending.has(key)) {
+        pending.set(key, resolveMenuVisibility(key).catch(() => fallbackStaffMenu(key)).then(result => {
+          visible.set(key, result);
+          pending.delete(key);
+          if (!result.size && !incompleteMenuResults.has(result) && selected === key && !search.value.trim()) {
+            const next = modules.find(option => visible.get(option)?.size > 0);
+            if (next) selected = next;
+          }
+          render();
+        }));
+      }
+    }
+    function updatePinStatus() {
+      const { size } = editor.hrefs;
+      pinStatus.textContent = size === staffPinLimit
+        ? `ครบ ${staffPinLimit} ช่องแล้ว ถอดทางลัดก่อนเพิ่ม`
+        : `เลือก ${size} จาก ${staffPinLimit} ช่อง`;
+    }
+    function openMenu(trigger, focusSearch = false, pinEditor = null) {
+      if (revertingHistory || bar.offsetWidth === 0 || dialog.open) return;
+      opener = trigger;
+      editor = pinEditor;
+      title.textContent = editor ? "แก้ไขเมนูใช้บ่อย" : "เมนู";
+      closeButton.textContent = editor ? "ยกเลิก" : "ปิด";
+      account.hidden = signout.hidden = Boolean(editor);
+      pinTools.hidden = !editor;
+      if (editor) updatePinStatus();
+      selected = moduleKey;
+      search.value = "";
+      try { history.pushState({ ...history.state, crsStaffMenu: true }, ""); } catch { /* ยังปิดด้วยปุ่มและ Esc ได้ */ }
+      dialog.showModal();
+      document.documentElement.classList.add("staff-menu-open");
+      for (const button of buttons) button.setAttribute("aria-expanded", "true");
+      (focusSearch ? search : closeButton).focus();
+      dialog.querySelector(".staff-menu-results").scrollTop = 0;
+      requestModule(selected);
+      render();
+      loadedAccount ??= getStaffUser().then(async user => {
+        if (!user) return;
+        const { getMyProfilePresentation } = await staffClient();
+        account.querySelector("span").textContent = (await getMyProfilePresentation(user)).displayName;
+      }).catch(() => {});
+    }
+    function hideMenu() {
+      dialog.close();
+      document.documentElement.classList.remove("staff-menu-open", "staff-nav-editing");
+      for (const button of buttons) button.setAttribute("aria-expanded", "false");
+      opener?.focus({ preventScroll: true });
+    }
+    function closeMenu(after) {
+      if (!dialog.open) return;
+      hideMenu();
+      if (history.state?.crsStaffMenu) {
+        closeAfterBack = after;
+        revertingHistory = true;
+        history.back();
+      } else after?.();
+    }
+    window.addEventListener("popstate", event => {
+      if (!dialog.open && !revertingHistory) return;
+      // เหตุการณ์นี้เป็นของแผ่นเมนู ไม่ใช่การย้อนฟอร์ม/เปลี่ยนข้อมูลของหน้าที่เปิดอยู่
+      event.stopImmediatePropagation();
+      if (dialog.open) hideMenu();
+      const after = closeAfterBack;
+      closeAfterBack = null;
+      revertingHistory = false;
+      after?.();
+    }, { capture: true });
+    window.matchMedia("(min-width: 1024px)").addEventListener("change", event => {
+      if (event.matches) closeMenu();
+    });
+    dialog.addEventListener("cancel", event => { event.preventDefault(); closeMenu(); });
+    dialog.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      closeMenu();
+    });
+    dialog.addEventListener("click", event => {
+      if (event.target !== dialog) return;
+      const bounds = dialog.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX >= bounds.right) closeMenu();
+    });
+    dialog.addEventListener("click", event => {
+      const link = event.target.closest("a[href]");
+      if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      closeMenu(() => window.location.assign(link.href));
+    });
+    closeButton.addEventListener("click", () => closeMenu());
+    signout.addEventListener("click", () =>
+      closeMenu(() => { void staffClient().then(({ signOut }) => signOut()); }));
+    dialog.querySelector("[data-staff-done]").addEventListener("click", () => {
+      if (!editor) return;
+      editor.save([...editor.hrefs]);
+      closeMenu();
+    });
+    chips.addEventListener("click", event => {
+      const chip = event.target.closest("[data-staff-module]");
+      if (!chip) return;
+      selected = chip.dataset.staffModule;
+      search.value = "";
+      requestModule(selected);
+      render();
+    });
+    content.addEventListener("click", event => {
+      const pin = event.target.closest("[data-staff-pin]");
+      if (editor && pin) {
+        const href = pin.dataset.staffPin;
+        if (editor.hrefs.has(href)) editor.hrefs.delete(href);
+        else if (editor.hrefs.size < staffPinLimit) editor.hrefs.add(href);
+        const pinned = editor.hrefs.has(href);
+        pin.setAttribute("aria-pressed", String(pinned));
+        pin.querySelector(".staff-pin-action").textContent = pinned ? "ถอด" : "ปักหมุด";
+        updatePinStatus();
+        return;
+      }
+      const toggle = event.target.closest("[data-staff-group]");
+      if (!toggle) return;
+      const opened = openGroups(selected);
+      const name = toggle.dataset.staffGroup;
+      const expand = !opened.has(name);
+      if (expand) opened.add(name);
+      else opened.delete(name);
+      toggle.setAttribute("aria-expanded", String(expand));
+      document.getElementById(toggle.getAttribute("aria-controls")).hidden = !expand;
+      try { sessionStorage.setItem("crs.menu-groups:" + selected, JSON.stringify([...opened])); } catch { /* จำไว้ในหน้านี้ */ }
+    });
+    search.addEventListener("input", () => {
+      if (search.value.trim()) modules.forEach(requestModule);
+      render();
+    });
+    for (const trigger of buttons) {
+      trigger.disabled = false;
+      trigger.setAttribute("aria-controls", dialog.id);
+      trigger.addEventListener("click", () => openMenu(trigger, trigger.dataset.staffOpen === "search"));
+    }
+    document.documentElement.classList.add("staff-menu-ready");
+    return { openMenu };
+  }
+  const staffMobileMenu = initializeStaffMenu(staffBottomBar);
+
+  const staffPinLimit = 8;
+  const staffPinSuggestions = [
+    "หนังสือรอสั่งการ", "อนุมัติใบลา", "อนุมัติโครงการ", "เช็คชื่อ", "กรอกคะแนน", "บันทึกหลังสอน",
+    "เช็คชื่อรายวัน", "ยื่นใบลา", "ตารางสอน", "รับฝากออมทรัพย์", "การทำงานของฉัน", "สรุปผลการเรียน",
+    "สรุปเวลาทำงาน", "อนุมัติและจัดซื้อ", "บันทึกรับ-จ่าย", "รายงานค่ารถ"
+  ];
+
+  function initializeQuickPins(user) {
+    const section = document.getElementById("staff-quick-pins");
+    if (!staffMobileMenu || !section || !user?.id) return;
+    const list = section.querySelector(".staff-quick-grid");
+    const edit = section.querySelector("[data-staff-edit-pins]");
+    const status = section.querySelector('[role="status"]');
+    const narrow = window.matchMedia("(max-width: 1023px)");
+    const key = "crs.quick-pins:v1:" + user.id;
+    const checkmark = '<path d="m5 12 4 4L19 6"/>';
+    const clipboard = '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2h6v2M8 10h8m-8 5h6"/>';
+    const chart = '<path d="M4 20h16M7 16v-4m5 4V7m5 9V4"/>';
+    const glyphs = {
+      "general-affairs/saraban-order.html": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+      "personnel/leave-approve.html": '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="m9 13 2 2 4-5"/>',
+      "academic/project-approval.html": '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V4h8v3m-13 6h18"/>',
+      "academic/attendance.html": checkmark,
+      "academic/entry.html": '<path d="m5 16 11-11 3 3L8 19H5zM14 7l3 3"/>',
+      "academic/lesson-logs.html": clipboard,
+      "general-affairs/daily-attendance.html": checkmark,
+      "personnel/leave-request.html": clipboard,
+      "academic/timetable.html": '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+      "academic/summary.html": chart,
+      "personnel/work-summary.html": chart,
+      "finance/transport-report.html": chart,
+    };
+    const catalogue = new Map();
+    for (const moduleKey of Object.keys(staffModuleLabels)) {
+      for (const item of staffMenuGroups(moduleKey).flatMap(group => group.items)) {
+        if (!catalogue.has(item.href)) catalogue.set(item.href, { ...item, moduleKey });
+      }
+    }
+    let pins, load;
+
+    function renderPins(routes) {
+      pins = routes;
+      list.replaceChildren();
+      for (let index = 0; index < staffPinLimit; index++) {
+        const cell = document.createElement("li");
+        const item = catalogue.get(pins[index]);
+        if (item) {
+          const link = document.createElement("a");
+          link.href = menuUrl(item.href);
+          link.dataset.staffPinModule = item.moduleKey;
+          const badge = document.createElement("span");
+          badge.className = "staff-pin-icon";
+          badge.innerHTML = glyphs[item.href] ? icon(glyphs[item.href]) : moduleIcons[item.moduleKey] || dashboardIcon;
+          const label = document.createElement("span");
+          label.textContent = item.label;
+          link.append(badge, label);
+          cell.appendChild(link);
+        } else {
+          cell.className = "staff-pin-empty";
+          cell.setAttribute("aria-hidden", "true");
+        }
+        list.appendChild(cell);
+      }
+      status.hidden = true;
+      edit.disabled = false;
+    }
+    function save(routes) {
+      try { localStorage.setItem(key, JSON.stringify(routes)); } catch { /* ยังใช้หมุดที่แก้ในหน้านี้ได้ */ }
+    }
+    async function loadPins() {
+      let stored;
+      try { stored = JSON.parse(localStorage.getItem(key)); } catch { /* ใช้ค่าแนะนำถ้าไม่มีค่าที่อ่านได้ */ }
+      const hasSaved = Array.isArray(stored);
+      const ordered = hasSaved
+        ? [...new Set(stored.filter(href => catalogue.has(href)))].slice(0, staffPinLimit)
+        : staffPinSuggestions.map(label => [...catalogue.values()].find(item => item.label === label)?.href).filter(Boolean);
+      const byModule = new Map();
+      for (const href of ordered) {
+        const { moduleKey } = catalogue.get(href);
+        if (!byModule.has(moduleKey)) byModule.set(moduleKey, new Set());
+        byModule.get(moduleKey).add(href);
+      }
+      let complete = true;
+      const results = await Promise.all([...byModule].map(async ([moduleKey, hrefs]) => {
+        try {
+          const visible = await resolveMenuVisibility(moduleKey, { user, hrefs: hasSaved ? hrefs : undefined });
+          if (incompleteMenuResults.has(visible)) complete = false;
+          return visible;
+        } catch { complete = false; return new Set(); }
+      }));
+      const allowed = new Set(results.flatMap(set => [...set]));
+      const routes = ordered.filter(href => allowed.has(href)).slice(0, staffPinLimit);
+      if (complete && (!hasSaved || JSON.stringify(stored) !== JSON.stringify(routes))) save(routes);
+      renderPins(routes);
+    }
+    function syncLayout() {
+      section.hidden = !narrow.matches;
+      if (narrow.matches) load ??= loadPins();
+    }
+    edit.addEventListener("click", () => staffMobileMenu.openMenu(edit, false, {
+      hrefs: new Set(pins),
+      save(routes) { save(routes); renderPins(routes); }
+    }));
+    narrow.addEventListener("change", syncLayout);
+    syncLayout();
+  }
+  if (window.crsStaffNavigation) {
+    window.crsStaffNavigation.initializeQuickPins = initializeQuickPins;
+    window.crsStaffNavigation.projectApproval = staffProjectApproval;
+  }
+
   const nav = document.querySelector("header .nav");
   if (!nav) return;
   const header = nav.closest("header");
   if (header) header.classList.add("academic-header");
 
-  const path = window.location.pathname;
-  const segments = path.split("/").filter(Boolean);
-  // URL ที่ลงท้ายด้วย / ไม่มีชื่อไฟล์ → ตัวสุดท้ายคือชื่อโฟลเดอร์
-  const folder = path.endsWith("/")
-    ? segments[segments.length - 1]
-    : segments[segments.length - 2];
-  const systemPages = MODULES.system.groups.flatMap(group => group.items.map(([href]) => href)).filter(href => !href.includes("/"));
-  const moduleKey = Object.prototype.hasOwnProperty.call(MODULES, folder) ? folder
-    : systemPages.includes(segments[segments.length - 1]) ? "system" : "academic";
+  const { moduleKey, current } = staffLocation();
   const mod = MODULES[moduleKey];
 
   nav.setAttribute("aria-label", "เมนู" + mod.label);
 
-  const current = (path.endsWith("/") ? "" : segments[segments.length - 1]) || mod.home;
   const pageName = current.replace(/\.html$/i, "").replace(/[^a-z0-9-]/gi, "-");
   // คง class เดิม (academic-*) ไว้ทุกฝ่าย — จริง ๆ คือ class ของ "โครงแอป" ไม่ใช่ของฝ่ายวิชาการ
   // การรีเนมกระทบ CSS ของหน้าที่ใช้งานจริงโดยไม่ได้ประโยชน์ทางสายตา จึงเพิ่ม class ฝ่ายไว้แทน
@@ -1055,7 +1874,7 @@ function syncFinanceKpiTones() {
     sidebar.setAttribute("aria-label", mod.label);
     sidebar.innerHTML = '<div class="shell-top">' + brandMarkup + '</div>';
     wrap.insertBefore(sidebar, header);
-    const desktop = window.matchMedia("(min-width: 1200px)");
+    const desktop = window.matchMedia("(min-width: 1024px)");
     const moveNav = () => {
       sidebar.hidden = !desktop.matches;
       if (desktop.matches) sidebar.appendChild(nav);
@@ -1078,66 +1897,14 @@ function syncFinanceKpiTones() {
   const active = nav.querySelector("a.active");
   if (active) requestAnimationFrame(() => active.scrollIntoView({ block: "nearest", inline: "nearest" }));
 
+  if (moduleKey === "academic" && current === "kg-entry.html") {
+    window.addEventListener("crs-kg-entry-access", event => {
+      currentKgEntryVisibility = event.detail === true;
+      for (const link of nav.querySelectorAll("[data-kg-entry]")) link.hidden = !currentKgEntryVisibility;
+    }, { once: true });
+  }
+
   if (moduleKey === "academic") {
-    const bookLink = nav.querySelector("[data-kg-book]");
-    if (bookLink) void (async () => {
-      try {
-        const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-        const { data: { session } } = await sb.auth.getSession();
-        if (!session) return;
-        // ผู้มีห้องประจำชั้นอาจไม่ได้เป็นเจ้าของวิชา จึงจำสิทธิ์เมนูสมุดแยกจากหน้ากรอก
-        const userId = session.user.id;
-        const key = "crs.kg-book-menu:" + userId;
-        let cached;
-        try { cached = sessionStorage.getItem(key); } catch { /* อ่านสิทธิ์จากฐาน */ }
-        let visible = cached === "1";
-        if (cached !== "1" && cached !== "0") {
-          const access = await getKgEntryAccess(userId);
-          const rooms = access.canViewAll ? [] : (await loadMyHomeroomRooms(userId, { activeOnly:true })).values();
-          visible = access.canViewAll || [...rooms].some(year => [...year].some(room => room.startsWith("อ.")));
-          try { sessionStorage.setItem(key, visible ? "1" : "0"); } catch { /* คิวรีใหม่เมื่อเปิดหน้าถัดไป */ }
-        }
-        bookLink.hidden = !visible;
-        if (visible && current === "kg-book.html" && !window.matchMedia("(min-width: 1200px)").matches) {
-          bookLink.scrollIntoView({ block:"nearest", inline:"nearest" });
-        }
-      } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงเมนูนี้เป็นซ่อน */ }
-    })();
-    const kgLinks = [...nav.querySelectorAll("[data-kg-entry]")];
-    const showKgLinks = visible => kgLinks.forEach(link => { link.hidden = !visible; });
-    if (kgLinks.length && current === "kg-entry.html") {
-      window.addEventListener("crs-kg-entry-access", event => {
-        showKgLinks(event.detail);
-        if (event.detail && !window.matchMedia("(min-width: 1200px)").matches) {
-          kgLinks.find(link => link.classList.contains("active"))?.scrollIntoView({ block: "nearest", inline: "nearest" });
-        }
-      }, { once: true });
-    } else if (kgLinks.length) {
-      void (async () => {
-        try {
-          const { sb, getKgEntryAccess, loadMyHomeroomRooms } = await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-          const { data: { session } } = await sb.auth.getSession();
-          if (!session) return;
-          const userId = session.user.id;
-          // จำเฉพาะการแสดงเมนู หน้ากรอกยังตรวจสิทธิ์จากบัญชีจริงทุกครั้ง
-          const key = "crs.kg-entry-menu:" + userId;
-          let cached;
-          try { cached = sessionStorage.getItem(key); } catch { /* ใช้คิวรีเมื่ออ่านแคชไม่ได้ */ }
-          if (cached === "1" || cached === "0") {
-            showKgLinks(cached === "1");
-            return;
-          }
-          const { data, error } = await sb.from("subjects").select("id").eq("level", "อนุบาล").eq("owner_id", userId).limit(1);
-          const visible = Boolean(data?.length) || (await getKgEntryAccess(userId)).canViewAll
-            || [...(await loadMyHomeroomRooms(userId, { activeOnly:true })).values()]
-              .some(rooms => [...rooms].some(room => room.startsWith("อ.")));
-          showKgLinks(visible);
-          if (!error) {
-            try { sessionStorage.setItem(key, visible ? "1" : "0"); } catch { /* คิวรีใหม่เมื่อเปิดหน้าถัดไป */ }
-          }
-        } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงเมนูนี้เป็นซ่อน */ }
-      })();
-    }
     const gradeLink = [...nav.querySelectorAll("a")].find(link => new URL(link.href).pathname.endsWith("/grade-edit-requests.html"));
     if (gradeLink) {
       const badge = document.createElement("span");
@@ -1173,129 +1940,71 @@ function syncFinanceKpiTones() {
     }
   }
 
-  if (moduleKey === "finance") void (async () => {
-    const { FINANCE_PAGES, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, sb } =
-      await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-    const links = [...nav.querySelectorAll("[data-finance-href]")];
-    const approval = links.find(link => link.dataset.financeHref === "purchase-approve.html");
-    const assets = links.find(link => link.dataset.financeHref === "acc-assets.html");
-    for (const link of links) {
-      if (link !== approval && link !== assets && !Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.hidden = false;
-    }
-    const { data:{ session } } = await sb.auth.getSession();
-    if (!session) return;
-    const roles = await getFinanceRoles();
-    const visible = await financeVisibleHrefs(roles, session.user.id);
-    for (const link of links) {
-      if (Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.dataset.restricted = "1";
-    }
-    applyRestrictedMenuAccess(false, visible, nav);
-    // ใช้สิทธิ์อ่านเดียวกับหน้าบันทึกรับ-จ่าย
-    if (assets) assets.hidden = !visible.includes("acc-entry.html");
-    if (approval) {
-      const { getPurchaseAccess } = await import(new URL("finance/purchase-core.js?v=20261215-1", appRootUrl).href);
-      approval.hidden = !(await getPurchaseAccess(roles)).view;
-    }
-  })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์ที่ตรวจไม่ได้เป็นซ่อน */ });
-
-  if (moduleKey === "personnel") void (async () => {
-    const link = nav.querySelector("[data-leave-approval]");
-    if (!link) return;
-    const { sb, getLeaveApprovalRoles, applyRestrictedMenuAccess } =
-      await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-    const { data: { session } } = await sb.auth.getSession();
-    if (!session) return;
-    const roles = await getLeaveApprovalRoles();
-    if (roles.view) link.hidden = false;
-    if (["leave-request.html", "leave-approve.html", "leave-print.html"].includes(current)) {
-      applyRestrictedMenuAccess(roles.hr, [], nav);
-    }
-  })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้ซ่อนลิงก์ตามเดิม */ });
-
-  if (moduleKey === "general-affairs") {
-    const attendanceLink = nav.querySelector("[data-attendance-report]");
-    if (attendanceLink && current !== "attendance-report.html") void (async () => {
-      try {
-        const { sb, checkDepartment, loadMyHomeroomRooms } =
-          await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-        const { data: { session } } = await sb.auth.getSession();
-        if (!session) return;
-        const canGeneral = await checkDepartment("บริหารทั่วไป");
-        const rooms = canGeneral ? null : await loadMyHomeroomRooms(session.user.id);
-        attendanceLink.hidden = !(canGeneral || [...rooms.values()].some(byYear => byYear.size));
-      } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงลิงก์นี้เป็นซ่อน */ }
-    })();
-    const supplyMenu = nav.querySelectorAll("[data-supply-menu]");
-    if (supplyMenu.length) void (async () => {
-      const { sb } = await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-      const { data: { session } } = await sb.auth.getSession();
-      if (!session) return;
-      const { data, error } = await sb.rpc("supply_can_read");
-      if (error || data !== true) return;
-      for (const element of supplyMenu) {
-        element.hidden = false;
-        element.style.removeProperty("display");
+  // กฎเฉพาะหน้าที่ยังเรียก applyRestrictedMenuAccess เองคงอยู่ตามเดิม
+  // โหมดเมนูเดิมตรวจเฉพาะด่านที่ shell เคยตรวจตอนเปิดหน้านี้
+  function applyLegacyStaffMenu() {
+    const menuHref = name => moduleKey + "/" + name;
+    const gates = nav.querySelectorAll("[data-finance-href], [data-kg-entry], [data-kg-book], [data-kg-health], [data-leave-approval], [data-attendance-report], [data-supply-menu], [data-saraban-menu]");
+    if (!gates.length) return;
+    let sarabanAccessStyle;
+    if (moduleKey === "general-affairs") {
+      const style = document.createElement("style");
+      style.textContent = '.nav-group[data-saraban-menu]:not(:has(a:not([hidden]))), .shell-nav-sep[data-saraban-menu]:not(:has(+ .nav-group a:not([hidden]))) { display:none !important; }';
+      document.head.appendChild(style);
+      if (!pageName.startsWith("saraban-") && nav.querySelector(".nav-group[data-saraban-menu]")) {
+        sarabanAccessStyle = document.createElement("style");
+        sarabanAccessStyle.textContent = ".nav [data-saraban-menu] { display:none !important; }";
+        document.head.appendChild(sarabanAccessStyle);
       }
-    })().catch(() => { /* อ่านสิทธิ์ไม่ได้ ให้คงเมนูพัสดุเป็นซ่อน */ });
-    const sarabanGroup = nav.querySelector(".nav-group[data-saraban-menu]");
-    const sarabanStyle = document.createElement("style");
-    sarabanStyle.textContent = '.nav-group[data-saraban-menu]:not(:has(a:not([hidden]))), .shell-nav-sep[data-saraban-menu]:not(:has(+ .nav-group a:not([hidden]))) { display:none !important; }';
-    document.head.appendChild(sarabanStyle);
-    if (!pageName.startsWith("saraban-") && sarabanGroup) {
-      // หน้าอื่นของฝ่ายเปิดกลุ่มสารบรรณให้ธุรการเท่านั้น แม้ฝ่ายบุคคลดูรายงานเดิมได้
-      const accessStyle = document.createElement("style");
-      accessStyle.textContent = ".nav [data-saraban-menu] { display:none !important; }";
-      document.head.appendChild(accessStyle);
-      void (async () => {
-        try {
-          const { sb } = await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-          const { data:{ session } } = await sb.auth.getSession();
-          if (!session) return;
-          const { data } = await sb.rpc("saraban_is_clerk");
-          if (data === true) accessStyle.remove();
-        } catch { /* เมนูส่วนอื่นยังเปิดได้ตามสิทธิ์เดิม */ }
-      })();
+      for (const link of nav.querySelectorAll("[data-kg-health]")) {
+        const group = link.closest(".nav-group");
+        if (!group) continue;
+        group.style.display = "none";
+        if (group.previousElementSibling) group.previousElementSibling.style.display = "none";
+      }
     }
-    const healthLinks = [...nav.querySelectorAll("[data-kg-health]")];
-    const healthGroup = healthLinks[0]?.closest(".nav-group");
-    const separator = healthGroup?.previousElementSibling;
-    if (healthGroup) healthGroup.style.display = separator.style.display = "none";
-    if (healthLinks.length) void (async () => {
-      try {
-        const { sb, getKgHealthAccess, loadMyHomeroomRooms, toDateStr, bangkokNow } =
-          await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
-        const { data: { session } } = await sb.auth.getSession();
-        if (!session) return;
-        const userId = session.user.id;
-        const key = "crs.ga-health-menu:v3:" + userId;
-        let cached;
-        try { cached = sessionStorage.getItem(key); } catch { /* อ่านสิทธิ์จากฐาน */ }
-        const visible = { growth:cached?.[0] === "1", health:cached?.[1] === "1" };
-        if (!["00", "11"].includes(cached)) {
-          const { canViewAll } = await getKgHealthAccess(userId);
-          visible.growth = visible.health = canViewAll;
-          if (!canViewAll) {
-            const [years, rooms] = await Promise.all([
-              sb.from("academic_years").select("year,start_date"),
-              loadMyHomeroomRooms(userId, { activeOnly:true })
-            ]);
-            if (years.error) throw years.error;
-            const today = toDateStr(bangkokNow());
-            const currentYear = (years.data || []).filter(row => row.start_date && row.start_date <= today)
-              .sort((a, b) => b.start_date.localeCompare(a.start_date))[0]?.year;
-            const assigned = [...(rooms.get(String(currentYear)) || [])];
-            visible.growth = visible.health = assigned.some(room => room.startsWith("อ.") || room.startsWith("ป."));
+
+    void resolveMenuVisibility(moduleKey, { legacyPage: current }).then(async allowed => {
+      if (!allowed.size) return;
+      if (moduleKey === "finance") {
+        const { FINANCE_PAGES, applyRestrictedMenuAccess } = await staffClient();
+        for (const link of nav.querySelectorAll("[data-finance-href]")) {
+          if (Object.hasOwn(FINANCE_PAGES, link.dataset.financeHref)) link.dataset.restricted = "1";
+          else link.hidden = !allowed.has(menuHref(link.dataset.financeHref));
+        }
+        applyRestrictedMenuAccess(false, [...allowed], nav);
+        return;
+      }
+      const itemAllowed = link => allowed.has(new URL(link.href).pathname.slice(appRootUrl.pathname.length));
+      for (const link of nav.querySelectorAll("[data-kg-book], [data-kg-entry], [data-leave-approval], [data-attendance-report]")) {
+        if (link.hasAttribute("data-kg-entry") && current === "kg-entry.html") continue;
+        if (link.hasAttribute("data-attendance-report") && current === "attendance-report.html") continue;
+        link.hidden = !itemAllowed(link);
+      }
+      if (moduleKey === "personnel" && leaveMenuPages.has(current)) {
+        const { applyRestrictedMenuAccess } = await staffClient();
+        applyRestrictedMenuAccess(allowed.has(menuHref("index.html")), [], nav);
+      }
+      if (moduleKey === "general-affairs") {
+        if (allowed.has(menuHref("saraban-register.html"))) sarabanAccessStyle?.remove();
+        for (const element of nav.querySelectorAll("[data-supply-menu]")) {
+          if (allowed.has(menuHref("supply-stock.html"))) {
+            element.hidden = false;
+            element.style.removeProperty("display");
           }
-          try { sessionStorage.setItem(key, `${Number(visible.growth)}${Number(visible.health)}`); } catch { /* คิวรีใหม่เมื่อเปิดหน้าถัดไป */ }
         }
-        for (const link of healthLinks) link.hidden = !visible[link.dataset.kgHealth];
-        if (visible.growth || visible.health) healthGroup.style.display = separator.style.display = "";
-        if (!window.matchMedia("(min-width: 1200px)").matches) {
-          healthLinks.find(link => link === active && !link.hidden)?.scrollIntoView({ block:"nearest", inline:"nearest" });
+        for (const link of nav.querySelectorAll("[data-kg-health]")) {
+          link.hidden = !itemAllowed(link);
+          if (link.hidden) continue;
+          const group = link.closest(".nav-group");
+          if (!group) continue;
+          group.style.removeProperty("display");
+          group.previousElementSibling?.style.removeProperty("display");
         }
-      } catch { /* อ่านสิทธิ์ไม่ได้ ให้คงเมนูนี้เป็นซ่อน */ }
-    })();
+      }
+    }).catch(() => { /* ลิงก์ที่รอตรวจยังคงซ่อน */ });
   }
+  applyLegacyStaffMenu();
 
   // ให้หน้าเริ่มแสดงอย่างนุ่มนวล โดยข้ามทันทีหากผู้ใช้ตั้งค่าให้ลดการเคลื่อนไหว
   const preparePageReveal = () => {
