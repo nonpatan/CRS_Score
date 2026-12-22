@@ -999,6 +999,7 @@ function syncFinanceKpiTones() {
           font-family:Sarabun,sans-serif;
         }
         .staff-nav-editing .staff-bottom-nav { display:none; }
+        .staff-nav-covered .staff-bottom-nav { display:none; }
         .staff-bottom-nav a, .staff-bottom-nav button {
           box-sizing:border-box; position:relative; display:grid; place-content:center; justify-items:center; gap:2px;
           min-width:0; min-height:52px; margin:0; padding:4px 2px; border:0; border-radius:16px;
@@ -1030,6 +1031,24 @@ function syncFinanceKpiTones() {
     `;
     document.body.appendChild(bar);
     document.documentElement.classList.add("staff-nav-ready");
+    const observeForms = () => {
+      const forms = [...document.querySelectorAll(".overlay, .modal-overlay, .crop-dialog, #detail-shade")];
+      if (!forms.length) return;
+      const syncCoverage = () => {
+        const covered = forms.some(form => window.getComputedStyle(form).display !== "none");
+        document.documentElement.classList.toggle("staff-nav-covered", covered);
+      };
+      const observer = new MutationObserver(syncCoverage);
+      forms.forEach(form => observer.observe(form, { attributes: true, attributeFilter: ["hidden", "class"] }));
+      window.addEventListener("resize", syncCoverage);
+      syncCoverage();
+    };
+    // สคริปต์ในส่วนหัวทำงานก่อนเบราว์เซอร์อ่านถึงฟอร์มในหน้า
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", observeForms, { once: true });
+    } else {
+      observeForms();
+    }
     const countBadge = bar.querySelector(".staff-nav-count");
     const alertLink = countBadge.parentElement;
     let expiresTimer;
