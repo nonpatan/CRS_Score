@@ -72,6 +72,11 @@ th { background:var(--bg); }
 .toast { position:sticky; bottom:12px; text-align:center; font-size:14px; padding:10px; border-radius:8px; margin-top:12px; display:none; }
 .toast.ok { display:block; background:var(--teal-soft); color:var(--teal); }
 .toast.err { display:block; background:var(--danger-soft); color:var(--danger); }
+#carry-preview { border-top:1px solid var(--line); padding-top:12px; margin-bottom:14px; overflow-wrap:anywhere; }
+#carry-preview summary { min-height:44px; padding:10px 0; cursor:pointer; }
+.carry-list { max-height:320px; overflow:auto; }
+.carry-list ul { margin:0; padding-inline-start:1.5em; }
+.carry-list li + li { margin-top:6px; }
 [hidden] { display:none!important; }
 @media(max-width:680px) { .row2,.row3,.map-row { grid-template-columns:1fr; } .actions .danger { margin-left:0; } .actions button { flex:1 1 100%; } .stepper { display:block; } .stepper li { margin:4px 0; } }
 </style>
@@ -115,6 +120,20 @@ th { background:var(--bg); }
 <section id="step3" class="card" aria-labelledby="step3-title" hidden><h2 id="step3-title" tabindex="-1">ขั้นที่ 3 · ตรวจและนำเข้า</h2>
 <div class="row2"><div class="field"><label for="preview-kind">มุมมอง</label><select id="preview-kind"><option value="ห้อง">ห้องเรียน</option><option value="ครู">ครู</option><option value="ห้องปฏิบัติการ">ห้องปฏิบัติการ</option></select></div><div class="field"><label for="preview-target">เลือกดู</label><select id="preview-target"></select></div></div>
 <div id="grid" class="table-scroll"></div><p id="import-summary"></p>
+<section id="carry-preview" aria-labelledby="carry-title">
+<h3 id="carry-title">ค่าคาบเช็คชื่อที่ครูตั้งไว้</h3>
+<div id="carry-field" class="field"><label for="carry-from">ย้ายจากตาราง</label><select id="carry-from" aria-describedby="carry-help"><option value="">ไม่ย้าย ให้ครูตั้งใหม่</option></select><p id="carry-help" class="hint"></p></div>
+<p id="carry-status" role="status" aria-atomic="true"></p>
+<p id="carry-error" class="error" role="alert"></p><button id="carry-retry" type="button" class="ghost" hidden>ลองใหม่</button>
+<div id="carry-manual" class="warning" hidden>
+<strong>ช่องที่ครูต้องตั้งเอง</strong>
+<div class="carry-list" tabindex="0" role="region" aria-label="ช่องที่ครูต้องตั้งเอง"><ul id="carry-manual-list"></ul></div>
+</div>
+<details id="carry-moved" hidden>
+<summary id="carry-moved-title"></summary>
+<div class="carry-list" tabindex="0" role="region" aria-label="ช่องที่ย้ายได้"><ul id="carry-moved-list"></ul></div>
+</details>
+</section>
 <button id="import-button" type="button" class="primary">นำเข้าเป็นร่าง</button><p id="import-error" class="error" role="alert"></p><div id="import-result" class="warning" hidden></div><button id="activate-imported" type="button" class="ghost" hidden>เปิดใช้งาน</button>
 </section>
 </div><div id="toast" class="toast" aria-live="polite"></div>
@@ -128,6 +147,8 @@ const weekdayName = ['','จันทร์','อังคาร','พุธ','�
 const dateThai = date => date ? new Intl.DateTimeFormat('th-TH',{day:'numeric',month:'short',year:'numeric'}).format(new Date(`${date}T12:00:00`)) : '—';
 let years=[], timetables=[], raw=null, lessons=[], filename='', replaceId=null, importedId=null;
 let listRequest=0;
+let carryRequest=0, carryPayload=null, carryChoice, carryState='idle', carryHasMoves=false, importing=false;
+const noCarryLabel='ไม่ย้าย ให้ครูตั้งใหม่';
 let staff=[], subjects=[], facilities=[], savedMaps=[], integrationMembers=[], subjectRows=[];
 const selections = { teachers:new Map(), subjects:new Map(), facilities:new Map() };
 function toast(message, ok=true) { const el=$('toast'); el.textContent=message; el.className=`toast ${ok?'ok':'err'}`; clearTimeout(toast.timer); toast.timer=setTimeout(()=>el.className='toast',4500); }
@@ -325,7 +346,7 @@ $('timetable-list').addEventListener('click',async event=>{
   }
   try {
     if(action==='activate') return await activate(row);
-    if(action==='replace') { replaceId=row.id; $('replace-note').hidden=false; $('replace-note').textContent=`นำเข้าทับ: ${row.name} · เลือกไฟล์ FET ในขั้นที่ 1`; $('import-year').value=row.year; $('import-term').value=row.term||''; $('import-name').value=row.name; $('import-start').value=row.start_date; $('import-end').value=row.end_date; $('fet-file').focus(); return; }
+    if(action==='replace') { hideReview({resetChoice:true}); replaceId=row.id; $('replace-note').hidden=false; $('replace-note').textContent=`นำเข้าทับ: ${row.name} · เลือกไฟล์ FET ในขั้นที่ 1`; $('import-year').value=row.year; $('import-term').value=row.term||''; $('import-name').value=row.name; $('import-start').value=row.start_date; $('import-end').value=row.end_date; $('fet-file').focus(); return; }
     if(action==='draft') { if(!await window.crsAskConfirm({title:'กลับเป็นร่าง',message:'ครูจะไม่เห็นตารางนี้จนกว่าจะเปิดใช้อีกครั้ง',okLabel:'กลับเป็นร่าง'})) return; fail(await sb.from('timetables').update({status:'ร่าง'}).eq('id',row.id),'เปลี่ยนเป็นร่าง'); }
     if(action==='delete') { if(!await window.crsAskConfirm({title:'ลบตารางสอน',message:`ลบตาราง ${row.name} — คาบ ${row.timetable_lessons?.reduce((n,lesson)=>n+(lesson.timetable_placements?.length||0),0)||0} รายการจะหายทั้งหมด`,okLabel:'ลบ',requireText:row.name,danger:true})) return; fail(await sb.from('timetables').delete().eq('id',row.id),'ลบตาราง'); }
     if(action==='save-edit') { const box=item.querySelector('.edit-box'); const patch={name:box.querySelector('[name="edit-name"]').value.trim(),start_date:box.querySelector('[name="edit-start"]').value,end_date:box.querySelector('[name="edit-end"]').value}; if(!patch.name||!patch.start_date||!patch.end_date||patch.start_date>patch.end_date) throw new Error('กรอกชื่อและช่วงวันที่ให้ถูกต้อง'); const result=await sb.from('timetables').update(patch).eq('id',row.id); if(result.error) throw new Error(result.error.code==='23P01'?`ช่วงวันที่ทับกับตาราง ${overlapName({...row,...patch})} ที่ใช้งานอยู่ — แก้ช่วงวันที่หรือเปลี่ยนตารางนั้นเป็นร่างก่อน`:result.error.message); }
@@ -354,6 +375,8 @@ function mapRow(kind,key,label,choices,value,state,index) {
   return `<div class="map-row" data-kind="${esc(kind)}" data-key="${esc(key)}" data-state="${esc(state)}" id="row-${id}"><label for="${id}">${esc(label)}</label><select id="${id}" aria-describedby="status-${id}">${option('','— เลือก —')}${choices}</select><span id="status-${id}" class="status ${state==='saved'?'':'check'}">${statusText(state)}</span></div>`;
 }
 function renderMaps() {
+  // ถ้าตัวเลือกจับคู่เพิ่งโหลดเสร็จ ให้ตรวจแผนใหม่ด้วยคู่ชื่อชุดล่าสุด
+  if(!$('step3').hidden) hideReview();
   selections.teachers.clear(); selections.subjects.clear(); selections.facilities.clear();
   const teacherNames=[...new Set(lessons.flatMap(lesson=>lesson.teachers))];
   $('teacher-maps').innerHTML=teacherNames.map((name,index)=>{
@@ -406,7 +429,7 @@ for(const id of ['teacher-maps','subject-maps','facility-maps']) $(id).addEventL
   row.dataset.state=event.target.value?'confirmed':'none';
   const status=row.querySelector('.status'); status.textContent=event.target.value?'เลือกแล้ว':'ยังไม่เลือก'; status.classList.toggle('check',!event.target.value);
   const collection=row.dataset.kind==='ครู'?selections.teachers:row.dataset.kind==='วิชา'?selections.subjects:selections.facilities;
-  collection.set(row.dataset.key,{value:event.target.value,state:row.dataset.state}); applyReviewFilter(); $('step3').hidden=true; setStep(2);
+  collection.set(row.dataset.key,{value:event.target.value,state:row.dataset.state}); applyReviewFilter(); hideReview();
 });
 async function loadMatches() {
   $('match-loading').textContent='กำลังโหลดตัวเลือกจับคู่…';
@@ -429,9 +452,9 @@ async function loadMatches() {
   } catch(error) { $('match-loading').innerHTML=`<p class="error" role="alert">${esc(error.message)} · เลือกปี/ภาคอีกครั้งเพื่อลองใหม่</p>`; }
 }
 function renderColumns() { $('column-rows').innerHTML=raw.columns.map(column=>`<tr><td>${column.seq}</td><td>${esc(column.name)}</td><td><label for="kind-${column.seq}" class="hint">ชนิดช่อง ${column.seq}</label><select id="kind-${column.seq}" data-seq="${column.seq}" ${column.lockedBreak?'disabled':''}>${['คาบเรียน','กิจกรรม','พัก'].map(kind=>option(kind,kind,kind===column.kind)).join('')}</select></td></tr>`).join(''); }
-$('column-rows').addEventListener('change',event=>{ const col=raw.columns.find(value=>value.seq===Number(event.target.dataset.seq)); if(col) col.kind=event.target.value; $('step3').hidden=true; setStep(2); });
+$('column-rows').addEventListener('change',event=>{ const col=raw.columns.find(value=>value.seq===Number(event.target.dataset.seq)); if(col) col.kind=event.target.value; hideReview(); });
 $('fet-file').addEventListener('change',async event=>{
-  $('file-error').textContent=''; $('file-summary').textContent=''; $('step2').hidden=true; $('step3').hidden=true; $('import-result').hidden=true; $('activate-imported').hidden=true; setStep(1);
+  $('file-error').textContent=''; $('file-summary').textContent=''; $('step2').hidden=true; hideReview({resetChoice:true}); $('import-result').hidden=true; $('activate-imported').hidden=true; setStep(1);
   raw=null; lessons=[]; importedId=null;
   const file=event.target.files?.[0]; if(!file) return;
   try {
@@ -442,8 +465,8 @@ $('fet-file').addEventListener('change',async event=>{
     renderColumns(); $('step2').hidden=false; setStep(2); await loadMatches(); $('step2-title').focus();
   } catch(error) { $('file-error').textContent=error.message; raw=null; lessons=[]; }
 });
-$('import-year').addEventListener('change',async()=>{ $('step3').hidden=true; setStep(2); if(raw) await loadMatches(); });
-$('import-term').addEventListener('change',async()=>{ $('step3').hidden=true; setStep(2); if(!replaceId && (!$('import-name').value || /^ภาค [12]\/\d{4}$/.test($('import-name').value))) $('import-name').value=$('import-term').value==='unselected'?'':$('import-term').value?`ภาค ${$('import-term').value}/${$('import-year').value}`:`ตารางสอน ${$('import-year').value}`; if(raw) await loadMatches(); });
+$('import-year').addEventListener('change',async()=>{ hideReview({resetChoice:true}); if(raw) await loadMatches(); });
+$('import-term').addEventListener('change',async()=>{ hideReview({resetChoice:true}); if(!replaceId && (!$('import-name').value || /^ภาค [12]\/\d{4}$/.test($('import-name').value))) $('import-name').value=$('import-term').value==='unselected'?'':$('import-term').value?`ภาค ${$('import-term').value}/${$('import-year').value}`:`ตารางสอน ${$('import-year').value}`; if(raw) await loadMatches(); });
 function choicesToPayload() {
   const teacherMap=new Map([...selections.teachers].map(([key,row])=>[key,staff.find(item=>item.id===row.value)||null]));
   const subjectMap=new Map([...selections.subjects].map(([key,row])=>[key,row.value==='activity'?{as_activity:true}:subjects.find(item=>item.id===row.value)]));
@@ -460,6 +483,154 @@ function preparePayload() {
   if(!name||!start||!end||start>end) throw new Error('กรอกชื่อตาราง วันเริ่ม และวันสิ้นสุดให้ถูกต้อง');
   return buildImportPayload({header:{year:$('import-year').value,term:$('import-term').value,name,start_date:start,end_date:end,teaching_days:raw.days,source_note:filename},columns:raw.columns,lessons,maps:choicesToPayload(),replaceId});
 }
+function defaultCarrySource(rows,{replaceId,term,start}) {
+  if(rows.some(row=>row.id===replaceId)) return replaceId;
+  const active=rows.filter(row=>row.status==='ใช้งาน' && String(row.term ?? '')===String(term ?? ''))
+    .sort((a,b)=>b.start_date.localeCompare(a.start_date));
+  return (active.find(row=>row.start_date<=start) || active[0])?.id || '';
+}
+const carryReasons=new Map([
+  ['missing','ไม่มีคาบนี้ในไฟล์ใหม่'],
+  ['changed','วิชาหรือห้องในไฟล์ใหม่ไม่ตรงกับเดิม'],
+  ['span','ความยาวคาบไม่เท่าเดิม'],
+  ['limit','จำนวนคาบเกินที่ตั้งได้']
+]);
+function carrySummary(total,moved) {
+  if(!total) return 'ตารางนี้ไม่มีค่าที่ครูตั้งไว้';
+  if(moved===total) return `ย้ายได้ครบ ${total} ช่อง`;
+  if(!moved) return `ย้ายไม่ได้ทั้ง ${total} ช่อง · ครูต้องตั้งเองหลังนำเข้า`;
+  return `ย้ายได้ ${moved} จาก ${total} ช่อง · อีก ${total-moved} ช่องครูต้องตั้งเองหลังนำเข้า`;
+}
+function carryRow(row,newStarts) {
+  const subject=[esc(row.title),esc(row.rooms)].filter(Boolean).join(' ');
+  const who=[subject,esc(row.teachers)].filter(Boolean).join(' · ');
+  const oldTime=esc(String(row.old_start ?? '').slice(0,5));
+  const newTime=esc(String(newStarts.get(row.new_seq) ?? '').slice(0,5));
+  const oldSlot=[esc(weekdayName[row.old_day]),oldTime].filter(Boolean).join(' ');
+  const newSlot=[esc(weekdayName[row.new_day]),newTime].filter(Boolean).join(' ');
+  const periods=`${esc(row.periods)} คาบ`;
+  if(row.status!=='ok') {
+    return `<li>${who} · เดิม ${oldSlot}${oldTime?' น.':''} ตั้งไว้ ${periods} — ${carryReasons.get(row.status) || 'ย้ายไม่ได้'}</li>`;
+  }
+  const moved=newSlot && newSlot!==oldSlot;
+  const slot=moved?`${oldSlot} → ${newSlot}`:oldSlot;
+  return `<li>${who} · ${slot}${(moved?newTime:oldTime)?' น.':''} · ${periods}</li>`;
+}
+function updateImportControls() {
+  $('import-button').disabled=importing || $('step3').hidden || !['ready','source-error'].includes(carryState);
+  $('carry-from').disabled=importing || carryState==='loading-sources';
+  $('carry-retry').disabled=importing;
+  $('to-review').disabled=importing;
+}
+function hideReview({resetChoice=false}={}) {
+  carryRequest++;
+  carryPayload=null;
+  if(resetChoice) carryChoice=undefined;
+  $('step3').hidden=true;
+  setStep(2);
+  updateImportControls();
+}
+function startCarryCheck(state,message) {
+  carryState=state;
+  carryHasMoves=false;
+  $('carry-status').textContent=message;
+  $('carry-error').textContent='';
+  $('carry-retry').hidden=true;
+  $('carry-manual').hidden=true;
+  $('carry-moved').open=false;
+  $('carry-moved').hidden=true;
+  updateImportControls();
+  return ++carryRequest;
+}
+function currentCarryRequest(request) {
+  return request===carryRequest && !$('step3').hidden;
+}
+function updateCarryHelp(source) {
+  const preserve=replaceId && source!==replaceId;
+  $('carry-help').textContent='ค่าตามไปกับวิชาเดิม ห้องเดิม แม้ย้ายวันหรือเวลา · ตารางเดิมไม่เปลี่ยน'
+    +(preserve?' · ช่องที่ร่างเดิมตั้งค่าไว้และยังอยู่ที่เดิม จะใช้ค่าของร่างเดิม':'');
+}
+function showCarryError(state,message) {
+  carryState=state;
+  $('carry-status').textContent='';
+  $('carry-error').textContent=message;
+  $('carry-retry').hidden=false;
+  updateImportControls();
+}
+async function loadCarrySources() {
+  if(!carryPayload || $('step3').hidden) return;
+  const request=startCarryCheck('loading-sources','กำลังโหลดตารางต้นทาง…');
+  const year=$('import-year').value;
+  const select=$('carry-from');
+  select.innerHTML=option('',noCarryLabel);
+  $('carry-field').hidden=false;
+  updateCarryHelp('');
+  let rows;
+  try {
+    const result=await sb.from('timetables')
+      .select('id,name,term,status,start_date,end_date,timetable_lessons!inner(timetable_placements!inner(timetable_attendance_periods!inner(placement_id)))')
+      .eq('year',year).order('start_date',{ascending:false});
+    if(!currentCarryRequest(request)) return;
+    if(result.error) throw result.error;
+    rows=result.data || [];
+  } catch(error) {
+    if(currentCarryRequest(request)) showCarryError('source-error',error.message);
+    return;
+  }
+  if(carryChoice && !rows.some(row=>row.id===carryChoice)) carryChoice=undefined;
+  if(!rows.length) {
+    $('carry-field').hidden=true;
+    $('carry-status').textContent=`ยังไม่มีตารางในปี ${year} ที่ครูตั้งค่าคาบไว้ จึงไม่มีค่าให้ย้าย`;
+    carryState='ready';
+    updateImportControls();
+    return;
+  }
+  select.innerHTML+=rows.map(row=>option(row.id,`${row.name} · ${row.status} · ${dateThai(row.start_date)}–${dateThai(row.end_date)}`)).join('');
+  const {term,start_date:start}=carryPayload.timetable;
+  select.value=carryChoice ?? defaultCarrySource(rows,{replaceId,term,start});
+  await previewCarry();
+}
+async function previewCarry() {
+  if(!carryPayload || $('step3').hidden) return;
+  const source=$('carry-from').value;
+  updateCarryHelp(source);
+  const request=startCarryCheck('loading-plan',source?'กำลังตรวจค่าคาบที่ย้ายได้…':'');
+  if(!source) {
+    $('carry-status').textContent='จะไม่ย้ายค่า ครูต้องตั้งจำนวนคาบใหม่เอง';
+    carryState='ready';
+    updateImportControls();
+    return;
+  }
+  try {
+    const result=await sb.rpc('timetable_carry_plan',{
+      p_source:source,p_year:carryPayload.timetable.year,p_lessons:carryPayload.lessons
+    });
+    if(!currentCarryRequest(request)) return;
+    if(result.error) throw result.error;
+    const rows=result.data || [];
+    const moved=rows.filter(row=>row.status==='ok');
+    const manual=rows.filter(row=>row.status!=='ok');
+    const newStarts=new Map(raw.columns.map(column=>[column.seq,column.start_time]));
+    $('carry-manual-list').innerHTML=manual.map(row=>carryRow(row,newStarts)).join('');
+    $('carry-manual').hidden=!manual.length;
+    $('carry-moved-list').innerHTML=moved.map(row=>carryRow(row,newStarts)).join('');
+    $('carry-moved-title').textContent=`ดูช่องที่ย้ายได้ ${moved.length} ช่อง`;
+    $('carry-moved').hidden=!moved.length;
+    $('carry-status').textContent=carrySummary(rows.length,moved.length);
+    carryHasMoves=moved.length>0;
+    carryState='ready';
+    updateImportControls();
+  } catch(error) {
+    if(currentCarryRequest(request)) {
+      showCarryError('plan-error',`${error.message} · ลองใหม่ หรือเลือก "${noCarryLabel}" เพื่อนำเข้าต่อ`);
+    }
+  }
+}
+$('carry-from').addEventListener('change',()=>{
+  carryChoice=$('carry-from').value;
+  return previewCarry();
+});
+$('carry-retry').addEventListener('click',()=>carryState==='source-error'?loadCarrySources():previewCarry());
 function previewChoices() {
   const kind=$('preview-kind').value; let values=[];
   if(kind==='ห้อง') values=[...new Set(lessons.flatMap(lesson=>lesson.rooms.map(room=>`${room.grade_level}/${room.classroom}`)))].sort((a,b)=>a.localeCompare(b,'th'));
@@ -501,23 +672,31 @@ $('to-review').addEventListener('click',()=>{
     const outsiders=new Set(payload.lessons.flatMap(item=>item.teachers.filter(teacher=>!teacher.staff_id).map(teacher=>teacher.display_name))).size;
     $('import-summary').textContent=`จะ${replaceId?'นำเข้าทับ':'สร้าง'}ตาราง ${payload.timetable.name} (ร่าง) · ${payload.lessons.length} รายการ · ${payload.lessons.reduce((n,item)=>n+item.placements.length,0)} คาบ · ผูกวิชา ${linked} · กิจกรรม ${payload.lessons.length-linked} · ครูนอกทะเบียน ${outsiders}`;
     $('step3').hidden=false; setStep(3); previewChoices(); $('step3-title').focus();
+    carryPayload=payload;
+    return loadCarrySources();
   } catch(error) { $('match-error').textContent=error.message; $('match-error').focus(); }
 });
 $('import-button').addEventListener('click',async()=>{
   const button=$('import-button'); if(button.disabled) return;
   $('import-error').textContent=''; $('import-result').hidden=true; $('activate-imported').hidden=true;
   let payload; try { payload=preparePayload(); } catch(error) { $('import-error').textContent=error.message; return; }
-  button.disabled=true; button.textContent='กำลังนำเข้า…';
+  payload.carry_from=$('carry-from').value || null;
+  const request=carryRequest, carried=payload.carry_from && carryHasMoves;
+  importing=true;
+  updateImportControls();
+  button.textContent='กำลังนำเข้า…';
   let importCompleted=false;
   try {
     const result=await sb.rpc('import_timetable',{p:payload});
     if(result.error) throw result.error;
-    importedId=result.data; importCompleted=true; replaceId=null;
+    importCompleted=true;
+    if(currentCarryRequest(request)) { importedId=result.data; replaceId=null; }
     // ไม่ตรวจคาบชนตรงนี้ — FET ตรวจมาแล้ว และ DB ตรวจซ้ำให้ตอนกดเปิดใช้ (trigger) อยู่แล้ว
     await loadList();
-    toast('นำเข้าตารางสอนเป็นร่างแล้ว · ระบบจะตรวจคาบชนตอนกดเปิดใช้งาน'); $('activate-imported').hidden=false;
+    toast('นำเข้าตารางสอนเป็นร่างแล้ว · ระบบจะตรวจคาบชนตอนกดเปิดใช้งาน'+(carried?' · ย้ายค่าคาบเช็คชื่อให้แล้ว':''));
+    if(currentCarryRequest(request)) $('activate-imported').hidden=false;
   } catch(error) { $('import-error').textContent=importCompleted?`นำเข้าเป็นร่างแล้ว แต่โหลดรายการตารางไม่สำเร็จ: ${error.message} · รีเฟรชหน้าเพื่อดูตาราง`:error.code==='23505'?`มีตารางชื่อนี้ในปี ${payload.timetable.year} แล้ว — เปลี่ยนชื่อ หรือใช้ปุ่มนำเข้าทับ`: `${error.message} · ไม่มีอะไรถูกบันทึก ลองใหม่ได้`; }
-  finally { button.disabled=false; button.textContent='นำเข้าเป็นร่าง'; }
+  finally { importing=false; updateImportControls(); button.textContent='นำเข้าเป็นร่าง'; }
 });
 $('activate-imported').addEventListener('click',async()=>{ const row=timetables.find(item=>item.id===importedId); if(row) await activate(row); });
 const session=await requireAuth();
