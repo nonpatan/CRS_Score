@@ -169,7 +169,9 @@ export async function initStaffPushCard({
       hintEl.hidden = true;
     } else if (state === "denied") {
       titleEl.textContent = "แจ้งเตือนถูกปิดในการตั้งค่าเครื่อง";
-      hintEl.textContent = "iPhone: ตั้งค่า → การแจ้งเตือน → CRS Staff · Android: แตะรูปกุญแจ/ข้อมูลเว็บไซต์ → การแจ้งเตือน";
+      hintEl.textContent = isStandaloneMode(win)
+        ? "iPhone: ตั้งค่า → การแจ้งเตือน → CRS Staff\nAndroid: ตั้งค่า → การแจ้งเตือน → การแจ้งเตือนของแอป → CRS Staff"
+        : "แตะไอคอนหน้าที่อยู่เว็บ → การแจ้งเตือน → อนุญาต";
       hintEl.hidden = false;
     } else if (state === "enabled") {
       titleEl.textContent = "แจ้งเตือนเปิดอยู่บนเครื่องนี้";
