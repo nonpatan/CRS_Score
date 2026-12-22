@@ -969,7 +969,7 @@ function syncFinanceKpiTones() {
     document.head.appendChild(style);
   }
 
-  const staffClient = () => import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
+  const staffClient = () => import(new URL("supabase-client.js?v=20261222-2", appRootUrl).href);
   async function getStaffUser() {
     const { sb } = await staffClient();
     const { data: { session } } = await sb.auth.getSession();
@@ -1183,7 +1183,7 @@ function syncFinanceKpiTones() {
     const items = staffMenuGroups(moduleKey).flatMap(group => group.items).filter(item => !hrefs || hrefs.has(item.href));
     const user = knownUser ?? await getStaffUser();
     if (!user) return new Set();
-    const cacheKey = "crs.menu-visible:v1:" + user.id + ":" + moduleKey;
+    const cacheKey = "crs.menu-visible:v2:" + user.id + ":" + moduleKey;
     const persistent = legacyPage === undefined && !hrefs;
     const cached = legacyPage === undefined || moduleKey === "finance" ? readStaffMenuCache(cacheKey) : null;
     if (cached) {
@@ -1927,7 +1927,7 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261216-2", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261222-2", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
             const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=9", appRootUrl).href);

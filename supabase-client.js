@@ -678,9 +678,11 @@ export async function isHomeroomTeacherNow(userId) {
 
 // ลิงก์ฝ่ายการเงินที่ครูประจำชั้นเห็นได้ — ต้องตรงกับสิ่งที่ RLS ยอมให้อ่านจริงเท่านั้น
 // ⛔ ห้ามใส่หน้าที่ถือเงินสด/ภาพรวมทั้งโรงเรียน (savings-payout · savings-remit ·
-//    savings-opening · transport-remit) เด็ดขาด
+//    savings-opening · transport-remit · transport-opening) เด็ดขาด
+// index.html ใส่ได้เพราะคนที่ไม่มีสิทธิ์ read เห็นเฉพาะการ์ดห้องตัวเองจาก loadTeacher()
 export const HOMEROOM_FINANCE_LINKS = [
-  "transport-settings.html", "savings-report.html", "transport-report.html", "fee-report.html"
+  "transport-settings.html", "savings-report.html", "transport-report.html", "fee-report.html",
+  "scholarship-report.html", "index.html"
 ];
 
 export function applyPersonnelMenuAccess(canManageHr) {
