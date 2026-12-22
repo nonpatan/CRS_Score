@@ -110,7 +110,7 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 <label for="plan-file">เลือกไฟล์ PDF แผนการสอน</label>
 <input id="plan-file" type="file" accept="application/pdf,.pdf" aria-describedby="plan-upload-hint plan-url-warning plan-url-error">
 <div id="plan-selection" class="actions" hidden><span id="plan-file-info"></span><button id="plan-remove" type="button" class="ghost" aria-label="เอาไฟล์แผนการสอนที่เลือกออก">เอาออก</button></div>
-<p id="plan-upload-hint" class="hint">ไฟล์ PDF ไม่เกิน 20 MB · ระบบเก็บใน Drive ของโรงเรียนและตั้งสิทธิ์ให้ผู้ตรวจเปิดได้เอง</p>
+<p id="plan-upload-hint" class="hint">ไฟล์ PDF ไม่เกิน 20 MB · ระบบเก็บให้และเปิดได้เฉพาะผู้มีสิทธิ์เห็นแผนนี้</p>
 </div>
 <div id="plan-link" class="pdf-link"><label for="plan-url">ลิงก์ PDF แผนการสอน *</label><input id="plan-url" type="url" required aria-describedby="plan-url-hint plan-url-warning plan-url-error"><p id="plan-url-hint" class="hint">ลิงก์ไฟล์ Google Drive หรือลิงก์ที่ลงท้าย .pdf · ตั้งแชร์ “ทุกคนที่มีลิงก์ดูได้”</p></div>
 <p id="plan-url-warning" class="st fix" hidden>เปลี่ยนลิงก์แล้ว เอกสารนี้จะกลับไปรอตรวจซ้ำ</p><div id="plan-url-error" class="err" role="alert"></div>
@@ -127,7 +127,7 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 <label for="assessment-file">เลือกไฟล์ PDF การวัดและประเมินผล</label>
 <input id="assessment-file" type="file" accept="application/pdf,.pdf" aria-describedby="assessment-upload-hint assessment-warning assessment-url-error">
 <div id="assessment-selection" class="actions" hidden><span id="assessment-file-info"></span><button id="assessment-remove" type="button" class="ghost" aria-label="เอาไฟล์วัดผลที่เลือกออก">เอาออก</button></div>
-<p id="assessment-upload-hint" class="hint">ไฟล์ PDF ไม่เกิน 20 MB · ระบบเก็บใน Drive ของโรงเรียนและตั้งสิทธิ์ให้ผู้ตรวจเปิดได้เอง</p>
+<p id="assessment-upload-hint" class="hint">ไฟล์ PDF ไม่เกิน 20 MB · ระบบเก็บให้และเปิดได้เฉพาะผู้มีสิทธิ์เห็นแผนนี้</p>
 </div>
 <div id="assessment-link" class="pdf-link"><label for="assessment-url">ลิงก์ PDF การวัดและประเมินผล *</label><input id="assessment-url" type="url" required aria-describedby="assessment-url-hint assessment-warning assessment-url-error"><p id="assessment-url-hint" class="hint">ลิงก์ไฟล์ Google Drive หรือลิงก์ที่ลงท้าย .pdf · ตั้งแชร์ “ทุกคนที่มีลิงก์ดูได้”</p></div>
 <p id="assessment-warning" class="st fix" hidden>เปลี่ยนลิงก์แล้ว เอกสารนี้จะกลับไปรอตรวจซ้ำ</p><div id="assessment-url-error" class="err" role="alert"></div>
@@ -145,8 +145,8 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 <div id="toast" class="toast" role="status" aria-live="polite"></div></main></div>
 <script type="module">
 import { sb, requireAuth, signOut, getAcademicYears, getActiveYear, setActiveYear, academicYearOf, academicTermOf, getSetting, GRADE_ORDER, fetchAllRows, fetchAllRowsByIds, saveKgLessonLog } from '../supabase-client.js?k4=20261128-5';
-import { pdfUrlError, kgAssessmentMissing, planOverallStatus, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, planSlots, sortPlansForTeacher, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText, KG_LOG_FIELDS } from './lesson-plans.js?v=12';
-import { pdfFileError, driveFileId, readPdfBase64, driveRequest, trashDriveFiles, driveUploadUrl as loadDriveUploadUrl, DRIVE_UPLOAD_ERROR } from '../shared/drive-upload.js?v=20261120-1';
+import { pdfUrlError, kgAssessmentMissing, planOverallStatus, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, planSlots, sortPlansForTeacher, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText, KG_LOG_FIELDS } from './lesson-plans.js?v=13';
+import { pdfFileError, driveFileId, docUploadEnabled, uploadDoc, removeDocs, wireDocLinks } from "../shared/doc-files.js?v=20261222-1";
 const session = await requireAuth();
 if (!session) {} else {
   const $ = id => document.getElementById(id);
@@ -171,13 +171,14 @@ if (!session) {} else {
   const kgLogs = new Map();
   let groupParents = new Map();
   let logEditor = null, confirmingDiscard = false;
-  let driveUploadUrl = '';
+  let uploadsEnabled = false;
   const kgFieldId = key => 'kg-'+key;
   $('kg-log-fields').innerHTML = KG_LOG_FIELDS.map(([key,label],index) => {
     const id = kgFieldId(key), required = index < 2;
     return `<div class="field kg-log-field"><label for="${id}">${label}${required ? ' <span class="st fix">ต้องกรอก</span>' : ''}</label><textarea id="${id}" rows="2"${required ? ' required' : ''} aria-describedby="${key === 'problem' ? 'kg-problem-hint ' : ''}${id}-error"></textarea>${key === 'problem' ? '<p id="kg-problem-hint" class="hint">ถ้าไม่มีให้พิมพ์ “ไม่มี” (เว้นว่างไม่ได้)</p>' : ''}<div id="${id}-error" class="err" role="alert"></div></div>`;
   }).join('');
   function toast(message, ok = true) { $('toast').textContent = message; $('toast').className = 'toast show ' + (ok ? 'ok' : 'err'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('show'), 5000); }
+  wireDocLinks(sb, message => toast(message, false));
   function setBusy(value) {
     busy = value;
     document.querySelectorAll('button,input,select,textarea').forEach(node => node.disabled = value);
@@ -448,7 +449,7 @@ if (!session) {} else {
     count.textContent = progress.text;
     if (log) toast('บันทึกการแก้ไขแล้ว');
   });
-  function usesUpload(key) { return Boolean(driveUploadUrl && $(key+'-mode-file').checked); }
+  function usesUpload(key) { return Boolean(uploadsEnabled && $(key+'-mode-file').checked); }
   function selectedFile(key) { return $(key+'-file').files[0]; }
   function setDocumentMode(key) {
     const upload = usesUpload(key);
@@ -500,7 +501,7 @@ if (!session) {} else {
     $('plan-legend').textContent = 'PDF '+pdfName+' *';
     $('plan-upload').querySelector('label[for="plan-file"]').textContent = 'เลือกไฟล์ PDF '+pdfName;
     $('plan-link').querySelector('label').textContent = 'ลิงก์ PDF '+pdfName+' *';
-    $('pdf-check-label').textContent = driveUploadUrl ? 'ยืนยันว่าลิงก์เป็นไฟล์ PDF และหัวหน้าฝ่ายวิชาการเปิดดูได้' : 'ยืนยันว่าทั้งสองลิงก์เป็นไฟล์ PDF และหัวหน้าฝ่ายวิชาการเปิดดูได้';
+    $('pdf-check-label').textContent = uploadsEnabled ? 'ยืนยันว่าลิงก์เป็นไฟล์ PDF และหัวหน้าฝ่ายวิชาการเปิดดูได้' : 'ยืนยันว่าทั้งสองลิงก์เป็นไฟล์ PDF และหัวหน้าฝ่ายวิชาการเปิดดูได้';
     for (const {key} of pdfDocuments) {
       const url = documentUrl(plan,key);
       $(key+'-url').value = url;
@@ -569,12 +570,11 @@ if (!session) {} else {
       const kg = kgSubject(plan.subject_id);
       if (kg && kgLogs.has(plan.id)) { toast('ลบบันทึกหลังสอนของสัปดาห์นี้ก่อน',false); return; }
       if (!window.crsAskConfirm) { toast('โหลดกล่องยืนยันไม่สำเร็จ เปิดหน้านี้ใหม่แล้วลองอีกครั้ง',false); return; }
-      const driveMessage = driveUploadUrl ? 'ไฟล์ที่อัปผ่านระบบและไม่มีการอ้างถึงจะย้ายไปถังขยะของ Drive (กู้คืนได้ภายใน 30 วัน) ไฟล์ภายนอกที่แนบด้วยลิงก์จะอยู่ในที่เดิม' : 'ไฟล์ต้นฉบับใน Drive ยังอยู่';
-      if (!await window.crsAskConfirm({title:'ลบ'+(kg ? 'แผน' : '')+planLabel(kg,plan.seq),message:'ลบแผน “'+plan.title+'” 1 แผนพร้อมลิงก์เอกสาร '+documentsOnFile(plan).length+' รายการออกจากวิชานี้ '+driveMessage+' หากมีบันทึกหลังสอนอ้างถึง ระบบจะไม่อนุญาตให้ลบ',okLabel:'ลบแผน',danger:true})) return;
+      const fileMessage = 'ไฟล์ที่อัปผ่านระบบยังเก็บไว้ ติดต่อผู้ดูแลระบบหากต้องการกู้คืน';
+      if (!await window.crsAskConfirm({title:'ลบ'+(kg ? 'แผน' : '')+planLabel(kg,plan.seq),message:'ลบแผน “'+plan.title+'” 1 แผนพร้อมลิงก์เอกสาร '+documentsOnFile(plan).length+' รายการออกจากวิชานี้ '+fileMessage+' หากมีบันทึกหลังสอนอ้างถึง ระบบจะไม่อนุญาตให้ลบ',okLabel:'ลบแผน',danger:true})) return;
       setBusy(true);
       try {
         check(await sb.from('lesson_plans').delete().eq('id',plan.id).select('id').single());
-        trashDriveFiles(sb, driveUploadUrl, documentsOnFile(plan).map(({key}) => driveFileId(plan[key+'_url'])));
         plans = plans.filter(row => row.id !== plan.id); renderSubject(plan.subject_id); toast('ลบแผนแล้ว');
       }
       catch (error) { toast(kg && error.message.includes('มีบันทึกหลังสอนอ้างถึง') ? 'ลบบันทึกหลังสอนของสัปดาห์นี้ก่อน' : error.message,false); try { await refreshSubject(plan.subject_id); } catch (reloadError) { toast(reloadError.message,false); } }
@@ -615,7 +615,7 @@ if (!session) {} else {
       }
     }
     errors.push(['teacher-note',$('teacher-note').value.length > 500 ? 'ใส่หมายเหตุไม่เกิน 500 ตัวอักษร' : '']);
-    const confirmationError = driveUploadUrl ? 'กรุณายืนยันว่าเปิดดูไฟล์ PDF จากลิงก์ได้ก่อนส่ง' : 'กรุณายืนยันไฟล์ PDF ทั้งสองลิงก์ก่อนส่ง';
+    const confirmationError = uploadsEnabled ? 'กรุณายืนยันว่าเปิดดูไฟล์ PDF จากลิงก์ได้ก่อนส่ง' : 'กรุณายืนยันไฟล์ PDF ทั้งสองลิงก์ก่อนส่ง';
     errors.push(['pdf-check',linkChanges() && !$('pdf-check').checked ? confirmationError : '']);
     errors.forEach(([id,message,errorId]) => showError(id,message,errorId));
     const first = errors.find(([,message]) => message)?.[0];
@@ -627,27 +627,26 @@ if (!session) {} else {
     const uploaded = [];
     let uploading, row, focusOnError;
     try {
-      const subject = subjects.find(item => item.id === old.subject_id);
-      const folderSubject = subject.group_parent ? groupParents.get(subject.group_parent) : subject;
-      // เทียบเนื้อหาไฟล์ที่เลือกก่อนอัปโหลด เพื่อจับไฟล์เดียวกันแม้เปลี่ยนชื่อ
-      const [planUpload,assessmentUpload] = uploads;
-      if (kg && assessmentUpload && planUpload.file.size === assessmentUpload.file.size) {
+      // เทียบเนื้อไฟล์ก่อนอัปโหลด แม้ชื่อไฟล์ต่างกัน
+      const planUpload = uploads.find(item => item.key === 'plan');
+      const assessmentUpload = uploads.find(item => item.key === 'assessment');
+      if (kg && planUpload && assessmentUpload && planUpload.file.size === assessmentUpload.file.size) {
         uploading = planUpload;
-        planUpload.base64 = await readPdfBase64(planUpload.file);
+        const planBytes = new Uint8Array(await planUpload.file.arrayBuffer().catch(() => {
+          throw new Error('อ่านไฟล์ไม่สำเร็จ เลือกไฟล์แล้วกดบันทึกอีกครั้ง');
+        }));
         uploading = assessmentUpload;
-        assessmentUpload.base64 = await readPdfBase64(assessmentUpload.file);
-        if (planUpload.base64 === assessmentUpload.base64) throw new Error(duplicatePdfError);
+        const assessmentBytes = new Uint8Array(await assessmentUpload.file.arrayBuffer().catch(() => {
+          throw new Error('อ่านไฟล์ไม่สำเร็จ เลือกไฟล์แล้วกดบันทึกอีกครั้ง');
+        }));
+        if (planBytes.every((byte, index) => byte === assessmentBytes[index])) throw new Error(duplicatePdfError);
       }
       for (const [index,item] of uploads.entries()) {
         uploading = item;
-        if (!folderSubject) throw new Error('โหลดชื่อวิชาแม่ไม่สำเร็จ ลองเปิดหน้านี้ใหม่แล้วอัปโหลดอีกครั้ง');
         const status = 'กำลังอัปไฟล์'+item.kind+' '+(index+1)+'/'+uploads.length+'…';
         $('save-plan').textContent = $('upload-status').textContent = status;
-        const base64 = item.base64 ?? await readPdfBase64(item.file);
-        const result = await driveRequest(sb, driveUploadUrl, {action:'upload',kind:item.kind,year:subject.year,subjectLabel:[folderSubject.code,folderSubject.name].filter(Boolean).join(' '),seq:old.seq,title:values.title,base64});
-        const fileId = driveFileId(result.url);
-        if (!fileId || fileId !== result.fileId) throw new Error(DRIVE_UPLOAD_ERROR);
-        uploaded.push(fileId);
+        const result = await uploadDoc(sb, 'lesson-plan', item.file);
+        uploaded.push(result.name);
         values[item.key+'_url'] = result.url;
       }
       uploading = null;
@@ -656,14 +655,14 @@ if (!session) {} else {
       const query = old.id ? sb.from('lesson_plans').update(values).eq('id',old.id) : sb.from('lesson_plans').insert({...values,subject_id:old.subject_id,seq:old.seq});
       row = check(await query.select(PLAN_COLUMNS).single());
     } catch (error) {
-      trashDriveFiles(sb, driveUploadUrl, uploaded);
+      void removeDocs(sb, uploaded);
       if (uploading) {
         focusOnError = uploading.key+'-file';
         showError(focusOnError,error.message,uploading.key+'-url-error');
       } else {
         focusOnError = 'plan-save-error';
         $(focusOnError).textContent = error.message;
-        if (!driveUploadUrl) toast(error.message,false);
+        if (!uploadsEnabled) toast(error.message,false);
         try { await refreshSubject(old.subject_id); } catch (reloadError) { toast(reloadError.message,false); }
       }
       return;
@@ -674,18 +673,17 @@ if (!session) {} else {
       if (focusOnError) $(focusOnError).focus();
     }
     const changedDocuments = pdfDocuments.filter(({key}) => old[key+'_url'] !== values[key+'_url']);
-    trashDriveFiles(sb, driveUploadUrl, changedDocuments.map(({key}) => driveFileId(documentUrl(old,key))));
     plans = [...plans.filter(plan => plan.id !== row.id),row]; renderSubject(old.subject_id); closeEditor();
     const returnedToReview = old.id && changedDocuments.some(({key}) => ['ผ่าน','ขอให้แก้'].includes(old[key+'_status']));
-    const changedLabel = driveUploadUrl ? 'ไฟล์' : 'ลิงก์';
+    const changedLabel = uploadsEnabled ? 'ไฟล์' : 'ลิงก์';
     toast(old.id ? 'บันทึกการแก้ไขแผนที่ '+old.seq+' แล้ว'+(returnedToReview ? ' · เอกสารที่เปลี่ยน'+changedLabel+'กลับไปรอตรวจซ้ำ' : '') : 'ส่งแผนที่ '+old.seq+' แล้ว');
   });
   $('year').addEventListener('change', () => { if (busy) return; year = $('year').value; setActiveYear(year); loadYear(); });
   $('term').addEventListener('change', () => { term = $('term').value; render(); });
   try {
-    const [years, configuredUrl] = await Promise.all([getAcademicYears(), loadDriveUploadUrl(getSetting)]);
-    driveUploadUrl = configuredUrl;
-    if (driveUploadUrl) {
+    const [years, uploadSetting] = await Promise.all([getAcademicYears(), docUploadEnabled(getSetting)]);
+    uploadsEnabled = uploadSetting;
+    if (uploadsEnabled) {
       $('submission-hint').textContent = 'กำหนดจำนวนแผนของแต่ละวิชา แล้วส่ง PDF แผนการสอนและเอกสารวัดผล';
       $('pdf-check-label').textContent = 'ยืนยันว่าลิงก์เป็นไฟล์ PDF และหัวหน้าฝ่ายวิชาการเปิดดูได้';
       for (const {key,warning} of pdfDocuments) {

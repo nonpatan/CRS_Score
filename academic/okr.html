@@ -108,6 +108,7 @@
   .progress { width: 100%; height: 10px; margin-top: 7px; overflow: hidden; border-radius: 999px; background: var(--line); }
   .progress > span { display: block; height: 100%; background: var(--teal); }
   .trend { margin-top: 5px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+  .link-row > .field, .link-row input[type="url"] { min-width:0; max-width:100%; }
   .link-row { display: grid; grid-template-columns: minmax(130px, .7fr) minmax(190px, 1.3fr) auto; gap: 8px; align-items: end; margin-bottom: 8px; }
   .evidence-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; grid-column: 1 / -1; }
   .evidence-upload-status.err { color: var(--danger); }
@@ -268,7 +269,7 @@ import {
   buildOkrTree, okrProgress, okrScore, okrObjectiveScore, projectApprovalBadge,
   indexCheckinsByOkr, okrCoverage, projectPlanKrCoverage, buildOkrTrend, suggestOkrValue, getSetting, setSetting, PRE_SCHOOL_GRADE
 } from "../supabase-client.js?v=20261222-2";
-import { pdfFileError, driveFileId, readPdfBase64, driveRequest, trashDriveFiles, driveUploadUrl, DRIVE_UPLOAD_ERROR } from "../shared/drive-upload.js?v=20261120-1";
+import { DOC_UPLOAD_ERROR, pdfFileError, docName, docUploadEnabled, uploadDoc, removeDocs, wireDocLinks } from "../shared/doc-files.js?v=20261222-1";
 
 const session = await requireAuth();
 if (!session) {
@@ -290,14 +291,15 @@ if (!session) {
     toast.timer = setTimeout(() => box.classList.remove("show"), 3600);
   };
 
+  wireDocLinks(sb, message => toast(message, true));
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
 
-  const [profile, canEditAll, checkinDriveUrl] = await Promise.all([
+  const [profile, canEditAll, checkinUploadsEnabled] = await Promise.all([
     getProfile(session.user.id),
     checkDepartment("วิชาการ"),
-    driveUploadUrl(getSetting)
+    docUploadEnabled(getSetting)
   ]);
-  if (checkinDriveUrl) el("evidence-link-hint").textContent = "อัปไฟล์ PDF ได้เลย · รูปภาพหรือชีตให้วางลิงก์ที่ตั้งแชร์แล้ว";
+  if (checkinUploadsEnabled) el("evidence-link-hint").textContent = "อัปไฟล์ PDF ไม่เกิน 20 MB ผู้มีสิทธิ์เห็นผลวัดนี้เปิดได้ · รูปภาพหรือชีตให้วางลิงก์ที่ตั้งแชร์แล้ว";
   const isAdmin = profile?.role === "admin";
   const SCHOOL_OKRS_TABLE = "school_okrs";
 
@@ -329,7 +331,6 @@ if (!session) {
   let evidenceUploadsInFlight = 0;
   let checkinSaving = false;
   let okrDeleting = false;
-  let originalUrls = [];
   const uploadedThisSession = new Set();
 
   // พัก node เดิมพร้อมค่าและ listener ก่อนเขียน innerHTML ทับรายการ
@@ -975,33 +976,28 @@ if (!session) {
     const row = document.createElement("div");
     row.className = "link-row";
     row.innerHTML = `<div class="field"><label>ชื่อเอกสาร</label><input class="${prefix}-label" type="text" maxlength="300" value="${esc(link.label || "")}"></div><div class="field"><label>URL</label><input class="${prefix}-url" type="url" inputmode="url" value="${esc(link.url || "")}" placeholder="https://…"></div><button class="danger remove-link" type="button">เอาออก</button>`;
-    if (checkinDriveUrl) attachEvidenceUpload(row);
+    if (checkinUploadsEnabled) attachEvidenceUpload(row);
     el(containerId).appendChild(row);
   }
 
   function evidenceFormLocked() {
-    return Boolean(checkinDriveUrl) && (evidenceUploadsInFlight > 0 || checkinSaving || okrDeleting);
+    return Boolean(checkinUploadsEnabled) && (evidenceUploadsInFlight > 0 || checkinSaving || okrDeleting);
   }
 
   function syncCheckinBusy() {
     const locked = evidenceFormLocked();
     el("save-checkin").disabled = checkinSaving || locked;
-    if (!checkinDriveUrl) return;
+    if (!checkinUploadsEnabled) return;
     el("checkin-form").setAttribute("aria-busy", String(evidenceUploadsInFlight > 0));
     el("cancel-checkin").disabled = locked;
     el("filter-year").disabled = planBusy || locked;
   }
 
-  function trashUnusedEvidence(savedLinks) {
-    if (!checkinDriveUrl) return;
+  function removeUnusedEvidence(savedLinks = []) {
     const unused = new Set(uploadedThisSession);
-    if (savedLinks) {
-      for (const url of originalUrls) unused.add(driveFileId(url));
-      for (const link of savedLinks) unused.delete(driveFileId(link.url));
-    }
-    trashDriveFiles(sb, checkinDriveUrl, [...unused]);
+    for (const link of savedLinks) unused.delete(docName(link.url, sb));
     uploadedThisSession.clear();
-    originalUrls = [];
+    void removeDocs(sb, [...unused]);
   }
 
   function attachEvidenceUpload(row) {
@@ -1018,7 +1014,7 @@ if (!session) {
     const controls = document.createElement("div");
     controls.className = "evidence-upload";
     controls.innerHTML = `<label for="${id}-file" hidden>ไฟล์ PDF</label>
-      <input id="${id}-file" type="file" accept="application/pdf,.pdf" hidden>
+      <input id="${id}-file" type="file" accept="application/pdf,.pdf" aria-describedby="${id}-status" hidden>
       <button type="button" class="ghost evidence-upload-button" aria-describedby="${id}-status">อัปโหลด PDF</button>
       <div id="${id}-status" class="hint evidence-upload-status" role="status"></div>`;
     row.appendChild(controls);
@@ -1063,25 +1059,19 @@ if (!session) {
       button.disabled = input.disabled = remove.disabled = true;
       url.readOnly = name.readOnly = true;
       status.classList.remove("err");
-      status.textContent = "กำลังอัปไฟล์…";
-      const retryMessage = "อัปโหลดไม่สำเร็จ กรุณาตรวจอินเทอร์เน็ตแล้วเลือกไฟล์อีกครั้ง";
+      button.textContent = status.textContent = "กำลังอัปไฟล์…";
       try {
-        const base64 = await readPdfBase64(file).catch(() => {
-          throw new Error("อ่านไฟล์ไม่สำเร็จ กรุณาเลือกไฟล์อีกครั้ง");
-        });
-        const result = await driveRequest(sb, checkinDriveUrl, {
-          action:"upload", purpose:"okr", year:kr.year, krCode:kr.code || "KR", label, title:label, base64
-        });
-        const fileId = driveFileId(result.url);
-        if (!fileId || fileId !== result.fileId) throw new Error(retryMessage);
-        uploadedThisSession.add(fileId);
+        const result = await uploadDoc(sb, "okr", file);
+        uploadedThisSession.add(result.name);
         url.value = result.url;
         status.innerHTML = `อัปแล้ว · <a href="${esc(result.url)}" target="_blank" rel="noopener noreferrer">เปิดไฟล์</a>`;
       } catch (error) {
         status.classList.add("err");
-        status.textContent = error.message === DRIVE_UPLOAD_ERROR ? retryMessage : error.message;
+        status.textContent = error.message === DOC_UPLOAD_ERROR
+          ? "อัปโหลดไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วเลือกไฟล์อีกครั้ง" : error.message;
       } finally {
         button.disabled = input.disabled = remove.disabled = false;
+        button.textContent = "อัปโหลด PDF";
         url.readOnly = name.readOnly = false;
         evidenceUploadsInFlight--;
         syncCheckinBusy();
@@ -1212,7 +1202,6 @@ if (!session) {
     editingCheckinKrId = kr.id;
     const checkin = checkinsByOkr.get(kr.id) || null;
     const evidence = evidenceByCheckin.get(checkin?.id) || [];
-    originalUrls = checkinDriveUrl ? evidence.map(link => link.url) : [];
     el("checkin-form-title").textContent = `บันทึกผลวัด ${kr.code || "KR"}`;
     el("checkin-year").textContent = `ปีที่วัด: ปีการศึกษา ${kr.year}`;
     el("c-passed").value = checkin?.population_passed ?? "";
@@ -1251,7 +1240,7 @@ if (!session) {
 
   function closeCheckinForm(savedLinks) {
     if (evidenceFormLocked()) return;
-    trashUnusedEvidence(savedLinks);
+    removeUnusedEvidence(savedLinks);
     checkinFormVersion++;
     editingCheckinKrId = null;
     currentSuggestion = null;
@@ -1345,7 +1334,7 @@ if (!session) {
   el("add-objective").addEventListener("click", () => openOkrForm());
   el("cancel-okr").addEventListener("click", closeOkrForm);
   el("cancel-checkin").addEventListener("click", () => closeCheckinForm());
-  if (checkinDriveUrl) el("checkin-form").addEventListener("keydown", event => {
+  if (checkinUploadsEnabled) el("checkin-form").addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
     event.preventDefault();
     closeCheckinForm();
@@ -1378,10 +1367,6 @@ if (!session) {
       : `ลบ “${label}” หรือไม่? KR ลูก ${children.length} ข้อ ผลวัด ${affectedCheckins} รายการ และการผูกโครงการ ${linkedProjects} รายการจะหายตาม`;
     if (!await window.crsAskConfirm({ title:"ลบ OKR", message:message + " · การลบกู้คืนไม่ได้", okLabel:"ลบ OKR", requireText:label, danger:true })) return;
     if (evidenceFormLocked()) return;
-    const fileIds = checkinDriveUrl ? affectedKrs.flatMap(kr => {
-      const checkin = checkinsByOkr.get(kr.id);
-      return (evidenceByCheckin.get(checkin?.id) || []).map(link => driveFileId(link.url));
-    }) : [];
     remove.disabled = true;
     okrDeleting = true;
     syncCheckinBusy();
@@ -1395,9 +1380,8 @@ if (!session) {
       okrDeleting = false;
       syncCheckinBusy();
     }
-    if (checkinDriveUrl) {
+    if (checkinUploadsEnabled) {
       if (affectedKrs.some(kr => kr.id === editingCheckinKrId)) closeCheckinForm();
-      trashDriveFiles(sb, checkinDriveUrl, fileIds);
     }
     toast("ลบ OKR แล้ว"); await loadData();
   });
@@ -1464,8 +1448,9 @@ if (!session) {
       checkinSaving = false;
       toast("บันทึกผลวัดแล้ว"); closeCheckinForm(links); await loadData();
       scrollToOkr(kr.id);
-    } catch (error) { toast("บันทึกผลวัดไม่สำเร็จ: " + error.message, true); }
-    finally {
+    } catch (error) {
+      toast("บันทึกผลวัดไม่สำเร็จ: " + error.message + " · กดบันทึกอีกครั้ง", true);
+    } finally {
       checkinSaving = false;
       syncCheckinBusy();
     }

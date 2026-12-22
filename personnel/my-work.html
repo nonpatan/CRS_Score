@@ -131,6 +131,7 @@
                   background:var(--amber-soft); color:var(--amber); font-size:13px; }
   .project-note.fail { background:var(--danger-soft); color:var(--danger); }
   .report-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; align-items:start; margin-top:9px; }
+  .report-entry input, .report-upload input[type="url"] { min-width:0; max-width:100%; }
   .report-entry button { width:auto; white-space:nowrap; }
   .report-upload { display:grid; justify-items:start; gap:8px; margin-top:9px; }
   .report-upload > * { min-width:0; max-width:100%; }
@@ -416,7 +417,7 @@
       <div class="field-note">ขาดเวร = มีเวรแต่ไม่มีเวลาเข้าเลย · ติดภารกิจ = วันเวรที่ลาหรือไปราชการ ไม่ถือเป็นความผิด — ยังขึ้นให้เห็นเพราะวันนั้นต้องมีคนไปแทน</div>
     </div>
   </div>
-    <div id="toast"></div>
+    <div id="toast" role="status" aria-live="polite"></div>
   </main>
 </div>
 
@@ -432,7 +433,7 @@ import { sb, requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess,
          loadMyProjects, projectApprovalBadge, loadMyTeachingGap, ackMakeupRejection,
          bangkokNow, toDateStr, computeDayStatus, timePeriodFor, fetchAllRows,
          summarizeCompetitionAwards } from "../supabase-client.js?v=20261222-2";
-import { pdfFileError, driveFileId, readPdfBase64, driveRequest, trashDriveFiles, driveUploadUrl, DRIVE_UPLOAD_ERROR } from "../shared/drive-upload.js?v=20261120-1";
+import { pdfFileError, docUploadEnabled, uploadDoc, removeDocs, wireDocLinks } from "../shared/doc-files.js?v=20261222-1";
 import { assignmentText as sarabanAssignmentText, dayBoundary, dueState as sarabanDueState, dueText as sarabanDueText,
   offsetDay, regLabel as sarabanRegLabel, thaiDate as sarabanThaiDate, valueOf as sarabanValue,
   viewHref as sarabanViewHref } from "../general-affairs/saraban-core.js?v=20261215-2";
@@ -473,8 +474,8 @@ if (session) {
     });
     let permitBusy = false;
     const reportBusy = new Set();
-    const reportUploadSetting = driveUploadUrl(getSetting);
-    let reportUploadUrl = "";
+    const reportUploadSetting = docUploadEnabled(getSetting);
+    let reportUploadsEnabled = false;
     let myDutyRows = [], swapState = null, swapRequests = [], swapActionBusy = false;
     let teachingGapReport = null, editingMakeupId = null, makeupBusy = false;
     let swapReturnRequestSeq = 0;
@@ -492,6 +493,7 @@ if (session) {
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => box.classList.remove("show"), 3500);
     };
+    wireDocLinks(sb, message => toast(message, true));
     function timeToSeconds(value) {
       const match = String(value || "").match(/^(\d{2}):(\d{2})(?::(\d{2}))?$/);
       if (!match) return null;
@@ -1547,9 +1549,9 @@ if (session) {
         const duties = await getStaffFieldDuties({ staffId: me.id });
         const reports = await getTrainingReports(duties.map(row => row.id));
         const reportByDuty = new Map(reports.map(row => [row.field_duty_id, row]));
-        reportUploadUrl = await reportUploadSetting;
-        if (reportUploadUrl) {
-          el("field-duty-sharing-note").textContent = "อัปไฟล์ PDF ได้เลย ระบบตั้งสิทธิ์ให้ฝ่ายบุคคลเปิดดูเอง · ถ้าวางลิงก์ ต้องตั้งแชร์ให้ฝ่ายบุคคลเปิดดูได้";
+        reportUploadsEnabled = await reportUploadSetting;
+        if (reportUploadsEnabled) {
+          el("field-duty-sharing-note").textContent = "อัปไฟล์ PDF ได้เลย ระบบเก็บให้และเปิดได้เฉพาะผู้มีสิทธิ์เห็นรายงานนี้";
         }
         box.innerHTML = duties.length ? duties.map(row => {
           const report = reportByDuty.get(row.id);
@@ -1562,16 +1564,16 @@ if (session) {
           const range = row.start_date === row.end_date ? start : `${start} – ${end}`;
           const reportUrl = validHttpUrl(report?.report_url);
           const statusId = `report-status-${row.id}`;
-          const linkAttrs = reportUploadUrl ? ` id="report-url-${row.id}" aria-describedby="${statusId}"` : "";
+          const linkAttrs = reportUploadsEnabled ? ` id="report-url-${row.id}" aria-describedby="${statusId}"` : "";
           const linkInput = `<input type="url" data-report-url value="${escapeHtml(reportUrl)}"${linkAttrs}
                 placeholder="https://drive.google.com/…" aria-label="ลิงก์รายงานสรุป ${escapeHtml(row.title)}">`;
-          const button = `<button type="button" class="primary" data-save-report>${report ? "บันทึกการแก้ไข" : reportUploadUrl ? "ส่งรายงาน" : "ส่งลิงก์รายงาน"}</button>`;
-          const uploadAttrs = reportUploadUrl
-            ? ` data-report-start="${escapeHtml(row.start_date)}" data-report-saved-url="${escapeHtml(reportUrl)}"` : "";
+          const button = `<button type="button" class="primary" data-save-report>${report ? "บันทึกการแก้ไข" : reportUploadsEnabled ? "ส่งรายงาน" : "ส่งลิงก์รายงาน"}</button>`;
+          const uploadAttrs = reportUploadsEnabled
+            ? ` data-report-saved-url="${escapeHtml(reportUrl)}"` : "";
           return `<div class="field-duty-row" data-field-duty="${row.id}" data-has-report="${report ? "1" : "0"}" data-report-pending="${report && reportUrl ? "false" : "true"}"${uploadAttrs}>
             <b>${escapeHtml(range)} · ${escapeHtml(row.kind)}</b>
             <div class="my-duty-meta">${escapeHtml(row.title)}</div>
-            ${reportUploadUrl ? `<div class="report-upload">
+            ${reportUploadsEnabled ? `<div class="report-upload">
               <div class="report-file">
                 <input type="file" class="sr-only" id="report-file-${row.id}" data-report-file
                   accept="application/pdf,.pdf" aria-describedby="report-file-info-${row.id} ${statusId}">
@@ -1583,21 +1585,22 @@ if (session) {
                 <summary>หรือวางลิงก์แทน</summary>
                 <label for="report-url-${row.id}">ลิงก์รายงาน</label>
                 ${linkInput}
+                <div class="field-note">ถ้าวางลิงก์ Google Drive ให้ตั้งสิทธิ์แชร์ให้ฝ่ายบุคคลเปิดดูได้</div>
               </details>
               ${button}
             </div>` : `<div class="report-entry">
               ${linkInput}
               ${button}
             </div>`}
-            <div class="report-status ${report ? "ok" : ""}" data-report-status${reportUploadUrl ? ` id="${statusId}" role="status"` : ""}>${
-              trainingReportStatus(reportUrl, reportUploadUrl ? "ยังไม่ได้ส่งรายงาน" : "ยังไม่ได้ส่งลิงก์รายงาน")
+            <div class="report-status ${report ? "ok" : ""}" data-report-status${reportUploadsEnabled ? ` id="${statusId}" role="status"` : ""}>${
+              trainingReportStatus(reportUrl, reportUploadsEnabled ? "ยังไม่ได้ส่งรายงาน" : "ยังไม่ได้ส่งลิงก์รายงาน")
             }</div>
           </div>`;
         }).join("") : '<div class="muted-empty">ยังไม่มีรายการออกปฏิบัติหน้าที่หรืออบรมของคุณ</div>';
       } catch {
         box.innerHTML = '<div class="banner warn">โหลดรายการออกปฏิบัติหน้าที่ไม่สำเร็จ กรุณาลองเปิดหน้าใหม่</div>';
       } finally {
-        reportFieldDutySection(Boolean(reportUploadUrl));
+        reportFieldDutySection(Boolean(reportUploadsEnabled));
       }
     }
 
@@ -1726,7 +1729,7 @@ if (session) {
       if (!fieldDutyId || reportBusy.has(fieldDutyId)) return;
       const input = row.querySelector("[data-report-url]");
       const status = row.querySelector("[data-report-status]");
-      const fileInput = reportUploadUrl ? row.querySelector("[data-report-file]") : null;
+      const fileInput = reportUploadsEnabled ? row.querySelector("[data-report-file]") : null;
       const file = fileInput?.files[0];
       const linkDetails = fileInput ? input.closest("details") : null;
       let reportUrl = validHttpUrl(input.value);
@@ -1756,8 +1759,7 @@ if (session) {
       }
 
       const removeFile = fileInput ? row.querySelector("[data-remove-report-file]") : null;
-      const oldUrl = row.dataset.reportSavedUrl;
-      let uploadedId = null;
+      let uploadedName = null;
       let uploading = Boolean(file);
       let focus = button;
       reportBusy.add(fieldDutyId);
@@ -1770,17 +1772,8 @@ if (session) {
       status.textContent = uploading ? "กำลังอัปไฟล์…" : "กำลังบันทึก…";
       try {
         if (file) {
-          const startDate = row.dataset.reportStart;
-          const year = academicYearOf(startDate, years);
-          if (year == null) throw new Error("ยังไม่มีปีการศึกษาสำหรับวันที่เริ่มรายการนี้ กรุณาวางลิงก์รายงานแทน");
-          const base64 = await readPdfBase64(file);
-          const result = await driveRequest(sb, reportUploadUrl, {
-            action:"upload", purpose:"training-report", year, staffName:me.full_name,
-            startDate, title:row.querySelector(".my-duty-meta").textContent, base64
-          });
-          const fileId = driveFileId(result.url);
-          if (!fileId || fileId !== result.fileId) throw new Error(DRIVE_UPLOAD_ERROR);
-          uploadedId = fileId;
+          const result = await uploadDoc(sb, "training-report", file);
+          uploadedName = result.name;
           reportUrl = result.url;
           uploading = false;
           button.textContent = status.textContent = "กำลังบันทึก…";
@@ -1792,7 +1785,7 @@ if (session) {
           row.dataset.hasReport = "1";
         }
       } catch (error) {
-        if (uploadedId) trashDriveFiles(sb, reportUploadUrl, [uploadedId]);
+        if (uploadedName) void removeDocs(sb, [uploadedName]);
         if (uploading) {
           status.textContent = error.message;
           focus = fileInput;
@@ -1820,7 +1813,6 @@ if (session) {
       input.value = reportUrl;
       if (fileInput) {
         row.dataset.reportSavedUrl = reportUrl;
-        if (oldUrl !== reportUrl) trashDriveFiles(sb, reportUploadUrl, [driveFileId(oldUrl)]);
         fileInput.value = "";
         showReportFile(row, fileInput);
         linkDetails.open = true;

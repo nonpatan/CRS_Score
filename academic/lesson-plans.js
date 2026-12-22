@@ -1,4 +1,4 @@
-export { pdfFileError, driveFileId, MAX_PDF_BYTES } from '../shared/drive-upload.js?v=20261120-1';
+export { pdfFileError, driveFileId, MAX_PDF_BYTES } from '../shared/doc-files.js?v=20261222-1';
 
 const escapeText = value => value.replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 
