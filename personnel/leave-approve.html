@@ -138,7 +138,7 @@ import {
   sb, requireAuth, signOut, myStaffId, fetchAllRows, getAcademicYears, getLeaveApprovalRoles,
   academicYearOf, leaveRequestNumber, leaveRequestDates, LEAVE_PORTIONS, LEAVE_HEAD_SKIPPED,
   createLeaveRequestStatsLoader, markLeaveNotices, groupLeaveDuties, summarizeSubstitutes,
-  leaveDutyTime, thaiShortDateText, leaveNoTimetableMessage, loadLeaveRequestDuties, listStaffPicker
+  leaveDutyTime, thaiShortDateText, evalThaiDateStr, leaveNoTimetableMessage, loadLeaveRequestDuties, listStaffPicker
 } from "../supabase-client.js?v=20261216-2";
 import {
   html, valueOf, userError, fieldError, makeToast, openFileTab, signaturePng, signaturePath, uploadAndSave
@@ -285,6 +285,7 @@ function makeCard(row) {
   const role = roleFor(row), noteId = "note-" + row.id;
   const tone = row.status === "อนุญาต" ? "ok" : row.status === "ไม่อนุญาต" ? "err"
     : tabOf(row) !== "history" || row.status === "ส่งกลับแก้" ? "wait" : "";
+  const cancelledDate = thaiShortDateText(evalThaiDateStr(row.cancelled_at));
   card.innerHTML = `
     <div class="row-head">
       <div><h3 id="title-${html(row.id)}">${html(row.staff_name)}</h3>
@@ -293,6 +294,7 @@ function makeCard(row) {
     </div>
     <p class="numbers"><strong>${html(leaveRequestNumber(row))}</strong> · ${html(row.leave_type)}<br>
       ${html(leaveRequestDates(row))} · ${LEAVE_PORTIONS[row.day_portion] || ""} · ${html(row.leave_days)} วัน</p>
+    ${row.status === "ยกเลิก" ? `<p class="text-block"><strong>ยกเลิก${cancelledDate ? `เมื่อ ${html(cancelledDate)}` : ""}</strong> · ${html(row.cancel_reason?.trim() || "ไม่ได้ระบุเหตุผล")}</p>` : ""}
     <p class="text-block"><strong>เหตุผล</strong> ${html(row.reason)}</p>
     ${row.contact ? `<p class="text-block"><strong>ติดต่อระหว่างลา</strong> ${html(row.contact)}</p>` : ""}
     ${row.head_skipped ? `<p class="hint">${LEAVE_HEAD_SKIPPED}</p>` : ""}
@@ -401,7 +403,7 @@ async function refreshQueue() {
   const revision = queueRevision;
   try {
     const fresh = valueOf(await fetchAllRows(() => sb.from("staff_leave_requests").select(
-      "id,staff_id,staff_name,staff_position,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,updated_at,return_note,head_skipped,head_at,head_note,stats_snapshot,director_note,leave_id,no_timetable_dates"
+      "id,staff_id,staff_name,staff_position,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,updated_at,return_note,head_skipped,head_at,head_note,stats_snapshot,director_note,leave_id,no_timetable_dates,cancelled_at,cancel_reason"
     ).order("submitted_at", { ascending:false }))) || [];
     const duties = await loadLeaveRequestDuties(fresh.map(row => row.id));
     const people = duties.length ? await listStaffPicker().catch(() => []) : [];

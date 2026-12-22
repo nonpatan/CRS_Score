@@ -89,6 +89,7 @@
   .leave-row .info { overflow-wrap:anywhere; }
   .leave-row .row-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   .leave-row button.small, .duty-row button.small { min-height:44px; }
+  .leave-row button[data-del] { min-width:44px; }
   #leave-success { background:var(--teal-soft); color:var(--teal); padding:16px; border:1px solid var(--teal); border-radius:12px; margin-bottom:16px; }
   #leave-success .success-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
   #leave-success a { min-height:44px; background:var(--teal); color:var(--white); padding:10px 14px; border-radius:8px; text-decoration:none; font-weight:600; }
@@ -163,7 +164,8 @@
   </div>
 
   <div class="card">
-    <div class="section">ใบลาที่บันทึกไว้</div>
+    <h2 id="leave-list-title" class="section" tabindex="-1">ใบลาที่บันทึกไว้</h2>
+    <p id="leave-delete-note" class="field-note" hidden>คีย์ผิด ให้แจ้งผู้ดูแลระบบเป็นคนลบ</p>
     <div class="month-nav" aria-label="เดือนของรายการ">
       <button type="button" id="month-prev" aria-label="เดือนก่อน">‹</button>
       <div id="month-title" aria-live="polite"></div>
@@ -175,16 +177,16 @@
     <div id="count" class="field-note">—</div>
     <div id="list"></div>
   </div>
-    <div id="toast"></div>
+    <div id="toast" role="status"></div>
   </main>
 </div>
 
 <script type="module">
-import { sb, requireAuth, signOut, checkDepartment, getLeaveTypes,
+import { sb, requireAuth, signOut, checkDepartment, getProfile, getLeaveTypes,
          applyPersonnelMenuAccess, personnelAccessDeniedHtml,
          loadLeaveContext, countLeaveDaysByType,
          getWorkYears, academicYearOf, academicYearRange, getLeaveQuotas,
-         bangkokNow, toDateStr } from "../supabase-client.js?v=20261216-2";
+         bangkokNow, toDateStr, leaveRequestNumber, leaveRequestDates } from "../supabase-client.js?v=20261216-2";
 
 const session = await requireAuth();
 if (session) {
@@ -209,9 +211,12 @@ if (session) {
     box.innerHTML = personnelAccessDeniedHtml();
     document.querySelector("main").appendChild(box);
   } else {
+  const canDelete = (await getProfile(session.user.id))?.role === "admin";
+  el("leave-delete-note").hidden = canDelete;
   let staffList = [], leaves = [], years = [];
   let leaveCtxCache = null;   // { year, from, to, ctx }
   let justSavedId = null;
+  let deletingId = null;
 
   if (!canEdit) {
     el("gate").style.display = "";
@@ -333,6 +338,8 @@ if (session) {
       el("month-next").addEventListener("click", () => { listMonth = shiftMonth(listMonth, 1); render(); });
     }
 
+  const nameOf = id => staffList.find(row => row.id === id)?.full_name || "(ไม่พบชื่อ)";
+
   async function loadAll() {
     // จำค่าที่ผู้ใช้เลือกไว้ก่อนสร้าง option ใหม่ เพื่อให้ลงใบลารายการถัดไปได้ต่อเนื่อง
     const selectedStaff = el("f-staff").value;
@@ -449,7 +456,6 @@ if (session) {
     syncDateUi();
     const savedId = justSavedId;
     const saved = savedId ? leaves.find(row => row.id === savedId) : null;
-    const nameOf = id => (staffList.find(row => row.id === id) || {}).full_name || "(ไม่พบชื่อ)";
     if (saved) {
       listMonth = saved.start_date.slice(0, 7);
       el("leave-success").hidden = false;
@@ -477,7 +483,7 @@ if (session) {
         <div class="info"><div class="who">${esc(nameOf(l.staff_id))} ${chip}</div>
           <div class="meta">${esc(range)}</div>${l.reason ? `<div class="meta">${esc(l.reason)}</div>` : ""}</div>
         <div class="row-actions">${l.start_date >= today ? `<a class="coverage-link" href="coverage.html?date=${encodeURIComponent(l.start_date)}">จัดคนแทน →</a>` : ""}
-          ${canEdit ? `<button class="danger small" data-del="${esc(l.id)}">ลบ</button>` : ""}</div>
+          ${canDelete ? `<button type="button" class="danger small" data-del="${esc(l.id)}"${deletingId === l.id ? " disabled" : ""}>ลบ</button>` : ""}</div>
       </div>`;
     }).join("") : `<div class="muted-empty">${q ? "ไม่พบใบลาที่ตรงกับคำค้น" : "ยังไม่มีใบลาในเดือนนี้"}</div>`;
     justSavedId = null;
@@ -532,19 +538,57 @@ if (session) {
 
   el("list").addEventListener("click", async ev => {
     const btn = ev.target.closest("[data-del]");
-    if (!btn) return;
-    if (!await window.crsAskConfirm({
-      title: "ลบใบลา",
-      message: "การลบกู้คืนไม่ได้",
-      okLabel: "ลบใบลา"
-    })) return;
-    const { error } = await sb.from("staff_leaves").delete().eq("id", btn.dataset.del);
-    // ตามกติกาสิทธิ์: ลบได้เฉพาะ admin — ฝ่ายบุคคลจะโดน RLS ปฏิเสธ จึงต้องบอกให้ชัด
-    if (error) return toast("ลบไม่สำเร็จ (การลบสงวนไว้ที่ผู้ดูแลระบบ): " + error.message, true);
-    toast("ลบใบลาแล้ว");
-    leaveCtxCache = null;
-    await loadAll();
-    await updateQuotaHint();
+    if (!canDelete || !btn || deletingId) return;
+    const id = btn.dataset.del;
+    const leave = leaves.find(row => row.id === id);
+    if (!leave) return;
+    const name = nameOf(leave.staff_id);
+    const label = `ลบใบ${leave.leave_type}ของ ${name}`;
+    deletingId = id;
+    btn.disabled = true;
+    try {
+      const [coverage, requests] = await Promise.all([
+        sb.from("coverage_assignments").select("id", { count:"exact", head:true }).eq("leave_id", id),
+        sb.from("staff_leave_requests").select("id,req_no,req_year").eq("leave_id", id)
+      ]).catch(() => []);
+      if (coverage?.error || coverage?.count == null || requests?.error || !requests?.data) {
+        return toast("ตรวจข้อมูลที่ผูกกับใบลาไม่สำเร็จ ยังไม่ได้ลบ กรุณาลองใหม่", true);
+      }
+
+      const message = [`${label} ${leaveRequestDates(leave)}`];
+      if (coverage.count > 0) {
+        message.push(`รายการจัดคนแทน ${coverage.count} รายการยังอยู่ แต่จะไม่ผูกกับใบลานี้อีก`);
+      }
+      for (const request of requests.data) {
+        message.push(`ใบลาออนไลน์ ${leaveRequestNumber(request)} จะยังขึ้นว่า "อนุญาต" แต่วันลาจะไม่ถูกนับ`);
+      }
+      message.push("วันลาช่วงนี้จะไม่ถูกนับอีก และการลบกู้คืนไม่ได้");
+      if (!await window.crsAskConfirm({
+        title: "ลบใบลา",
+        message: message.join("\n"),
+        okLabel: "ลบใบลา",
+        requireText: coverage.count > 0 || requests.data.length ? name : null
+      })) return;
+
+      const { data, error } = await sb.from("staff_leaves").delete().eq("id", id).select("id")
+        .then(undefined, error => ({ error }));
+      if (error) return toast("ลบใบลาไม่สำเร็จ กรุณาลองใหม่", true);
+      // ฐานอาจกรองแถวออกจากคำสั่งลบโดยไม่คืน error จึงต้องตรวจแถวที่ลบด้วย
+      if (data?.length !== 1) {
+        toast("ไม่ได้ลบ: ใบนี้ถูกลบไปแล้ว หรือบัญชีนี้ไม่มีสิทธิ์ลบ", true);
+        await loadAll();
+        return;
+      }
+      toast(`${label} แล้ว`);
+      leaveCtxCache = null;
+      await loadAll();
+      el("leave-list-title").focus({ preventScroll:true });
+      await updateQuotaHint();
+    } finally {
+      deletingId = null;
+      const currentButton = btn.isConnected ? btn : el("list").querySelector(`[data-del="${CSS.escape(id)}"]`);
+      if (currentButton) currentButton.disabled = false;
+    }
   });
 
   bindChoiceUi("f-type", "type-buttons");

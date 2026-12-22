@@ -497,6 +497,7 @@ function renderList() {
       [row.director_at, `ผอ. ${row.status}`], [row.cancelled_at, "ยกเลิก"]
     ].filter(([date]) => date).sort(([a], [b]) => Date.parse(a) - Date.parse(b))
       .map(([date, label]) => `${label} ${thaiShortDateText(evalThaiDateStr(date))}`).join(" → ");
+    const cancelledDate = thaiShortDateText(evalThaiDateStr(row.cancelled_at));
     const warning = leaveNoTimetableMessage(row.no_timetable_dates);
     return `<article class="leave-row${row.id === highlight ? " highlight" : ""}" id="leave-${html(row.id)}" tabindex="-1"
       aria-labelledby="label-${html(row.id)}">
@@ -504,6 +505,7 @@ function renderList() {
         <span class="chip ${tone}">${html(row.status)}</span></div>
       <p class="date-line">${html(leaveRequestDates(row))} · ${LEAVE_PORTIONS[row.day_portion] || ""} · ${html(row.leave_days)} วัน</p>
       <p class="hint">${html(timeline)}</p>
+      ${row.status === "ยกเลิก" ? `<p><strong>ยกเลิก${cancelledDate ? `เมื่อ ${html(cancelledDate)}` : ""}</strong> · ${html(row.cancel_reason?.trim() || "ไม่ได้ระบุเหตุผล")}</p>` : ""}
       ${row.status === "ส่งกลับแก้" ? `<p class="warn"><strong>สิ่งที่ต้องแก้</strong> ${html(row.return_note)}</p>` : ""}
       ${warning ? `<p class="warn">${html(warning)}</p>` : ""}
       ${people.length ? `<div class="sub-people"><strong>คนแทน</strong>${people.map(person => `<details>
@@ -562,7 +564,7 @@ function setEditing(row) {
 async function loadRows() {
   const version = ++refreshVersion;
   const fresh = valueOf(await fetchAllRows(() => sb.from("staff_leave_requests").select(
-    "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,head_skipped,director_at,cancelled_at,no_timetable_dates,needs_substitute"
+    "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,head_skipped,director_at,cancelled_at,cancel_reason,no_timetable_dates,needs_substitute"
   ).eq("staff_id", staffId).order("submitted_at", { ascending:false }))) || [];
   const duties = await loadLeaveRequestDuties(fresh.map(row => row.id));
   const people = duties.length ? await getPicker().catch(() => []) : [];
@@ -956,6 +958,7 @@ list.addEventListener("click", async event => {
     closeReplacement();
     row.status = "ยกเลิก";
     row.cancelled_at = new Date().toISOString();
+    row.cancel_reason = confirmed.reason || null;
     if (editing?.id === row.id) setEditing(null);
     renderList();
     focusRow(row.id);
