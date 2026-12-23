@@ -6729,6 +6729,34 @@ export function groupLeaveDuties(items) {
   return [...days].map(([date, items]) => ({ date, items }));
 }
 
+export function mergeLeaveDutyParts(items) {
+  const fields = ["substitute_staff_id", "sub_status", "responded_at", "decline_note", "worksheet_note", "coverage_skipped"];
+  return groupLeaveDuties(items).flatMap(({ items: day }) => {
+    const lastByBlock = new Map();
+    const merged = [];
+    for (const item of day) {
+      // กล่องคนแทนไม่มี item_key และส่งมาเฉพาะงานของคนแทนในใบเดียว
+      const block = item.item_key ? /^(slot:[^:]+):\d+$/.exec(item.item_key) : null;
+      if (item.kind !== "คาบสอน" || (item.item_key && !block)) {
+        merged.push({ ...item });
+        continue;
+      }
+      const key = JSON.stringify([item.request_id, block ? [block[1]] : [item.title, item.rooms]]);
+      const previous = lastByBlock.get(key);
+      if (item.start_time && previous?.end_time === item.start_time
+          && fields.every(field => previous[field] === item[field])) {
+        previous.end_time = item.end_time;
+        previous.periods = Number(previous.periods) + Number(item.periods);
+      } else {
+        const copy = { ...item };
+        merged.push(copy);
+        lastByBlock.set(key, copy);
+      }
+    }
+    return merged;
+  });
+}
+
 export function leaveDutyTime(item) {
   const start = item.start_time?.slice(0, 5), end = item.end_time?.slice(0, 5);
   return start ? (end ? `${start}–${end}` : start) : "ไม่ระบุเวลา";
