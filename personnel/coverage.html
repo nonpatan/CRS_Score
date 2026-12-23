@@ -264,13 +264,13 @@
 
 <script type="module">
 import {
-  sb, fetchAllRows, requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, personnelAccessDeniedHtml,
+  sb, fetchAllRows, fetchAllRowsByIds, requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, personnelAccessDeniedHtml,
   loadCoverageDay, summarizeCoverageItem, coveragePeriodsCheck,
   buildCoverageRow, createCoverageAssignment, updateCoverageAssignment,
   deleteCoverageAssignment, saveDutyRosterEntry, removeDutyRosterEntry,
   COVERAGE_DUTY_NOTE, isCoverageDutyRow, bangkokNow, toDateStr
-} from "../supabase-client.js?v=20261223-1";
-import { loadTimetableForDate, staffDaySchedule, subjectPeriodsFromSchedule, busyStaffIds } from "../academic/timetable-fet.js?v=20261102-3";
+} from "../supabase-client.js?v=20261224-1";
+import { loadTimetableForDate, staffDaySchedule, subjectPeriodsFromSchedule, coverageTeachingSchedule, busyStaffIds } from "../academic/timetable-fet.js?v=20261224-1";
 
 const session = await requireAuth();
 if (session) {
@@ -371,35 +371,73 @@ if (session) {
     };
 
     // เพิ่มข้อเสนอจากตารางให้ข้อมูลวันที่โหลดมาแล้วเท่านั้น ไม่แตะข้อมูลที่บันทึกในฐาน
-    const applyTimetable = (dateStr, details, swaps = []) => {
+    async function loadCoverageMembers(details) {
+      const ids = [...new Set((details.timetable_lessons || []).filter(lesson =>
+        (Array.isArray(lesson.subjects) ? lesson.subjects[0] : lesson.subjects)?.subject_type === 'บูรณาการ')
+        .map(lesson => lesson.subject_id))];
+      const result = new Map();
+      if (!ids.length) return result;
+      const { data, error } = await fetchAllRowsByIds(parentIds => sb.from('integration_members')
+        .select('id,integrated_subject_id,member:member_subject_id(id,code,name,owner_id)')
+        .in('integrated_subject_id', parentIds), ids);
+      if (error) throw error;
+      for (const { integrated_subject_id, member } of data || []) {
+        if (!member) continue;
+        if (!result.has(integrated_subject_id)) result.set(integrated_subject_id, []);
+        result.get(integrated_subject_id).push(member);
+      }
+      return result;
+    }
+
+    const applyTimetable = (dateStr, details, swaps = [], membersByParent = new Map()) => {
       const weekday = (new Date(dateStr + 'T12:00:00Z').getUTCDay() + 6) % 7 + 1;
       const proposals = day.absentees.map(entry => {
         const portion = entry.leave?.day_portion || 'full';
         const schedule = staffDaySchedule(details, weekday, entry.staff.id, { portion, dateStr, swaps });
-        return { entry, schedule, bySubject:subjectPeriodsFromSchedule(schedule) };
+        const { slots, zeroSubjects, unlinkedLessons } = coverageTeachingSchedule(schedule, membersByParent, entry.staff.user_id, day.staffById);
+        return { entry, slots, zeroSubjects, unlinkedLessons, bySubject:subjectPeriodsFromSchedule(slots) };
       });
       timetableDetails = details;
       timetableWeekday = weekday;
       timetableDate = dateStr;
       timetableSwaps = swaps;
-      for (const { entry, schedule, bySubject } of proposals) {
-        entry.unlinkedLessons = schedule.filter(slot => slot.isTeaching && !slot.subjectId);
-        for (const [subjectId, info] of bySubject) {
+      for (const { entry, slots, zeroSubjects, unlinkedLessons, bySubject } of proposals) {
+        entry.unlinkedLessons = unlinkedLessons;
+        for (const subjectId of new Set([...bySubject.keys(), ...zeroSubjects.keys()])) {
+          const info = bySubject.get(subjectId);
           let item = entry.items.find(row => row.kind === 'วิชา' && row.refId === subjectId);
+          const slot = slots.find(row => row.subjectId === subjectId) || zeroSubjects.get(subjectId);
           if (!item) {
-            const slot = schedule.find(row => row.subjectId === subjectId);
             item = { kind:'วิชา', key:'วิชา:' + subjectId, refId:subjectId,
-              label:slot.title, sub:'ตามตาราง (ไม่ใช่วิชาของครูคนนี้ในระบบ)' };
+              label:slot.title, sub:slot.integratedSubject ? "" : 'ตามตาราง (ไม่ใช่วิชาของครูคนนี้ในระบบ)' };
             entry.items.push(item);
           }
-          item.suggestedPeriods = info.periods;
-          item.scheduleSlots = info.slots;
-          item.swapNote = info.slots.filter(slot=>slot.swappedWith).map(slot=>
+          item.suggestedPeriods = info?.periods ?? null;
+          item.scheduleSlots = info?.slots || [];
+          item.swapNote = item.scheduleSlots.filter(slot=>slot.swappedWith).map(slot=>
             'ได้มาจากการสลับกับ ' + (day.staffById.get(slot.swappedWith)?.full_name||'ครูอีกคน')).join(' · ');
-          if (item.orphan) { item.label = schedule.find(row => row.subjectId === subjectId).title; item.orphan = false; }
+          if (slot.integratedSubject) item.integratedParent = slot.integratedSubject;
+          if (item.orphan) { item.label = slot.title; item.orphan = false; }
         }
       }
     };
+
+    function markLegacyIntegratedSubjects(subjects) {
+      const parents = new Map(subjects.filter(subject => subject.subject_type === 'บูรณาการ')
+        .map(subject => [subject.id, subject]));
+      for (const entry of day.absentees) {
+        entry.items = entry.items.filter(item => {
+          const parent = item.kind === 'วิชา' && parents.get(item.refId);
+          if (!parent) return true;
+          if (!(day.byKey.get(item.key) || []).length) return false;
+          item.label = [parent.code, parent.name].filter(Boolean).join(' · ');
+          item.sub = "";
+          item.suggestedPeriods = null;
+          item.legacyIntegrated = true;
+          return true;
+        });
+      }
+    }
 
     const renderSwapStrip = (dateStr, details, swaps) => {
       const box=el('timetable-swap-strip');box.hidden=!swaps.length;
@@ -429,6 +467,7 @@ if (session) {
     // พับเฉพาะคนที่ครบตอนโหลดวันนั้น ไม่แย่งมือเมื่อเพิ่งจัดครบระหว่างใช้งาน
     let collapsed = new Set();
     let loadedCoverageDate = null;
+    let coverageLoadVersion = 0;
     function syncCoverageUi(date) {
       if (loadedCoverageDate !== date) {
         collapsed = new Set(day.absentees.filter(entry => entry.items.length && entry.items.every(item =>
@@ -517,8 +556,9 @@ if (session) {
           ? "<div class='unlinked-lessons'><strong>คาบอื่นวันนี้ที่ไม่มีครู</strong><ul>" +
             entry.unlinkedLessons.map(slot => "<li>" + esc(slot.title) + " · " +
               esc(slot.startTime) + "–" + esc(slot.endTime) + " · " +
-              esc(slot.rooms.join(', ')) + "</li>").join('') + "</ul>" +
-            "<div class='field-note'>วิชาเหล่านี้ยังไม่อยู่ในทะเบียนรายวิชา จึงบันทึกคนแทนในระบบไม่ได้ · จัดคนเข้าห้องตามปกติ</div></div>" : "";
+              esc(slot.rooms.join(', ')) + (slot.integratedSubject ? " · ไม่มีวิชาย่อยที่เสนอสำหรับคาบนี้" : "") +
+              "</li>").join('') + "</ul>" +
+            "<div class='field-note'>คาบเหล่านี้ยังผูกกับวิชาที่ใช้เช็คชื่อไม่ได้ จึงบันทึกคนแทนในระบบไม่ได้ · จัดคนเข้าห้องตามปกติ</div></div>" : "";
         const chip = SOURCE_CHIP[entry.source] || "kind";
         const coveredCount = entry.items.reduce((count, item) =>
           count + (summarizeCoverageItem(item, day.byKey.get(item.key) || []).complete ? 1 : 0), 0);
@@ -575,7 +615,7 @@ if (session) {
                     "<label><input type='radio' class='arrangement' name='arrangement-" +
                     esc(rowId || item.key) + "' value='" + value + "'" +
                     (arrangement === value ? " checked" : "") + ">" + value + "</label>").join("") +
-                  "<div class='periods-row'><label>คาบ " +
+                  "<div class='periods-row'><label>คาบเช็คชื่อ " +
                     "<input type='number' class='periods' data-id='" + esc(rowId) +
                     "' min='0.5' max='12' step='0.5' value='" +
                     (periods == null ? "" : esc(periods)) + "'></label></div>" +
@@ -610,7 +650,7 @@ if (session) {
               return "<div class='item" + (summary.complete ? " covered" : "") + "' data-item-key='" + esc(item.key) + "'>" +
                 "<div class='item-head'><span class='item-label'>" + esc(item.label) + "</span>" +
                 (item.scheduleSlots?.length
-                  ? "<span class='item-sub'>ตามตาราง: " + (item.scheduleSlots.some(slot=>slot.customAttendancePeriods)
+                  ? "<span class='item-sub'>ตามตาราง: " + (item.suggestedPeriods == null ? "" : item.scheduleSlots.some(slot=>slot.customAttendancePeriods)
                     ? esc(item.scheduleSlots.map(slot=>slot.slotPeriods).reduce((sum,n)=>sum+n,0)) + " คาบ · นับเช็คชื่อ " + esc(item.suggestedPeriods) + " คาบ · "
                     : esc(item.suggestedPeriods) + " คาบ · ") +
                     esc(item.scheduleSlots.map(slot => slot.startTime + '–' + slot.endTime + ' · ' + slot.rooms.join(', ')).join('; ')) + "</span>"
@@ -621,9 +661,12 @@ if (session) {
                 (item.sub && item.kind !== "เวร" ? "<span class='item-sub'>" + esc(item.sub) + "</span>" : "") +
                 (item.integratedParent ? "<span class='item-sub'>ในบูรณาการ · " +
                   esc([item.integratedParent.code, item.integratedParent.name].filter(Boolean).join(" · ")) +
+                  (item.scheduleSlots || []).filter(slot => slot.integratedSubject && slot.periods == null)
+                    .map(slot => esc(` · ก้อนนี้เช็ค ${slot.integratedPeriods} คาบ · ตารางยังไม่ได้แบ่งวิชาย่อย`)).join("") +
                   "</span>" : "") + "</div>" +
+                (item.legacyIntegrated ? "<p class='field-note'>บันทึกไว้ที่วิชาบูรณาการ คนแทนเช็คชื่อไม่ได้ จัดที่วิชาย่อยแทน</p>" : "") +
                 savedRows.map(row => renderSubjectRow(row)).join("") +
-                (!savedRows.length || draftRows.has(item.key) ? renderSubjectRow(null) :
+                (item.legacyIntegrated ? "" : !savedRows.length || draftRows.has(item.key) ? renderSubjectRow(null) :
                   "<button type='button' class='ghost small add-subject' data-key='" +
                     esc(item.key) + "'>+ เพิ่มคนแทน</button>") + "</div>";
             }
@@ -979,13 +1022,17 @@ if (session) {
     async function reload() {
       const date = el("f-date").value;
       if (!date) return;
+      const version = ++coverageLoadVersion;
+      const isCurrent = () => version === coverageLoadVersion;
       try {
         // ส่งคนที่เพิ่งกดเพิ่มแบบเหตุสุดวิสัยเข้าไปด้วย เพื่อให้ได้ของค้าง 3 อย่างของเขามาครบ
         // เหมือนคนที่มีใบลา — ไม่งั้นจะเห็นชื่อแต่ไม่มีอะไรให้จัดคนแทน
-        day = await loadCoverageDay(date, {
+        const loaded = await loadCoverageDay(date, {
           extraAbsentIds: [...pendingUrgent],
           term: termForLoad()
         });
+        if (!isCurrent()) return;
+        day = loaded;
         applySuggestedTerm(day.term);
         timetableDetails = null;
         timetableWeekday = null;
@@ -996,15 +1043,22 @@ if (session) {
           if (timetableDayCache?.date !== date) {
             const result = await loadTimetableForDate({ sb, fetchAllRows,
               storage:(() => { try { return localStorage; } catch { return null; } })(), dateStr:date });
-            timetableDayCache = { date, result };
+            if (!isCurrent()) return;
+            const members = result.timetable ? await loadCoverageMembers(result.details) : new Map();
+            if (!isCurrent()) return;
+            timetableDayCache = { date, result, members };
           }
-          const result = timetableDayCache.result;
+          const { result, members } = timetableDayCache;
           if (result.timetable) {
-            applyTimetable(date, result.details, result.swaps || []);
+            applyTimetable(date, result.details, result.swaps || [], members);
+            markLegacyIntegratedSubjects((result.details.timetable_lessons || []).flatMap(lesson =>
+              (Array.isArray(lesson.subjects) ? lesson.subjects : [lesson.subjects]).filter(Boolean)
+                .map(subject => ({ ...subject, id:lesson.subject_id }))));
             renderSwapStrip(date, result.details, result.swaps || []);
             el('timetable-note').textContent = 'เสนอวิชาและคาบตามตารางสอน · ครึ่งเช้า = คาบที่เริ่มก่อน 12:00 · คนจัดยังต้องกดบันทึกเอง';
           } else el('timetable-note').textContent = 'ไม่มีตารางสอนที่ใช้วันนี้ · แสดงทุกวิชาของครู';
         } catch (error) {
+          if (!isCurrent()) return;
           timetableDayCache = null;
           timetableDetails = null;
           timetableWeekday = null;
@@ -1012,9 +1066,23 @@ if (session) {
           el('timetable-note').textContent = 'โหลดตารางสอนไม่สำเร็จ · แสดงทุกวิชาของครู';
         }
       } catch (e) {
+        if (!isCurrent()) return;
         el("list").innerHTML = "<div class='muted-empty'>โหลดข้อมูลไม่สำเร็จ</div>";
         toast(e.message || String(e), true);
         return;
+      }
+
+      const assignedIds = [...new Set(day.assignments.filter(row => row.kind === 'วิชา' && row.subject_id).map(row => row.subject_id))];
+      if (assignedIds.length) {
+        try {
+          const { data, error } = await fetchAllRowsByIds(ids => sb.from('subjects').select('id,code,name,subject_type').in('id', ids), assignedIds);
+          if (!isCurrent()) return;
+          if (error) throw error;
+          markLegacyIntegratedSubjects(data || []);
+        } catch {
+          if (!isCurrent()) return;
+          toast("ตรวจวิชาบูรณาการของรายการเดิมไม่สำเร็จ", true);
+        }
       }
 
       const covered = day.assignments.length;

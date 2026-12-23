@@ -6729,8 +6729,59 @@ export function groupLeaveDuties(items) {
   return [...days].map(([date, items]) => ({ date, items }));
 }
 
+export function defaultLeaveChecks(people, check) {
+  const { total, subjects } = check;
+  const result = Object.fromEntries(people.map(({ staff_id }) => [
+    staff_id, Object.fromEntries(subjects.map(({ subject_id }) => [subject_id, 0]))
+  ]));
+  if (!people.length || subjects.some(subject => subject.periods == null)) return result;
+  const unitsPerPeriod = Number.isInteger(Number(total)) && total >= people.length ? 1 : 2;
+  const units = Math.round(total * unitsPerPeriod);
+  const slots = people.reduce((sum, person) => sum + person.slots, 0);
+  const quotas = people.map((person, index) => {
+    const share = units * person.slots;
+    return { index, units: Math.floor(share / slots), remainder: share % slots };
+  });
+  const byRemainder = [...quotas].sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  const left = units - quotas.reduce((sum, quota) => sum + quota.units, 0);
+  for (const quota of byRemainder.slice(0, left)) quota.units++;
+  for (const quota of quotas.filter(quota => quota.units === 0)) {
+    const donor = quotas.reduce((largest, next) => next.units > largest.units ? next : largest);
+    if (donor.units <= 1) break;
+    donor.units--;
+    quota.units++;
+  }
+  const remaining = subjects.map(subject => Number(subject.periods));
+  for (const [index, person] of people.entries()) {
+    let periods = quotas[index].units / unitsPerPeriod;
+    for (const [subjectIndex, { subject_id }] of subjects.entries()) {
+      const n = Math.min(periods, remaining[subjectIndex]);
+      result[person.staff_id][subject_id] = n;
+      periods -= n;
+      remaining[subjectIndex] -= n;
+    }
+  }
+  return result;
+}
+
+export function leaveCheckText(checkPeriods, dutyName) {
+  if (checkPeriods == null) return "";
+  if (!checkPeriods.length) return "ช่วงนี้ไม่ต้องเช็คชื่อ";
+  return "เช็คชื่อ " + checkPeriods.map(({ name, periods }) =>
+    (checkPeriods.length === 1 && (dutyName == null || dutyName === name) ? "" : name + " ") +
+    Number(periods) + " คาบ").join(" · ");
+}
+
 export function mergeLeaveDutyParts(items) {
   const fields = ["substitute_staff_id", "sub_status", "responded_at", "decline_note", "worksheet_note", "coverage_skipped"];
+  const mergeChecks = (first, second) => {
+    const bySubject = new Map();
+    for (const row of [...(first || []), ...(second || [])]) {
+      const previous = bySubject.get(row.subject_id);
+      bySubject.set(row.subject_id, { ...row, periods: (previous?.periods || 0) + Number(row.periods) });
+    }
+    return [...bySubject.values()];
+  };
   return groupLeaveDuties(items).flatMap(({ items: day }) => {
     const lastByBlock = new Map();
     const merged = [];
@@ -6747,6 +6798,9 @@ export function mergeLeaveDutyParts(items) {
           && fields.every(field => previous[field] === item[field])) {
         previous.end_time = item.end_time;
         previous.periods = Number(previous.periods) + Number(item.periods);
+        if (previous.check_periods != null || item.check_periods != null) {
+          previous.check_periods = mergeChecks(previous.check_periods, item.check_periods);
+        }
       } else {
         const copy = { ...item };
         merged.push(copy);
@@ -6765,7 +6819,7 @@ export function leaveDutyTime(item) {
 export function leaveDutyLabel(item) {
   return [
     item.kind, item.title, item.rooms !== item.title ? item.rooms : null, leaveDutyTime(item),
-    item.kind === "คาบสอน" && item.periods != null ? `${Number(item.periods)} คาบ` : null
+    item.kind === "คาบสอน" && item.check_periods == null && item.periods != null ? `${Number(item.periods)} คาบ` : null
   ].filter(Boolean).join(" · ");
 }
 
@@ -6819,7 +6873,7 @@ export function summarizeSubstitutes(duties) {
 export async function loadLeaveRequestDuties(ids) {
   if (!ids.length) return [];
   return leaveData(await fetchAllRowsByIds(requestIds => sb.from("staff_leave_request_duties")
-    .select("id,request_id,duty_date,item_key,kind,title,rooms,start_time,end_time,periods,subject_id,substitute_staff_id,sub_status,responded_at,decline_note,worksheet_note,coverage_skipped")
+    .select("id,request_id,duty_date,item_key,kind,title,rooms,start_time,end_time,periods,subject_id,substitute_staff_id,sub_status,responded_at,decline_note,worksheet_note,coverage_skipped,check_periods")
     .in("request_id", requestIds), ids)) || [];
 }
 

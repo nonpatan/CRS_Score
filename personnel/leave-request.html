@@ -79,7 +79,16 @@ button:disabled { opacity:.55; cursor:wait; }
 .duty-split details { margin-top:8px; }
 .duty-split > .actions { margin-top:8px; }
 .duty-toggle { margin-top:8px; }
-.error-summary, .duty-line select, #replace-title { scroll-margin-top:100px; scroll-margin-bottom:90px; }
+.duty-checks:not(:empty) { border-top:1px solid var(--line); margin-top:12px; padding-top:8px; overflow-wrap:anywhere; }
+.duty-check-person { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:8px 16px; min-width:0; margin-block:8px; }
+.duty-check-person legend { max-width:100%; }
+.duty-check-field { min-width:0; }
+.duty-check-field .period-stepper { display:grid; grid-template-columns:44px minmax(0,72px) 44px; gap:8px; font-variant-numeric:tabular-nums; }
+.duty-check-field button { min-height:44px; border:1px solid var(--line); border-radius:8px; color:var(--teal); background:var(--white); font:inherit; cursor:pointer; }
+.duty-check-field input { text-align:center; }
+.duty-check-field input[aria-invalid="true"] { border-color:var(--danger); }
+.check-count { font-variant-numeric:tabular-nums; }
+.error-summary, .duty-line select, .duty-check-field input, #replace-title { scroll-margin-top:100px; scroll-margin-bottom:90px; }
 @media (min-width:768px) {
   .duty-period { display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); gap:0 12px; align-items:center; }
   .duty-period > :not(label):not(select) { grid-column:2; }
@@ -219,10 +228,10 @@ import {
   createLeaveRequestStatsLoader, leaveRequestNumber, leaveRequestDates, leaveOverlaps,
   LEAVE_PORTIONS, LEAVE_OPEN_STATUSES, markLeaveNotices, listStaffPicker, loadLeaveRequestDuties,
   groupLeaveDuties, leaveDutyLabel, leaveDutyTime, leaveNoTimetableMessage, mergeLeaveDutyParts,
-  summarizeSubstitutes, substituteOptionsFor
-} from "../supabase-client.js?v=20261223-1";
+  summarizeSubstitutes, substituteOptionsFor, defaultLeaveChecks, leaveCheckText
+} from "../supabase-client.js?v=20261224-1";
 import { html, valueOf, userError, fieldError, makeToast, uploadAndSave } from "../general-affairs/saraban-core.js?v=20261215-2";
-import { busyStaffIds, loadTimetableForDate } from "../academic/timetable-fet.js?v=20261102-3";
+import { busyStaffIds, loadTimetableForDate } from "../academic/timetable-fet.js?v=20261224-1";
 
 const el = id => document.getElementById(id);
 el("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
@@ -237,6 +246,7 @@ let session, staffId, types = [], rows = [], loadStats, editing = null, highligh
 let busy = false, previewVersion = 0, previewTimer, lastStart = "";
 let picker, inbox = [], removedNotice, activeView = "own", responding = false;
 let dutyBlocks = [], dutyItems = [], dutyOptions = new Map(), dutyChoices = new Map();
+let dutyChecks = new Map();
 let dutyReady = false, dutyDays = [], dutyAttempted = false;
 let replacing = null, refreshVersion = 0, inboxVersion = 0, refreshTimer;
 
@@ -263,15 +273,161 @@ const dutyChoice = (item, saved) => ({
   date:item.duty_date, item_key:item.item_key,
   substitute_staff_id:saved?.substitute_staff_id || "", worksheet_note:saved?.worksheet_note || ""
 });
-const periodLabel = item => `คาบที่ ${item.periodNumber} · ${leaveDutyTime(item)}${Number(item.periods) === 1 ? "" : ` · ${Number(item.periods)} คาบ`}`;
-const dutyFieldLabel = item => item.periodNumber ? `${item.title} · ${periodLabel(item)}` : leaveDutyLabel(item);
+const periodLabel = item => `คาบที่ ${item.periodNumber} · ${leaveDutyTime(item)}${item.check || Number(item.periods) === 1 ? "" : ` · ${Number(item.periods)} คาบ`}`;
+const dutyBlockLabel = item => leaveDutyLabel(item.check ? { ...item, periods:item.parts?.length || null } : item);
+const dutyFieldLabel = item => item.periodNumber ? `${item.title} · ${periodLabel(item)}` : dutyBlockLabel(item);
 const dutyDate = date => new Intl.DateTimeFormat("th-TH", { weekday:"long", timeZone:"UTC" })
   .format(new Date(date + "T00:00:00Z")) + " " + thaiShortDateText(date);
 const dutyParams = row => ({ p_start:row.start_date, p_end:row.end_date, p_portion:row.day_portion });
 const isPending = row => row.status === "รอคนแทน" && row.items.some(item => item.sub_status === "รอตอบ");
 
+function dutyPeople(block, choices) {
+  const counts = new Map();
+  for (const item of dutyRows(block, choices)) {
+    const id = choices.get(dutyKey(item))?.substitute_staff_id;
+    if (id) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return [...counts].map(([staff_id, slots]) => ({ staff_id, slots }));
+}
+
+function loadDutyChecks(block, choices, saved) {
+  const people = dutyPeople(block, choices);
+  const defaults = defaultLeaveChecks(people, block.check);
+  if (people.length === 1 && block.check.subjects[0].subject_id === block.subject_id) return defaults;
+  const rows = dutyRows(block, choices).map(item => saved.get(dutyKey(item)));
+  if (rows.some(row => row?.check_periods == null)) return defaults;
+  const byPerson = Object.fromEntries(people.map(({ staff_id }) => [
+    staff_id, Object.fromEntries(block.check.subjects.map(subject => [subject.subject_id, 0]))
+  ]));
+  for (const row of rows) {
+    const checks = byPerson[row.substitute_staff_id];
+    if (!checks) continue;
+    for (const { subject_id, periods } of row.check_periods) {
+      if (Object.hasOwn(checks, subject_id)) checks[subject_id] += Number(periods);
+    }
+  }
+  return byPerson;
+}
+
+function updateDutyChecks(fields, blocks, choices, checks, before, prefix) {
+  let changed = false;
+  blocks.forEach((block, index) => {
+    if (!block.check) return;
+    const key = dutyKey(block), people = dutyPeople(block, choices);
+    const signature = items => JSON.stringify(items.map(person => [person.staff_id, person.slots]).sort());
+    if (JSON.stringify(people) === JSON.stringify(before[index])) return;
+    if (signature(people) !== signature(before[index])) {
+      checks.set(key, defaultLeaveChecks(people, block.check));
+      changed = true;
+    }
+    const wrap = fields.querySelector(`[data-duty-checks="${index}"]`);
+    if (wrap) wrap.innerHTML = dutyCheckFields(block, choices, checks.get(key), prefix, index);
+  });
+  return changed;
+}
+
+const checkTotal = entries => Object.values(entries || {}).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
+const checkSum = values => Object.values(values || {}).reduce((sum, entries) => sum + checkTotal(entries), 0);
+const checkCount = (block, values) => `กำหนดแล้ว ${checkSum(values)}/${Number(block.check.total)} คาบ`;
+
+function hasDutyCheckFields(block, people) {
+  return !!block.check && people.length > 0 &&
+    (people.length > 1 || block.check.subjects[0].subject_id !== block.subject_id);
+}
+
+function dutyCheckFields(block, choices, values, prefix, index) {
+  const people = dutyPeople(block, choices);
+  if (!hasDutyCheckFields(block, people)) return "";
+  const { subjects } = block.check;
+  const id = `${prefix}-check-${index}`;
+  const body = `<p class="hint check-count" role="status" aria-atomic="true">${html(checkCount(block, values))}</p>
+    ${people.map(({ staff_id, slots }, personIndex) => {
+      const name = staffName(staff_id);
+      // จำนวนคาบที่เข้าแทนนับจากช่องจริง · periods ใน preview คือคาบที่นับเช็คชื่อตามตารางเดิม
+      const entered = isSplit(block, choices) ? `${slots} คาบ` :
+        block.parts?.length ? `${block.parts.length} คาบ` : "ตลอดช่วงนี้";
+      return `<fieldset class="duty-check-person"><legend>${html(name)} · เข้าแทน ${entered}</legend>
+        ${subjects.map(({ subject_id, name: subjectName }, subjectIndex) => {
+          const field = `${id}-${personIndex}-${subjectIndex}`;
+          const label = subjects.length === 1 ? "คาบเช็คชื่อ" : subjectName;
+          const n = values?.[staff_id]?.[subject_id] ?? 0;
+          const fullLabel = `คาบเช็คชื่อ ${subjectName} ของ${name}`;
+          return `<div class="duty-check-field">
+            <label for="${field}">${html(label)}<span class="sr-only">${subjects.length === 1 ? " " + html(subjectName) : ""} ของ${html(name)}</span></label>
+            <div class="period-stepper">
+              <button type="button" data-check-step="-0.5" aria-label="${html("ลด" + fullLabel)}">−</button>
+              <input id="${field}" type="number" inputmode="decimal" step="0.5" min="0" max="12" value="${Number.isFinite(n) ? n : ""}"
+                aria-describedby="${id}-error" data-check-person="${html(staff_id)}" data-check-subject="${html(subject_id)}">
+              <button type="button" data-check-step="0.5" aria-label="${html("เพิ่ม" + fullLabel)}">+</button>
+            </div></div>`;
+        }).join("")}</fieldset>`;
+    }).join("")}
+    <p class="error" id="${id}-error" hidden></p>`;
+  if (people.length === 1 && subjects.every(subject => subject.periods != null)) {
+    const caption = subjects.map(subject => `${subject.name} ${values?.[people[0].staff_id]?.[subject.subject_id] || 0}`).join(" · ");
+    return `<details><summary>เช็คชื่อ <span data-check-caption>${html(caption)}</span></summary>${body}</details>`;
+  }
+  return `<p><strong>คาบเช็คชื่อของแต่ละคน</strong></p>${body}`;
+}
+
+function readCheckField(control, blocks, checks) {
+  const { checkPerson, checkSubject } = control.dataset;
+  if (!checkPerson) return false;
+  const wrap = control.closest("[data-duty-checks]");
+  const block = blocks[Number(wrap.dataset.dutyChecks)];
+  const values = checks.get(dutyKey(block));
+  values[checkPerson][checkSubject] = control.valueAsNumber;
+  const count = wrap.querySelector(".check-count");
+  const next = checkCount(block, values);
+  if (count.textContent !== next) count.textContent = next;
+  const caption = wrap.querySelector("[data-check-caption]");
+  if (caption) caption.textContent = block.check.subjects.map(subject =>
+    `${subject.name} ${values[checkPerson][subject.subject_id] || 0}`).join(" · ");
+  return true;
+}
+
+function stepDutyCheck(event, blocks, checks) {
+  const button = event.target.closest("[data-check-step]");
+  if (!button || busy) return false;
+  const input = button.parentElement.querySelector("input");
+  const n = Number.isFinite(input.valueAsNumber) ? Math.round(input.valueAsNumber * 2) / 2 : 0;
+  input.value = String(Math.min(12, Math.max(0, n + Number(button.dataset.checkStep))));
+  return readCheckField(input, blocks, checks);
+}
+
+function dutyCheckError(block, values, choices) {
+  if (dutyRows(block, choices).some(item => !choices.get(dutyKey(item))?.substitute_staff_id)) return "";
+  if (Object.values(values).some(entries => Object.values(entries).some(n =>
+    !Number.isFinite(n) || n < 0 || n > 12 || !Number.isInteger(n * 2)))) {
+    return "กรอกคาบเช็คชื่อเป็นจำนวนเต็มหรือครึ่งคาบ ตั้งแต่ 0 ถึง 12";
+  }
+  const sum = checkSum(values), total = Number(block.check.total);
+  if (sum !== total) return `คาบเช็คชื่อรวม ${sum} จาก ${total} คาบ ${sum < total ? "เพิ่มอีก" : "ลดลง"} ${Math.abs(total - sum)} คาบ`;
+  if (Object.values(values).some(entries => checkTotal(entries) < 0.5)) {
+    return total * 2 < Object.keys(values).length
+      ? "คาบเช็คชื่อไม่พอให้ทุกคนได้ 0.5 คาบ กรุณาลดจำนวนคนแทนในก้อนนี้"
+      : "กำหนดให้คนแทนทุกคนเช็คชื่ออย่างน้อย 0.5 คาบ";
+  }
+  return "";
+}
+
+function dutyPayload(block, choices, values) {
+  const seen = new Set();
+  return dutyRows(block, choices).map(item => {
+    const choice = dutyChoice(item, choices.get(dutyKey(item)));
+    if (!block.check) return choice;
+    const staffId = choice.substitute_staff_id;
+    const entries = seen.has(staffId) ? {} : values?.[staffId] || {};
+    seen.add(staffId);
+    return { ...choice, check_periods:Object.fromEntries(Object.entries(entries).filter(([, n]) => n > 0)) };
+  });
+}
+
 function getPicker() {
-  picker ??= listStaffPicker().catch(error => { picker = null; throw error; });
+  picker ??= listStaffPicker().then(staff => {
+    for (const person of staff) staffNames.set(person.id, person.full_name);
+    return staff;
+  }).catch(error => { picker = null; throw error; });
   return picker;
 }
 
@@ -308,7 +464,7 @@ async function loadDutyOptions(items, isCurrent) {
   return { options, warning:missing ? "โหลดข้อมูลคนไม่อยู่หรือคนติดสอนไม่ครบ กรุณาตรวจสอบกับคนแทนก่อนส่ง" : "" };
 }
 
-function dutyFields(blocks, items, choices, options, prefix, saved = new Map()) {
+function dutyFields(blocks, items, choices, options, prefix, saved = new Map(), checks = new Map()) {
   const indexes = new Map(items.map((item, index) => [dutyKey(item), index]));
   const blockIndexes = new Map(blocks.map((block, index) => [dutyKey(block), index]));
   const own = prefix === "duty-select";
@@ -327,14 +483,14 @@ function dutyFields(blocks, items, choices, options, prefix, saved = new Map()) 
         const people = options.get(key) || [];
         const substitute = choice?.substitute_staff_id || "";
         if (saved.get(key)?.sub_status === "รับ") return `<div class="duty-line">
-          <p>${html(periodLabel(item))} · ${html(staffName(substitute))} · รับแล้ว ✓</p>
+          <p>${html(split ? periodLabel(item) : dutyBlockLabel(item))} · ${html(staffName(substitute))} · รับแล้ว ✓</p>
           ${choice.worksheet_note ? `<p class="hint">ใบงานที่ฝาก · ${html(choice.worksheet_note)}</p>` : ""}</div>`;
         return `<div class="duty-line${split ? " duty-period" : ""}" data-duty-line>
-          ${split ? "" : `<p id="${id}-title"><strong>${html(leaveDutyLabel(item))}</strong>
+          ${split ? "" : `<p id="${id}-title"><strong>${html(dutyBlockLabel(item))}</strong>
             ${item.optional ? '<br><span class="chip">ไม่บังคับ · ยังไม่ผูกวิชา</span>' : ""}</p>`}
           <label${split ? "" : ' class="sr-only"'} for="${id}">${split
             ? `<span class="sr-only">คนแทน ${html(dutyDate(date))} ${html(item.title)} </span>${html(periodLabel(item))}`
-            : html("คนแทน " + dutyDate(date) + " " + leaveDutyLabel(item))}</label>
+            : html("คนแทน " + dutyDate(date) + " " + dutyBlockLabel(item))}</label>
           <select id="${id}" data-sub-choice="${position}" ${item.optional ? "" : 'aria-required="true"'} aria-describedby="${id}-error">
             <option value="">${item.optional ? "— ไม่หาคนแทน —" : "— ยังไม่เลือก —"}</option>
             ${people.map(person => `<option value="${html(person.id)}" ${person.id === substitute ? "selected" : ""}>${html(person.label)}</option>`).join("")}
@@ -347,12 +503,13 @@ function dutyFields(blocks, items, choices, options, prefix, saved = new Map()) 
         </div>`;
       };
       const hint = help ? '<p class="hint">ให้คนอื่นช่วยบางคาบได้ ระบบจะขอคนเดิมใหม่เฉพาะคาบที่เหลือ</p>' : "";
+      const checkFields = block.check ? `<div class="duty-checks" data-duty-checks="${index}">${dutyCheckFields(block, choices, checks.get(dutyKey(block)), prefix, index)}</div>` : "";
       if (split) return `<fieldset class="duty-split" data-duty-block="${index}">
-        <legend>${html(leaveDutyLabel(block))}</legend><p class="hint">${block.optional
+        <legend>${html(dutyBlockLabel(block))}</legend><p class="hint">${block.optional
           ? "เลือกคนแทนเฉพาะคาบที่ต้องการ · คนเดียวกันหลายคาบได้"
           : `เลือกคนแทนให้ครบทั้ง ${rows.length} คาบ · คนเดียวกันหลายคาบได้`}</p>
-        ${rows.map(renderRow).join("")}${hint}${toggle}</fieldset>`;
-      return `<div data-duty-block="${index}">${renderRow(block)}${hint}${toggle}</div>`;
+        ${rows.map(renderRow).join("")}${hint}${toggle}${checkFields}</fieldset>`;
+      return `<div data-duty-block="${index}">${renderRow(block)}${hint}${toggle}${checkFields}</div>`;
     }).join("")}</div></fieldset>`).join("");
 }
 
@@ -374,16 +531,18 @@ function toggleDutyBlock(block, choices) {
   return `รวมเป็นคนเดียวแล้ว${notes.length > 300 ? " · ตัดใบงานให้เหลือไม่เกิน 300 ตัวอักษร" : ""}`;
 }
 
-function handleDutyToggle(event, fields, blocks, choices, render, status) {
+function handleDutyToggle(event, fields, blocks, choices, render, status, checks, prefix) {
   const button = event.target.closest("[data-duty-toggle]");
   if (!button || busy) return false;
   const index = Number(button.dataset.dutyToggle);
+  const before = checks ? blocks.map(block => dutyPeople(block, choices)) : [];
   const message = toggleDutyBlock(blocks[index], choices);
+  const changed = checks && updateDutyChecks(fields, blocks, choices, checks, before, prefix);
   render();
   const first = fields.querySelector(`[data-duty-block="${index}"] select`);
   first?.focus({ preventScroll:true });
   first?.scrollIntoView({ block:"center" });
-  setMessage(status, message);
+  setMessage(status, message + (changed ? " · ปรับคาบเช็คชื่อตามคนแทนใหม่แล้ว" : ""));
   return true;
 }
 
@@ -399,7 +558,7 @@ function readDutyField(event, items, choices) {
   return true;
 }
 
-function validateDutyFields(fields, items, prefix, attempted, focus = false) {
+function validateDutyFields(fields, items, prefix, attempted, focus = false, blocks = [], choices, checks) {
   const selects = [...fields.querySelectorAll("[data-sub-choice]")];
   const missing = selects.filter(select => select.hasAttribute("aria-required") && !select.value);
   const required = selects.filter(select => select.hasAttribute("aria-required")).length;
@@ -410,27 +569,50 @@ function validateDutyFields(fields, items, prefix, attempted, focus = false) {
     fieldError(select, select.id + "-error", message);
     select.classList.toggle("required-error", !!message);
   }
-  const showSummary = attempted && missing.length > 0;
+  const blockErrors = [];
+  blocks.forEach((block, index) => {
+    if (!block.check) return;
+    const error = dutyCheckError(block, checks.get(dutyKey(block)) || {}, choices);
+    const wrap = fields.querySelector(`[data-duty-checks="${index}"]`);
+    const inputs = [...wrap.querySelectorAll("[data-check-person]")];
+    const note = wrap.querySelector(".error");
+    if (note) {
+      const message = attempted ? error : "";
+      if (note.textContent !== message) note.textContent = message;
+      note.hidden = !message;
+      for (const input of inputs) {
+        if (message) input.setAttribute("aria-invalid", "true");
+        else input.removeAttribute("aria-invalid");
+      }
+      if (message && focus && wrap.firstElementChild?.matches("details")) wrap.firstElementChild.open = true;
+    }
+    if (error) blockErrors.push({ id:inputs[0]?.id, message:dutyFieldLabel(block) + " · " + error });
+  });
+  const showSummary = attempted && (missing.length > 0 || blockErrors.length > 0);
   el(prefix + "-summary").hidden = !showSummary;
   if (showSummary) {
-    el(prefix + "-summary-text").textContent = `ยังไม่ได้เลือกคนแทน ${missing.length} รายการ`;
+    el(prefix + "-summary-text").textContent = [
+      missing.length ? `ยังไม่ได้เลือกคนแทน ${missing.length} รายการ` : "",
+      blockErrors.length ? `ตรวจคาบเช็คชื่อ ${blockErrors.length} ก้อน` : ""
+    ].filter(Boolean).join(" · ");
     el(prefix + "-summary-links").innerHTML = missing.map(select => {
       const item = items[Number(select.dataset.subChoice)];
       return `<a href="#${select.id}">${html(dutyDate(item.duty_date) + " · " + dutyFieldLabel(item))}</a>`;
-    }).join("");
+    }).join("") + blockErrors.map(({ id, message }) => id
+      ? `<a href="#${id}">${html(message)}</a>` : `<p>${html(message)}</p>`).join("");
     if (focus) el(prefix + "-summary").focus();
   }
-  return !missing.length;
+  return !missing.length && !blockErrors.length;
 }
 
 function showDutyValidation(focus = false) {
-  return validateDutyFields(el("duty-items"), dutyItems, "duty", dutyAttempted, focus);
+  return validateDutyFields(el("duty-items"), dutyItems, "duty", dutyAttempted, focus, dutyBlocks, dutyChoices, dutyChecks);
 }
 
 function renderDutyFields() {
   dutyItems = dutyBlocks.flatMap(block => dutyRows(block, dutyChoices));
   const fields = el("duty-items");
-  fields.innerHTML = dutyBlocks.length ? dutyFields(dutyBlocks, dutyItems, dutyChoices, dutyOptions, "duty-select")
+  fields.innerHTML = dutyBlocks.length ? dutyFields(dutyBlocks, dutyItems, dutyChoices, dutyOptions, "duty-select", new Map(), dutyChecks)
     : '<p class="hint">ช่วงนี้ไม่มีคาบสอน เวร หรืองานครูประจำชั้น ส่งถึงหัวหน้าฝ่ายบุคคลได้เลย</p>';
   for (const select of fields.querySelectorAll("[data-sub-choice]")) {
     readDutyField({ target:select }, dutyItems, dutyChoices);
@@ -446,8 +628,18 @@ async function previewDuties(version, row) {
     const items = preview.items || [];
     const { options, warning } = await loadDutyOptions(items, current);
     if (!current()) return;
+    const previous = new Map(dutyBlocks.map(block => [dutyKey(block), block.check]));
     dutyBlocks = items;
     dutyOptions = options;
+    const saved = new Map((editing?.duties || []).map(item => [dutyKey(item), item]));
+    for (const block of items) {
+      const key = dutyKey(block);
+      if (!block.check) dutyChecks.delete(key);
+      else if (!dutyChecks.has(key)) dutyChecks.set(key, loadDutyChecks(block, dutyChoices, saved));
+      else if (previous.has(key) && JSON.stringify(previous.get(key)) !== JSON.stringify(block.check)) {
+        dutyChecks.set(key, defaultLeaveChecks(dutyPeople(block, dutyChoices), block.check));
+      }
+    }
     dutyDays = preview.no_timetable_dates || [];
     setMessage("duty-warning", leaveNoTimetableMessage(dutyDays));
     setMessage("duty-picker-warning", warning);
@@ -605,7 +797,8 @@ function renderList() {
           ${person.pending ? `<span class="chip wait">รอตอบ ${person.pending}</span>` : ""}
           ${person.declined ? `<span class="chip err">ไม่สะดวก ${person.declined}</span>` : ""}</summary>
         <ul>${person.items.map(item => `<li>${html(thaiShortDateText(item.duty_date) + " · " + leaveDutyLabel(item))}
-          <span class="hint">· ${html(subStatus(item.sub_status))}${item.worksheet_note ? ` · ใบงาน ${html(item.worksheet_note)}` : ""}</span></li>`).join("")}</ul>
+          <span class="hint">· ${html(subStatus(item.sub_status))}${item.worksheet_note ? ` · ใบงาน ${html(item.worksheet_note)}` : ""}</span>
+          ${item.check_periods != null ? `<span class="hint"> · ${html(leaveCheckText(item.check_periods, item.title))}</span>` : ""}</li>`).join("")}</ul>
       </details>${person.note ? `<p class="hint">เหตุผลที่ไม่สะดวก · ${html(person.note)}</p>` : ""}`).join("")}</div>` : ""}
       <div class="actions">
         ${row.status === "ส่งกลับแก้" && !el("request-card").hidden ? '<button type="button" data-edit>แก้และยื่นใหม่</button>' : ""}
@@ -618,7 +811,7 @@ function renderList() {
 
 const subStatus = status => status === "รับ" ? "รับแล้ว ✓" : status;
 const staffName = id => staffNames.get(id) || "บุคลากร";
-let staffNames = new Map();
+const staffNames = new Map();
 
 function focusRow(id) {
   const card = el("leave-" + id);
@@ -629,6 +822,7 @@ function focusRow(id) {
 
 function setEditing(row) {
   editing = row;
+  dutyChecks = new Map();
   dutyChoices = new Map((row?.duties || []).map(item => [dutyKey(item), dutyChoice(item, item)]));
   el("duty-items").replaceChildren();
   for (const id of ["duty-warning", "duty-picker-warning", "duty-count"]) setMessage(id, "");
@@ -656,9 +850,8 @@ async function loadRows() {
     "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,head_skipped,director_at,cancelled_at,cancel_reason,no_timetable_dates,needs_substitute"
   ).eq("staff_id", staffId).order("submitted_at", { ascending:false }))) || [];
   const duties = await loadLeaveRequestDuties(fresh.map(row => row.id));
-  const people = duties.length ? await getPicker().catch(() => []) : [];
+  if (duties.length) await getPicker().catch(() => []);
   if (version !== refreshVersion || replacing) return;
-  staffNames = new Map(people.map(person => [person.id, person.full_name]));
   const byRequest = new Map(fresh.map(row => [row.id, []]));
   for (const item of duties) byRequest.get(item.request_id)?.push(item);
   for (const row of fresh) row.duties = byRequest.get(row.id);
@@ -688,6 +881,7 @@ function renderInbox() {
       ${groupLeaveDuties(displayItems).map(({ date, items }) => `<div class="duty-line">
         <p><strong>${html(dutyDate(date))}</strong></p><ul class="inbox-items">${items.map(item => `<li>
           <span${ended ? ' class="inactive"' : ""}>${html(leaveDutyLabel(item))}</span>
+          ${item.check_periods != null ? `<div>${html(leaveCheckText(item.check_periods, item.title))}</div>` : ""}
           <span class="hint">${html(subStatus(item.sub_status))}${item.decline_note ? ` · ${html(item.decline_note)}` : ""}</span>
           ${item.worksheet_note ? `<span class="hint">ใบงานที่ฝาก · ${html(item.worksheet_note)}</span>` : ""}</li>`).join("")}</ul></div>`).join("")}
       ${pending ? `<div class="actions">
@@ -761,7 +955,7 @@ async function submit(event) {
     }
     dutyAttempted = true;
     if (!showDutyValidation(true)) return;
-    subs = dutyItems.map(item => dutyChoices.get(dutyKey(item)));
+    subs = dutyBlocks.flatMap(block => dutyPayload(block, dutyChoices, dutyChecks.get(dutyKey(block))));
   }
 
   const attach = config.attach_from_days != null;
@@ -833,13 +1027,21 @@ function closeReplacement() {
   replacing = null;
 }
 
-function replacementChanges(blocks, initial, choices, saved) {
+function replacementChanges(blocks, initial, choices, saved, checks, initialChecks) {
   const differs = (before, after) => before.substitute_staff_id !== after.substitute_staff_id ||
     (after.substitute_staff_id && before.worksheet_note !== after.worksheet_note.trim());
   return blocks.flatMap(block => {
     const rows = dutyRows(block, choices);
     const wasSplit = isSplit(block, initial);
     const split = rows[0] !== block;
+    if (block.check) {
+      const key = dutyKey(block);
+      const before = dutyPayload(block, initial, initialChecks.get(key));
+      const after = dutyPayload(block, choices, checks.get(key));
+      const changed = wasSplit !== split || after.some((choice, index) => differs(before[index], choice) ||
+        JSON.stringify(before[index].check_periods) !== JSON.stringify(choice.check_periods));
+      return changed ? after : [];
+    }
     if (wasSplit !== split) {
       const changed = dutyParts(block).some(part => differs(
         dutyChoice(part, initial.get(dutyKey(wasSplit ? part : block))),
@@ -859,6 +1061,7 @@ function focusDutyError(event) {
   if (!link) return;
   event.preventDefault();
   const select = el(link.hash.slice(1));
+  if (select?.closest("[data-duty-checks] details")) select.closest("details").open = true;
   select?.focus({ preventScroll:true });
   select?.scrollIntoView({ block:"center" });
 }
@@ -899,29 +1102,48 @@ async function openReplacement(card, row) {
     const saved = new Map(fresh.map(item => [dutyKey(item), item]));
     const initial = new Map(fresh.map(item => [dutyKey(item), dutyChoice(item, item)]));
     const blocks = (preview.items || []).filter(block =>
-      dutyRows(block, initial).some(item => saved.get(dutyKey(item))?.sub_status !== "รับ"));
+      dutyRows(block, initial).some(item => saved.get(dutyKey(item))?.sub_status !== "รับ") ||
+      hasDutyCheckFields(block, dutyPeople(block, initial)));
     const choices = new Map([...initial].map(([key, choice]) => [key, { ...choice }]));
+    const initialChecks = new Map(blocks.filter(block => block.check)
+      .map(block => [dutyKey(block), loadDutyChecks(block, initial, saved)]));
+    const checks = new Map([...initialChecks].map(([key, value]) => [key,
+      Object.fromEntries(Object.entries(value).map(([id, entries]) => [id, { ...entries }]))]));
     const { options, warning } = await loadDutyOptions(blocks, current);
     if (!current()) return;
     setMessage("replace-warning", warning);
     setMessage("replace-progress", blocks.length ? "" : "ไม่มีรายการที่เปลี่ยนคนแทนได้");
     const fields = el("replace-fields");
     let items, attempted = false;
-    const validate = focus => validateDutyFields(fields, items, "replace", attempted, focus);
+    const validate = focus => validateDutyFields(fields, items, "replace", attempted, focus, blocks, choices, checks);
     const render = () => {
       items = blocks.flatMap(block => dutyRows(block, choices));
-      fields.innerHTML = dutyFields(blocks, items, choices, options, "replace-select", saved);
+      fields.innerHTML = dutyFields(blocks, items, choices, options, "replace-select", saved, checks);
       for (const select of fields.querySelectorAll("[data-sub-choice]")) readDutyField({ target:select }, items, choices);
       if (blocks.length) validate();
     };
     render();
     el("replace-summary-links").addEventListener("click", focusDutyError);
     fields.addEventListener("click", event => {
-      if (handleDutyToggle(event, fields, blocks, choices, render, "replace-toggle-live")) setMessage("replace-error", "");
+      if (handleDutyToggle(event, fields, blocks, choices, render, "replace-toggle-live", checks, "replace-select") ||
+          stepDutyCheck(event, blocks, checks)) {
+        validate();
+        setMessage("replace-error", "");
+      }
     });
     const updateField = event => {
+      if (readCheckField(event.target, blocks, checks)) {
+        validate();
+        setMessage("replace-error", "");
+        return;
+      }
+      const before = blocks.map(block => dutyPeople(block, choices));
       if (!readDutyField(event, items, choices)) return;
-      if (event.target.matches("[data-sub-choice]")) validate();
+      if (event.target.matches("[data-sub-choice]")) {
+        if (updateDutyChecks(fields, blocks, choices, checks, before, "replace-select"))
+          setMessage("replace-toggle-live", "ปรับคาบเช็คชื่อตามคนแทนใหม่แล้ว");
+        validate();
+      }
       setMessage("replace-error", "");
     };
     fields.addEventListener("change", updateField);
@@ -932,13 +1154,13 @@ async function openReplacement(card, row) {
       if (busy) return;
       attempted = true;
       if (!validate(true)) return;
-      const changes = replacementChanges(blocks, initial, choices, saved);
+      const changes = replacementChanges(blocks, initial, choices, saved, checks, initialChecks);
       if (!changes.length) {
-        setMessage("replace-error", "กรุณาเปลี่ยนคนแทนหรือใบงานก่อนบันทึก");
+        setMessage("replace-error", "กรุณาเปลี่ยนคนแทน ใบงาน หรือคาบเช็คชื่อก่อนบันทึก");
         return;
       }
       busy = true;
-      const controls = [...el("replace-box").querySelectorAll("select,textarea,button")];
+      const controls = [...el("replace-box").querySelectorAll("select,textarea,button,input")];
       for (const control of controls) control.disabled = true;
       setMessage("replace-progress", "กำลังบันทึกคนแทน…");
       try {
@@ -1010,19 +1232,25 @@ form.addEventListener("submit", submit);
 el("retry-duties").addEventListener("click", queuePreview);
 el("duty-summary-links").addEventListener("click", focusDutyError);
 el("duty-items").addEventListener("input", event => {
+  if (readCheckField(event.target, dutyBlocks, dutyChecks)) showDutyValidation();
   if (event.target.matches("[data-worksheet]")) readDutyField(event, dutyItems, dutyChoices);
 });
 el("duty-items").addEventListener("change", event => {
+  const before = dutyBlocks.map(block => dutyPeople(block, dutyChoices));
   if (!readDutyField(event, dutyItems, dutyChoices) || !event.target.matches("[data-sub-choice]")) return;
   for (const action of el("duty-items").querySelectorAll("[data-fill-actions]")) action.hidden = true;
   event.target.closest("[data-duty-line]").querySelector("[data-fill-actions]").hidden = !event.target.value;
+  if (updateDutyChecks(el("duty-items"), dutyBlocks, dutyChoices, dutyChecks, before, "duty-select"))
+    setMessage("duty-fill-live", "ปรับคาบเช็คชื่อตามคนแทนใหม่แล้ว");
   showDutyValidation();
 });
 el("duty-items").addEventListener("click", event => {
-  if (handleDutyToggle(event, el("duty-items"), dutyBlocks, dutyChoices, renderDutyFields, "duty-fill-live")) return;
+  if (handleDutyToggle(event, el("duty-items"), dutyBlocks, dutyChoices, renderDutyFields, "duty-fill-live", dutyChecks, "duty-select")) return;
+  if (stepDutyCheck(event, dutyBlocks, dutyChecks)) { showDutyValidation(); return; }
   const button = event.target.closest("[data-fill]");
   if (!button) return;
   const choice = dutyChoices.get(dutyKey(dutyItems[Number(button.dataset.fill)]));
+  const before = dutyBlocks.map(block => dutyPeople(block, dutyChoices));
   let filled = 0;
   for (const select of el("duty-items").querySelectorAll('[aria-required="true"]')) {
     if (select.value) continue;
@@ -1032,7 +1260,9 @@ el("duty-items").addEventListener("click", event => {
       filled++;
     }
   }
-  setMessage("duty-fill-live", filled ? `เติมให้ ${filled} รายการ` : "ไม่มีรายการบังคับที่ยังว่าง");
+  const changed = updateDutyChecks(el("duty-items"), dutyBlocks, dutyChoices, dutyChecks, before, "duty-select");
+  setMessage("duty-fill-live", (filled ? `เติมให้ ${filled} รายการ` : "ไม่มีรายการบังคับที่ยังว่าง") +
+    (changed ? " · ปรับคาบเช็คชื่อตามคนแทนใหม่แล้ว" : ""));
   showDutyValidation();
 });
 el("tab-own").onclick = () => selectView("own");

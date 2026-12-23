@@ -345,6 +345,10 @@ export function staffDaySchedule(details, weekday, staffId, { portion = 'full', 
         endTime:clock(span.at(-1)?.end_time), slotPeriods,
         periods:sourcePlacement ? attendancePeriodsOf(columns,sourcePlacement) : slotPeriods, isTeaching:slotPeriods>0,
         customAttendancePeriods:sourcePlacement?.attendancePeriods != null,
+        ...(lesson.subject?.subject_type === 'บูรณาการ' ? {
+          integratedSubject:{ id:lesson.subject_id, ...lesson.subject }, memberPeriods:sourcePlacement?.memberPeriods ?? null,
+          teacherStaffIds:lesson.teachers.map(teacher => teacher.staff_id)
+        } : {}),
         swappedWith:slot.swap ? (slot.swap.a_date === dateStr ? slot.swap.from_staff_id : slot.swap.to_staff_id) : null });
     }
     return result.sort((a,b) => a.startSeq-b.startSeq || a.title.localeCompare(b.title,'th'));
@@ -366,7 +370,11 @@ export function staffDaySchedule(details, weekday, staffId, { portion = 'full', 
         rooms, placementId:placement.id, startSeq: placement.column_seq, endSeq: placement.column_seq + placement.span - 1,
         startTime, endTime: clock(span.at(-1)?.end_time), slotPeriods,
         periods:attendancePeriodsOf(columns,placement), isTeaching: slotPeriods > 0,
-        customAttendancePeriods:placement.attendancePeriods != null });
+        customAttendancePeriods:placement.attendancePeriods != null,
+        ...(lesson.subject?.subject_type === 'บูรณาการ' ? {
+          integratedSubject:{ id:lesson.subject_id, ...lesson.subject }, memberPeriods:placement.memberPeriods ?? null,
+          teacherStaffIds:lesson.teachers.map(teacher => teacher.staff_id)
+        } : {}) });
     }
   }
   return result.sort((a, b) => a.startSeq - b.startSeq || a.title.localeCompare(b.title, 'th'));
@@ -378,14 +386,47 @@ export function subjectPeriodsFromSchedule(schedule) {
     if (!slot.subjectId || !slot.isTeaching) continue;
     if (!result.has(slot.subjectId)) result.set(slot.subjectId, { periods: 0, slots: [] });
     const subject = result.get(slot.subjectId);
-    subject.periods += slot.periods;
+    subject.periods = subject.periods == null || slot.periods == null ? null : subject.periods + slot.periods;
     const scheduled = { startTime: slot.startTime, endTime: slot.endTime, rooms: slot.rooms,
       startSeq: slot.startSeq, endSeq: slot.endSeq, periods: slot.periods, slotPeriods: slot.slotPeriods,
       customAttendancePeriods: Boolean(slot.customAttendancePeriods) };
     if (slot.swappedWith) scheduled.swappedWith = slot.swappedWith;
+    if (slot.integratedSubject) {
+      scheduled.integratedSubject = slot.integratedSubject;
+      scheduled.integratedPeriods = slot.integratedPeriods;
+    }
     subject.slots.push(scheduled);
   }
   return result;
+}
+
+export function coverageTeachingSchedule(schedule, membersByParent, ownerId, staffById) {
+  const zeroSubjects = new Map();
+  const unlinkedLessons = [];
+  const slots = schedule.flatMap(slot => {
+    if (!slot.isTeaching) return [];
+    if (!slot.subjectId) {
+      unlinkedLessons.push(slot);
+      return [];
+    }
+    if (!slot.integratedSubject) return [slot];
+    const teacherOwners = new Set(slot.teacherStaffIds.map(id => staffById.get(id)?.user_id).filter(Boolean));
+    const eligible = (membersByParent.get(slot.subjectId) || []).filter(member => teacherOwners.has(member.owner_id));
+    const own = eligible.filter(member => member.owner_id === ownerId);
+    // ตรงกับ leave_check_options: คาบที่ยังไม่มีค่าใช้ 1 ตอนเลือกว่าใช้กลุ่มของผู้ไม่มาหรือของผู้สอนทั้งหมด
+    const selected = own.some(member => (slot.memberPeriods?.[member.id] ?? 1) > 0) ? own : eligible;
+    const proposed = selected.flatMap(member => {
+      const periods = slot.memberPeriods == null ? null : (slot.memberPeriods[member.id] ?? 0);
+      const memberSlot = { ...slot, subjectId:member.id, title:[member.code, member.name].filter(Boolean).join(" · "),
+        periods, integratedPeriods:slot.periods, customAttendancePeriods:true };
+      if (periods !== 0) return [memberSlot];
+      zeroSubjects.set(member.id, memberSlot);
+      return [];
+    });
+    if (!proposed.length) unlinkedLessons.push(slot);
+    return proposed;
+  });
+  return { slots, zeroSubjects, unlinkedLessons };
 }
 
 export function busyStaffIds(details, weekday, seqRanges, { dateStr, swaps = [] } = {}) {

@@ -275,6 +275,13 @@
   .session-toolbar { display:flex; flex-wrap:wrap; align-items:start; gap:12px; margin-bottom:12px; }
   #day-sessions { flex:1; display:flex; flex-wrap:wrap; gap:0; min-width:0; }
   .academic-attendance .chip { min-height:44px; margin:0; border-radius:8px; font-size:14px; }
+  .substitute-chips { display:flex; flex-wrap:wrap; gap:8px; margin-block:8px; }
+  .substitute-chips .chip { white-space:normal; text-align:left; max-width:100%; overflow-wrap:anywhere; }
+  .substitute-checks { margin-block:8px; }
+  .substitute-checks input { min-height:44px; max-width:100%; }
+  .substitute-checks, #substitute-periods { font-variant-numeric:tabular-nums; }
+  .substitute-student-status { grid-column:2; font-weight:600; }
+  #substitute-attendance :is(button,input) { scroll-margin-bottom:calc(var(--attendance-dock-height, 0px) + 80px); }
   .session-manage { position:relative; margin-left:auto; }
   #session-menu { position:absolute; right:0; top:100%; z-index:20; min-width:210px; background:var(--white); border:1px solid var(--line); border-radius:12px; padding:6px; box-shadow:0 8px 24px rgba(0,0,0,.12); }
   #session-menu button { display:block; width:100%; min-height:44px; text-align:left; border:0; border-radius:8px; background:var(--white); color:var(--ink); font:inherit; cursor:pointer; padding:8px; }
@@ -447,6 +454,7 @@
       <div><h2>วิชาของฉัน</h2><div class="hint" id="my-subjects-context"></div></div>
       <div class="field date-field"><label for="inp-date">วันที่เช็คชื่อ</label><input type="date" id="inp-date"></div>
     </div>
+    <p id="legacy-teaching-coverage" class="access-note" role="status" hidden></p>
     <div id="my-subjects" class="my-subjects"><div class="hint">กำลังโหลดวิชา...</div></div>
     <details id="other-subjects"><summary>วิชาอื่น / เปลี่ยนปี ภาคเรียน ชั้น (สอนแทน · admin)</summary>
       <div class="other-filters">
@@ -460,6 +468,7 @@
   <div class="attendance-workspace">
   <div class="attendance-main">
   <div class="card" id="session-card" style="display:none">
+    <section id="substitute-attendance" aria-labelledby="substitute-attendance-title" hidden></section>
     <div class="session-toolbar">
       <div id="day-sessions"></div>
       <div class="session-manage" id="session-manage" hidden>
@@ -471,6 +480,7 @@
     <div class="field" id="member-pick" style="display:none">
       <label>วิชาย่อยที่เช็คครั้งนี้ (ติ๊กได้หลายวิชา + จำนวนคาบของแต่ละวิชา)</label>
       <div id="member-list"></div>
+      <p class="hint" id="mixed-coverage-period-note" hidden>คาบของวิชาที่แทนกำหนดโดยผู้ลาหรือฝ่ายบุคคล ถ้าไม่ตรงให้แจ้งฝ่ายบุคคล</p>
       <div class="hint">ติ๊กหลายวิชา = เช็คเด็กรอบเดียว บันทึกแยกให้ทุกวิชาที่ติ๊ก · ติ๊กวิชาเดียว = เปิดครั้งเดิมของวิชานั้นมาแก้ได้</div>
     </div>
     <div class="session-note" id="session-note"></div>
@@ -634,6 +644,7 @@
     </div>
     <div class="hint" id="timetable-period-note" role="status" hidden></div>
     <div class="hint" id="dock-member-periods" hidden>คาบ: กรอกที่วิชาย่อยด้านบน</div>
+    <div id="substitute-periods" hidden></div>
     <button class="save" id="btn-save">บันทึกการเช็คชื่อ</button>
     </div>
     <div class="hint" id="dock-dirty" role="status" hidden>มีค่าที่แก้แล้วยังไม่บันทึก</div>
@@ -646,10 +657,10 @@
 </div>
 
 <script type="module">
-import { sb, requireAuth, signOut, getProfile, getRosterForSubject, computeMissedPeriods, isKindergartenSubject, computeAttendanceRisk, MS_RETAKE_RATIO, MS_MAKEUP_RATIO, MS_WARN_PERCENT_PRIMARY, MS_WARN_PERCENT_SECONDARY, isLateMakeup, isPrimaryGrade, getAcademicYears, academicYearOf, academicTermOf, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, getSetting, getMyCoverageFor, loadDailyPrefill, getStudentPlacements, roomsFromPlacements, attendanceRoomLabel, attendanceSessionRooms, loadLessonLogBySession, loadLessonLogPlanOptions, loadLessonLogPlan, loadLessonPlanChoices, loadUnlinkedSessions, saveLessonLog, summarizeLessonLogSessions, lessonSessionAttendanceCounts, loadMyThemeWorkReminder, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261223-1";
+import { sb, requireAuth, signOut, getProfile, getRosterForSubject, computeMissedPeriods, isKindergartenSubject, computeAttendanceRisk, MS_RETAKE_RATIO, MS_MAKEUP_RATIO, MS_WARN_PERCENT_PRIMARY, MS_WARN_PERCENT_SECONDARY, isLateMakeup, isPrimaryGrade, getAcademicYears, academicYearOf, academicTermOf, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, getSetting, getMyCoverageFor, loadDailyPrefill, getStudentPlacements, roomsFromPlacements, attendanceRoomLabel, attendanceSessionRooms, loadLessonLogBySession, loadLessonLogPlanOptions, loadLessonLogPlan, loadLessonPlanChoices, loadUnlinkedSessions, saveLessonLog, summarizeLessonLogSessions, lessonSessionAttendanceCounts, loadMyThemeWorkReminder, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261224-1";
 import { wireDocLinks } from "../shared/doc-files.js?v=20261222-1";
 import { planOverallStatus } from "./lesson-plans.js?v=13";
-import { loadTimetableForDate, daySlots, normalizeDetails, attendancePeriodsOf } from "./timetable-fet.js?v=20261102-3";
+import { loadTimetableForDate, daySlots, normalizeDetails, attendancePeriodsOf } from "./timetable-fet.js?v=20261224-1";
 
 import { readGradeLock, gradeRowLocked, gradeLockError, renderGradeLockBanner, renderGradeLockRow } from "./grade-lock.js?v=9";
 
@@ -665,6 +676,7 @@ document.getElementById("btn-signout").addEventListener("click", (e) => { e.prev
 const myProfile = await getProfile(session.user.id);
 const isAdminUser = myProfile && myProfile.role === "admin";
 let coveredSubjectIds = new Set();
+let teachingCoverage = [];
 
 // เจ้าของ/admin หรือคนที่ถูกจัดให้สอนแทนในวันที่เลือก จึงเช็คชื่อวิชานั้นได้
 // ต้องเป็น synchronous เพราะ loadMemberOptions() ใช้ผ่าน Array.filter(canEdit)
@@ -809,6 +821,8 @@ let mySubjectsSeq = 0;
 let acceptedControls = {};
 let acceptedMemberIds = new Set();
 let discardPending = null;
+let substituteView = null;
+let mixedCoverageChecks = new Map();
 let lessonLog = null;
 let lessonLogPlanMode = "new";
 let lessonLogPlanOptions = [];
@@ -1619,11 +1633,20 @@ function updateDock() {
   btnSave.classList.toggle("dirty", count > 0);
   const integrated = pickedSubject?.subject_type === "บูรณาการ";
   elDock.classList.toggle("integrated", integrated);
-  elFieldPeriods.style.display = integrated ? "none" : "inline-block";
-  document.getElementById("dock-member-periods").hidden = !integrated;
+  const readOnly = substituteView?.selection.readOnly;
+  const check = substituteView?.selection.checks[0];
+  const showSubstitutePeriods = Boolean(substituteView && !integrated && (readOnly || check?.periods != null));
+  elFieldPeriods.style.display = integrated || showSubstitutePeriods ? "none" : "inline-block";
+  document.getElementById("dock-member-periods").hidden = !integrated || !!substituteView;
+  const periods = document.getElementById("substitute-periods");
+  periods.hidden = !showSubstitutePeriods;
+  if (showSubstitutePeriods) periods.textContent = "จำนวนคาบ " + fmtPeriods(check.periods) + " คาบ";
+  btnSave.hidden = !!readOnly;
+  document.getElementById("btn-all-present").hidden = !!readOnly;
+  syncMixedCoveragePeriods();
   const round = blockMode ? blockRounds[blockEditRound] : currentSession;
   const index = round?.originalIndex;
-  document.getElementById("dock-context").textContent = (round ? "ครั้งที่ " + (index + 1) : "ครั้งใหม่") +
+  document.getElementById("dock-context").textContent = (readOnly ? "ดูอย่างเดียว" : round ? "ครั้งที่ " + (index + 1) : "ครั้งใหม่") +
     " · " + (pickedSubject?.name || "") + " · " + (selectedRoom()?.label || "ทุกห้อง");
 }
 
@@ -1677,6 +1700,99 @@ function isMyMember(id) {
   return !!member && (member.owner_id === session.user.id || coveredSubjectIds.has(id));
 }
 
+async function loadTeachingCoverage(dateStr) {
+  const coverage = await getMyCoverageFor(dateStr);
+  let teaching = [], teachingError = false;
+  if (coverage.subjectIds.size) {
+    try {
+      const { data, error } = await sb.rpc("my_teaching_coverage", { p_date:dateStr });
+      if (error) throw error;
+      teaching = data || [];
+    } catch {
+      teachingError = true;
+    }
+  }
+  return { ...coverage, teaching, teachingError };
+}
+
+function applyTeachingCoverage(coverage) {
+  coveredSubjectIds = coverage.subjectIds;
+  teachingCoverage = coverage.teaching;
+  if (coverage.teachingError) showToast("โหลดรายละเอียดงานแทนไม่สำเร็จ ยังเช็คชื่อด้วยแบบเดิมได้", false);
+}
+
+function teachingSlotText(slots) {
+  const ranges = [];
+  for (const slot of slots || []) {
+    const start = slot.start_time?.slice(0, 5), end = slot.end_time?.slice(0, 5);
+    if (!start) continue;
+    if (ranges.at(-1)?.end === start) ranges.at(-1).end = end;
+    else ranges.push({ start, end });
+  }
+  return ranges.map(({ start, end }) => end ? start + "–" + end : start).join(", ");
+}
+
+function buildSubstituteRounds(jobs, rows, userId) {
+  const groupBySubject = sessions => {
+    const result = new Map();
+    for (const row of sessions) {
+      if (!result.has(row.subject_id)) result.set(row.subject_id, []);
+      result.get(row.subject_id).push(row);
+    }
+    return result;
+  };
+  const own = groupBySubject(rows.filter(row => row.created_by === userId));
+  const paired = new Set();
+  const assigned = jobs.map((job, index) => ({ ...job, bySubject:new Map(), key:"job-" + index }));
+  const pair = (job, subjectId, row) => {
+    job.bySubject.set(subjectId, row);
+    paired.add(row.id);
+  };
+  // กันครั้งที่มีจำนวนคาบตรงไว้ก่อนทั้งวัน เผื่อผู้ใช้เช็คก้อนหลังแล้วค่อยกลับมาก้อนแรก
+  for (const job of assigned) {
+    for (const { subject_id, periods } of job.checks) {
+      const candidates = own.get(subject_id);
+      if (periods == null || !candidates?.length) continue;
+      const index = candidates.findIndex(row => Number(row.periods_covered) === Number(periods));
+      if (index >= 0) pair(job, subject_id, candidates.splice(index, 1)[0]);
+    }
+  }
+  for (const job of assigned) {
+    for (const { subject_id } of job.checks) {
+      if (job.bySubject.has(subject_id)) continue;
+      const row = own.get(subject_id)?.shift();
+      if (row) pair(job, subject_id, row);
+    }
+    job.checked = job.checks.every(check => job.bySubject.get(check.subject_id)?.attendance_records?.length);
+  }
+  const byAuthor = new Map();
+  for (const row of rows) {
+    if (paired.has(row.id)) continue;
+    if (!byAuthor.has(row.created_by)) byAuthor.set(row.created_by, []);
+    byAuthor.get(row.created_by).push(row);
+  }
+  const other = [...byAuthor.values()].flatMap(authorRows => {
+    const rounds = [];
+    for (const list of groupBySubject(authorRows).values()) list.forEach((row, index) => {
+      rounds[index] ??= { bySubject:new Map(), checks:[], readOnly:true };
+      rounds[index].bySubject.set(row.subject_id, row);
+      rounds[index].checks.push({ subject_id:row.subject_id, periods:row.periods_covered });
+    });
+    return rounds;
+  }).sort((a, b) => [...a.bySubject.values()][0].created_at.localeCompare([...b.bySubject.values()][0].created_at));
+  return { assigned, other:other.map((round, index) => ({ ...round, key:"other-" + index })) };
+}
+
+function substituteJobs(subjectIds) {
+  return teachingCoverage.map(job => ({ ...job,
+    checks:job.checks.filter(check => subjectIds.includes(check.subject_id) && coveredSubjectIds.has(check.subject_id))
+  })).filter(job => job.checks.length);
+}
+
+function substituteJobLabel(job) {
+  return ["แทน" + job.absent_name, teachingSlotText(job.slots)].filter(Boolean).join(" · ");
+}
+
 function mySubjects() {
   return allSubjects.filter(subject => {
     if (memberIdSet.has(subject.id)) return false;
@@ -1700,15 +1816,27 @@ async function refreshMySubjects() {
   elMySubjectsContext.textContent = (elFilterYear.value ? "ปีการศึกษา " + elFilterYear.value : "ทุกปีการศึกษา") + " · " +
     (elFilterTerm.value ? "ภาคเรียน " + elFilterTerm.value : "ทุกภาคเรียน");
   elMySubjects.innerHTML = "";
+  const legacy = document.getElementById("legacy-teaching-coverage");
+  const integratedNames = [...new Set(teachingCoverage.flatMap(job => job.checks)
+    .filter(check => allSubjects.some(subject => subject.id === check.subject_id && subject.subject_type === "บูรณาการ"))
+    .map(check => check.name))];
+  legacy.hidden = isAdminUser || !integratedNames.length;
+  legacy.textContent = legacy.hidden ? "" : "งานแทน " + integratedNames.join(" · ") + " ยังไม่ได้กำหนดวิชาย่อยที่ให้เช็คชื่อ กรุณาแจ้งฝ่ายบุคคล";
   for (const subject of list) {
     const button = document.createElement("button");
     button.type = "button"; button.className = "my-subject"; button.dataset.subjectId = subject.id;
     const members = (integrationMap.get(subject.id) || []).filter(isMyMember);
     const ownCount = members.length;
     const n = subject.subject_type === "บูรณาการ" ? members.reduce((sum,id) => sum + (counts.get(id) || 0),0) : counts.get(subject.id) || 0;
+    const integrated = subject.subject_type === "บูรณาการ";
+    const substitutes = (integrated ? members : [subject.id]).filter(id =>
+      allSubjects.find(row => row.id === id)?.owner_id !== session.user.id);
+    const jobs = isAdminUser ? [] : substituteJobs(substitutes);
+    const ownSelection = integrated && members.some(id => allSubjects.find(row => row.id === id)?.owner_id === session.user.id);
     button.innerHTML = "<strong>" + escapeHtml((subject.code || "") + " " + subject.name) + "</strong><span class='hint'>" +
       escapeHtml(subject.grade_level || "") + (subject.subject_type === "บูรณาการ" ? " · บูรณาการ · วิชาย่อยของฉัน " + ownCount : "") +
-      " · " + (result.error ? "ตรวจสอบครั้งที่เช็คไม่สำเร็จ" : n ? "✓ เช็คแล้ว " + n + " ครั้ง" : "ยังไม่เช็ควันนี้") + "</span>";
+      (jobs.length && !ownSelection ? "" : " · " + (result.error ? "ตรวจสอบครั้งที่เช็คไม่สำเร็จ" : n ? "✓ เช็คแล้ว " + n + " ครั้ง" : "ยังไม่เช็ควันนี้")) + "</span>" +
+      jobs.map(job => "<span class='hint'>" + escapeHtml(substituteJobLabel(job)) + "</span>").join("");
     button.addEventListener("click", () => { elSubject.value = subject.id; elSubject.dispatchEvent(new Event("change")); });
     elMySubjects.appendChild(button);
   }
@@ -1734,10 +1862,11 @@ elDate.addEventListener("change", async () => {
   elMakeupCard.style.display = "none";
   const dateStr = elDate.value;
   coveredSubjectIds = new Set();
+  teachingCoverage = [];
   try {
-    const coverage = await getMyCoverageFor(dateStr);
+    const coverage = await loadTeachingCoverage(dateStr);
     if (seq !== loadSeq) return;
-    coveredSubjectIds = coverage.subjectIds;
+    applyTeachingCoverage(coverage);
   } catch (error) {
     if (seq !== loadSeq) return;
     showToast(error.message, false);
@@ -2072,7 +2201,7 @@ async function applyTimetableMemberSelection(seq) {
       // คืนค่าเริ่มเมื่อรอบก่อนระบบเลือกให้; ถ้าครูเปลี่ยนเอง เครื่องหมายนี้ถูกล้างแล้ว
       for(const cb of elMemberList.querySelectorAll('.member-cb')){
         const member=memberSubjects.find(row=>row.id===cb.dataset.id);
-        cb.checked=!cb.disabled&&member?.owner_id===session.user.id;
+        if (!mixedCoverageChecks.has(cb.dataset.id)) cb.checked=!cb.disabled&&member?.owner_id===session.user.id;
       }
       rememberControls();
     }
@@ -2088,7 +2217,7 @@ async function applyTimetableMemberSelection(seq) {
     const placement=lessons.flatMap(lesson=>lesson.placements).find(row=>row.id===matching[0].placementId);
     if(!placement?.memberPeriods)return;
     for(const cb of elMemberList.querySelectorAll('.member-cb')){
-      if(cb.disabled||!Object.hasOwn(placement.memberPeriods,cb.dataset.id))continue;
+      if(cb.disabled||mixedCoverageChecks.has(cb.dataset.id)||!Object.hasOwn(placement.memberPeriods,cb.dataset.id))continue;
       cb.checked=Number(placement.memberPeriods[cb.dataset.id])>0;
     }
     rememberControls();
@@ -2099,15 +2228,22 @@ async function applyTimetableMemberSelection(seq) {
 }
 
 // ---------- กดโหลดรายชื่อ ----------
-async function loadRosterFromSelection(seq = ++loadSeq) {
+async function loadRosterFromSelection(seq = ++loadSeq, selectionKey, linkedSessionId) {
   if (seq !== loadSeq || !pickedSubject || !elDate.value) return;
-  await applyTimetableMemberSelection(seq);
-  if(seq!==loadSeq)return;
   hideLessonLogUI();
   dailyPrefill = null;
   elPrefillNote.style.display = "none"; elPrefillNote.innerHTML = "";
   elEmptyHint.textContent = "กำลังโหลดรายชื่อ...";
   try {
+    if (teachingCoverage.length && !isAdminUser) {
+      await prepareSubstituteAttendance(seq, selectionKey, linkedSessionId);
+      if (seq !== loadSeq) return;
+    }
+    if (!substituteView) {
+      await applyTimetableMemberSelection(seq);
+      if (seq !== loadSeq) return;
+      syncMixedCoveragePeriods();
+    }
     if (pickedSubject.subject_type === "บูรณาการ") {
       const ticked = getTickedMembers();
       if (!ticked.length) { elEmptyHint.textContent = "ติ๊กวิชาย่อยที่เช็คครั้งนี้อย่างน้อย 1 วิชา"; return; }
@@ -2136,6 +2272,149 @@ async function loadRosterFromSelection(seq = ++loadSeq) {
       rememberControls(); updateDock(); updateSessionMenu();
     }
   }
+}
+
+async function prepareSubstituteAttendance(seq, key, linkedSessionId) {
+  substituteView = null;
+  mixedCoverageChecks = new Map();
+  const integrated = pickedSubject.subject_type === "บูรณาการ";
+  const subjects = integrated ? memberSubjects : [pickedSubject];
+  const jobs = isAdminUser ? [] : substituteJobs(subjects
+    .filter(subject => subject.owner_id !== session.user.id).map(subject => subject.id));
+  if (!jobs.length) {
+    if (integrated) resetMixedCoveragePeriods();
+    return;
+  }
+  const ids = [...new Set(jobs.flatMap(job => job.checks.map(check => check.subject_id)))];
+  const { data, error } = await sb.from("attendance_sessions")
+    .select("*, attendance_records(student_id,status)")
+    .in("subject_id", ids).eq("session_date", elDate.value).order("created_at").order("id");
+  if (seq !== loadSeq) return;
+  if (error) throw new Error("โหลดครั้งที่เช็คชื่อไม่สำเร็จ: " + error.message);
+  const rows = data || [];
+  if (rows.some(row => row.created_by == null)) {
+    if (integrated) resetMixedCoveragePeriods();
+    return;
+  }
+  const { assigned, other } = buildSubstituteRounds(jobs, rows, session.user.id);
+  const rounds = [...assigned, ...other];
+  const selection = rounds.find(round => round.key === key || (linkedSessionId &&
+    [...round.bySubject.values()].some(row => row.id === linkedSessionId))) ||
+    assigned.find(job => !job.checked) || assigned[0];
+  if (subjects.some(subject => subject.owner_id === session.user.id)) {
+    const job = selection.readOnly ? assigned[0] : selection;
+    mixedCoverageChecks = new Map(job.checks.filter(check => check.periods != null)
+      .map(check => [check.subject_id, check.periods]));
+    const jobIds = new Set(job.checks.map(check => check.subject_id));
+    for (const cb of elMemberList.querySelectorAll(".member-cb")) {
+      if (!cb.disabled && jobIds.has(cb.dataset.id) && !acceptedMemberIds.has(cb.dataset.id) &&
+          cb.dataset.coverageSelected !== elDate.value) cb.checked = true;
+      if (jobIds.has(cb.dataset.id)) cb.dataset.coverageSelected = elDate.value;
+    }
+    return;
+  }
+  substituteView = { assigned, other, selection };
+  ++timetablePrefillToken;
+  document.getElementById("timetable-period-note").hidden = true;
+  if (integrated) {
+    const selectedIds = new Set(selection.checks.map(check => check.subject_id));
+    for (const cb of elMemberList.querySelectorAll(".member-cb")) {
+      cb.checked = !cb.disabled && selectedIds.has(cb.dataset.id);
+    }
+    elMemberPick.style.display = "none";
+  }
+  renderSubstituteJobs();
+}
+
+function resetMixedCoveragePeriods() {
+  for (const input of elMemberList.querySelectorAll(".member-periods[readonly]")) {
+    input.readOnly = false;
+    input.removeAttribute("aria-describedby");
+  }
+}
+
+function syncMixedCoveragePeriods() {
+  const note = document.getElementById("mixed-coverage-period-note");
+  note.hidden = !mixedCoverageChecks.size;
+  if (note.hidden) return;
+  for (const input of elMemberList.querySelectorAll(".member-periods")) {
+    const periods = mixedCoverageChecks.get(input.dataset.id);
+    input.readOnly = periods != null;
+    if (periods == null) input.removeAttribute("aria-describedby");
+    else {
+      input.value = fmtPeriods(periods);
+      input.setAttribute("aria-describedby", note.id);
+    }
+  }
+}
+
+function renderSubstituteJobs() {
+  const { assigned, other, selection } = substituteView;
+  const panel = document.getElementById("substitute-attendance");
+  const subjectName = id => allSubjects.find(subject => subject.id === id)?.name || "";
+  const chip = (round, label) => `<button type="button" class="chip${round === selection ? " active" : ""}"
+    aria-pressed="${round === selection}" data-substitute-round="${round.key}">${escapeHtml(label)}</button>`;
+  const checksText = job => job.checks.map(check => check.name +
+    (check.periods == null ? " · ยังไม่ระบุคาบ" : " " + fmtPeriods(check.periods) + " คาบ")).join(" · ");
+  const integrated = pickedSubject.subject_type === "บูรณาการ";
+  panel.hidden = false;
+  panel.innerHTML = `<h3 id="substitute-attendance-title">งานแทนของคุณวันนี้</h3>
+    <div class="substitute-chips">${assigned.map(job => chip(job, [substituteJobLabel(job), checksText(job),
+      job.checked ? "เช็คแล้ว" : "ยังไม่เช็ค"].join(" · "))).join("")}</div>
+    ${other.length ? `<p class="hint">ครั้งอื่นของวันนี้</p><div class="substitute-chips">
+      ${other.map((round, index) => chip(round, "ครั้งที่ " + (index + 1) + " · ดูอย่างเดียว")).join("")}</div>` : ""}
+    ${integrated ? `<div class="substitute-checks">${selection.checks.map((check, index) => {
+      const name = check.name || subjectName(check.subject_id);
+      if (check.periods != null) return `<p>${escapeHtml(name)} · ${fmtPeriods(check.periods)} คาบ</p>`;
+      const value = selection.bySubject.get(check.subject_id)?.periods_covered;
+      return `<label for="substitute-check-${index}">${escapeHtml(name)} · จำนวนคาบ</label>
+        <input id="substitute-check-${index}" data-coverage-periods="${escapeHtml(check.subject_id)}"
+          type="number" inputmode="decimal" min="0.5" step="0.5" value="${value == null ? "" : fmtPeriods(value)}">`;
+    }).join("")}</div>` : ""}
+    ${!selection.readOnly && selection.checks.some(check => check.periods != null)
+      ? '<p class="hint">กำหนดโดยผู้ลาหรือฝ่ายบุคคล ถ้าไม่ตรงให้แจ้งฝ่ายบุคคล</p>' : ""}`;
+}
+
+document.getElementById("substitute-attendance").addEventListener("click", async event => {
+  const button = event.target.closest("[data-substitute-round]");
+  if (!button || button.getAttribute("aria-pressed") === "true" || btnSave.disabled || !await confirmDiscard()) return;
+  const key = button.dataset.substituteRound;
+  hideStudents();
+  await loadRosterFromSelection(++loadSeq, key);
+  document.querySelector(`[data-substitute-round="${key}"]`)?.focus();
+});
+
+function renderSubstituteRoster() {
+  const { selection } = substituteView;
+  const scores = {};
+  for (const row of selection.bySubject.values()) {
+    for (const record of row.attendance_records || []) {
+      if (!(record.student_id in scores)) scores[record.student_id] = record.status;
+    }
+  }
+  const originalIndex = substituteView.assigned.indexOf(selection);
+  if (blockMode) {
+    blockRounds = [{ bySubject:selection.bySubject, originalIndex }];
+    blockEditRound = selection.bySubject.size ? 0 : null;
+  } else {
+    currentSession = selection.bySubject.get(currentSubjectId) || null;
+    if (currentSession) currentSession = { ...currentSession, originalIndex };
+    const check = selection.checks.find(check => check.subject_id === currentSubjectId);
+    writeCurrentPeriods(check?.periods ?? currentSession?.periods_covered ?? "");
+  }
+  elSessionNote.textContent = selection.readOnly ? "ครั้งของคนอื่น · ดูอย่างเดียว" :
+    selection.checked ? "กำลังแก้ไขครั้งของคุณ" : "บันทึกเป็นครั้งของคุณสำหรับงานแทนนี้";
+  renderStudents(scores, { usePrefill:!selection.readOnly && !selection.bySubject.size });
+  if (!selection.readOnly && selection.bySubject.size) return refreshLessonLogCard();
+}
+
+function substitutePeriods(subjectId) {
+  const check = substituteView?.selection.checks.find(item => item.subject_id === subjectId);
+  if (check?.periods != null) return Number(check.periods);
+  if (substituteView && pickedSubject.subject_type === "บูรณาการ") {
+    return Number(document.querySelector(`[data-coverage-periods="${subjectId}"]`)?.value);
+  }
+  return mixedCoverageChecks.has(subjectId) ? Number(mixedCoverageChecks.get(subjectId)) : null;
 }
 
 
@@ -2233,6 +2512,7 @@ async function loadPlainSubjectDay(seq = loadSeq) {
   await refreshMakeup(seq);
   if (seq !== loadSeq) return;
 
+  if (substituteView) return renderSubstituteRoster();
   const ok = await refreshDaySessions(seq);
   if (seq !== loadSeq) return;
   if (!ok) return;
@@ -2276,6 +2556,7 @@ async function loadBlockRoster(seq = loadSeq) {
   currentSession = null;
   daySessions = [];
 
+  if (substituteView) return renderSubstituteRoster();
   // โหลดครั้งที่เช็คไปแล้วของวันนี้ (ทุกวิชาที่ติ๊ก) มาจับเป็น "ครั้งที่" แล้วโชว์เป็นปุ่ม
   const ok = await loadBlockDaySessions(seq);
   if (seq !== loadSeq) return;
@@ -2734,6 +3015,14 @@ function renderStudents(scoreMap, { usePrefill = false } = {}) {
     risk.className = "attendance-risk";
     risk.innerHTML = studentAbsenceHtml(stu.id);
     info.appendChild(risk);
+    if (substituteView?.selection.readOnly) {
+      const statusText = document.createElement("span");
+      statusText.className = "substitute-student-status";
+      statusText.textContent = hasSavedValue ? status : "ยังไม่มีสถานะ";
+      row.append(number, info, statusText); elStudentList.appendChild(row);
+      if (!hasSavedValue) statusByStudent.delete(stu.id);
+      continue;
+    }
     const group = document.createElement("div");
     group.className = "status-buttons"; group.setAttribute("role", "group"); group.setAttribute("aria-label", "สถานะของ " + stu.name);
     const labels = ["มา", "ขาด", "ป่วย", "กิจ", "สาย"];
@@ -2780,7 +3069,9 @@ function readTickedStatuses() {
 
 function focusCurrentPeriods() {
   if (pickedSubject?.subject_type === "บูรณาการ") {
-    elMemberList.querySelector(".member-periods[data-id='" + currentSubjectId + "']")?.focus();
+    const input = substituteView ? document.querySelector(`[data-coverage-periods="${currentSubjectId}"]`) :
+      elMemberList.querySelector(".member-periods[data-id='" + currentSubjectId + "']");
+    input?.focus();
   } else elPeriods.focus();
 }
 
@@ -2797,31 +3088,39 @@ btnSave.addEventListener("click", async () => {
 
 // โหมดวิชาเดียว: สร้าง/แก้ไขครั้งที่เช็คชื่อ แล้ว upsert สถานะทุกคน
 async function saveSingleSubject() {
-  const periods = readCurrentPeriods();
+  const selection = substituteView?.selection;
+  if (selection && (selection.readOnly || !selection.checks.some(check => check.subject_id === currentSubjectId) ||
+      currentSession && currentSession.created_by !== session.user.id)) return;
+  const periods = substitutePeriods(currentSubjectId) ?? readCurrentPeriods();
   if (!isValidPeriods(periods)) { showToast(PERIODS_HINT, false); focusCurrentPeriods(); return; }
 
+  const subjectId = currentSubjectId;
+  const attendanceDate = selection ? elDate.value : null;
+  const statuses = selection ? readTickedStatuses() : null;
+  const editingSession = currentSession;
   let sessionId;
-  if (currentSession) {
+  if (editingSession) {
     // เคยมีครั้งนี้อยู่แล้ว แก้ไขจำนวนคาบได้ (เผื่อครูกรอกผิดตอนแรก)
     const { error } = await sb
       .from("attendance_sessions")
       .update({ periods_covered: periods })
-      .eq("id", currentSession.id);
+      .eq("id", editingSession.id);
     if (error) { showToast("แก้ไขครั้งที่เช็คชื่อไม่สำเร็จ: " + error.message, false); return; }
-    sessionId = currentSession.id;
+    sessionId = editingSession.id;
   } else {
     // ยังไม่เคยมี สร้างครั้งใหม่ (วันเดียวกันมีหลายครั้งได้ เช่น วันนี้เรียน 2 รอบ)
     const { data, error } = await sb
       .from("attendance_sessions")
-      .insert({ subject_id: currentSubjectId, session_date: elDate.value, periods_covered: periods })
+      .insert({ subject_id: subjectId, session_date: attendanceDate ?? elDate.value, periods_covered: periods })
       .select()
       .single();
     if (error) { showToast("สร้างครั้งเช็คชื่อไม่สำเร็จ: " + error.message, false); return; }
-    currentSession = data;
+    if (!selection || substituteView?.selection === selection) currentSession = data;
+    if (selection) selection.bySubject.set(currentSubjectId, data);
     sessionId = data.id;
   }
 
-  const rows = readTickedStatuses().map(r => ({ session_id: sessionId, student_id: r.student_id, status: r.status }));
+  const rows = (statuses || readTickedStatuses()).map(r => ({ session_id: sessionId, student_id: r.student_id, status: r.status }));
 
   // upsert อาศัย unique(session_id, student_id) กรอกซ้ำ = ทับค่าเดิม
   const { error } = await sb
@@ -2830,9 +3129,11 @@ async function saveSingleSubject() {
   if (error) { showToast("บันทึกไม่สำเร็จ: " + error.message, false); return; }
 
   showToast("บันทึกแล้ว " + rows.length + " คน", true);
+  if (selection && selection !== substituteView?.selection) return;
   clearDirty();
   await computeMissedMap([currentSubjectId]);
   await refreshMySubjects();
+  if (selection) return refreshSavedSubstitute(selection);
   elSessionNote.textContent = "บันทึกล่าสุดแล้ว — แก้ต่อได้ถ้าจำเป็น";
   await refreshDaySessions(); // ครั้งใหม่ที่เพิ่งสร้างจะโผล่เป็นปุ่มให้สลับได้
   const savedSession = daySessions.find(row => row.id === sessionId);
@@ -2846,14 +3147,20 @@ async function saveSingleSubject() {
 //    (วิชาไหนยังไม่มี session ในครั้งนั้น = insert เติมให้เข้าครั้งเดียวกัน)
 //  - เพิ่มครั้งใหม่ (blockEditRound == null) → insert สร้าง session ใหม่ให้ทุกวิชา
 async function saveBlock() {
+  const selection = substituteView?.selection;
+  if (selection && (selection.readOnly || blockMembers.some(member =>
+    !selection.checks.some(check => check.subject_id === member.id) ||
+    (selection.bySubject.has(member.id) && selection.bySubject.get(member.id).created_by !== session.user.id)))) return;
   const statuses = readTickedStatuses();
   if (statuses.length === 0) { showToast("ยังไม่มีรายชื่อให้บันทึก กดโหลดรายชื่อก่อน", false); return; }
+  const attendanceDate = selection ? elDate.value : null;
 
   // อ่านจำนวนคาบของแต่ละวิชาจากช่องรายวิชา (ต้อง > 0)
   const periodsBySubject = new Map();
   for (const m of blockMembers) {
-    const num = elMemberList.querySelector(".member-periods[data-id='" + m.id + "']");
-    const p = Number(num && num.value);
+    const num = selection ? document.querySelector(`[data-coverage-periods="${m.id}"]`) :
+      elMemberList.querySelector(".member-periods[data-id='" + m.id + "']");
+    const p = substitutePeriods(m.id) ?? Number(num && num.value);
     if (!isValidPeriods(p)) { showToast("วิชา \"" + m.name + "\": " + PERIODS_HINT, false); num?.focus(); return; }
     periodsBySubject.set(m.id, p);
   }
@@ -2867,7 +3174,7 @@ async function saveBlock() {
     const validStatuses = statuses;
 
     let sessionId;
-    const existing = editing ? round.bySubject.get(m.id) : null;
+    const existing = selection ? selection.bySubject.get(m.id) : editing ? round.bySubject.get(m.id) : null;
     if (existing) {
       const { error } = await sb
         .from("attendance_sessions")
@@ -2882,7 +3189,7 @@ async function saveBlock() {
     } else {
       const { data: sess, error } = await sb
         .from("attendance_sessions")
-        .insert({ subject_id: m.id, session_date: elDate.value, periods_covered: periodsBySubject.get(m.id) })
+        .insert({ subject_id: m.id, session_date: attendanceDate ?? elDate.value, periods_covered: periodsBySubject.get(m.id) })
         .select()
         .single();
       if (error) {
@@ -2891,6 +3198,7 @@ async function saveBlock() {
         return;
       }
       sessionId = sess.id;
+      if (selection) selection.bySubject.set(m.id, sess);
     }
 
     const rows = validStatuses.map(r => ({ session_id: sessionId, student_id: r.student_id, status: r.status }));
@@ -2906,10 +3214,12 @@ async function saveBlock() {
   }
 
   showToast((editing ? "อัปเดตแล้ว " : "บันทึกแล้ว ") + statuses.length + " คน ใน " + done + " วิชาย่อย", true);
+  if (selection && selection !== substituteView?.selection) return;
   clearDirty();
   await refreshMySubjects();
   // อัปเดตคาบขาดสะสม + โหลดครั้งที่ใหม่ (ไม่ซ่อนรายชื่อ — เห็นครั้งที่แล้ว ไม่ต้องกันกดซ้ำ)
   await computeMissedMap(blockMembers.map(m => m.id));
+  if (selection) return refreshSavedSubstitute(selection);
   const wasEditing = editing;
   const prevRound = blockEditRound;
   const ok = await loadBlockDaySessions();
@@ -2919,8 +3229,27 @@ async function saveBlock() {
   else await selectBlockRound(blockRounds.length - 1); // ครั้งใหม่ที่เพิ่งสร้าง = ครั้งสุดท้าย
 }
 
+async function refreshSavedSubstitute(selection) {
+  if (selection !== substituteView?.selection) return;
+  const seq = loadSeq;
+  try {
+    await prepareSubstituteAttendance(seq, selection.key);
+    if (seq !== loadSeq) return;
+    if (substituteView) await renderSubstituteRoster();
+    else await loadRosterFromSelection();
+  } catch (error) {
+    if (seq === loadSeq) {
+      hideStudents();
+      showToast(error.message, false);
+    }
+  }
+}
+
 function hideStudents() {
   hideLessonLogUI();
+  substituteView = null;
+  mixedCoverageChecks = new Map();
+  document.getElementById("substitute-attendance").hidden = true;
   elStudentsCard.style.display = "none";
   elEmptyHint.style.display = "block";
   currentSession = null;
@@ -3453,7 +3782,7 @@ async function openLinkedLessonLog() {
     }
     elSubject.value = subject.id;
     elDate.value = target.session_date;
-    coveredSubjectIds = (await getMyCoverageFor(elDate.value)).subjectIds;
+    applyTeachingCoverage(await loadTeachingCoverage(elDate.value));
     await selectSubject(false);
     elPeriods.value = target.periods_covered;
     if (subject.subject_type === "บูรณาการ") {
@@ -3474,8 +3803,11 @@ async function openLinkedLessonLog() {
       elClassroom.value = ALL_ROOMS_VALUE;
       acceptedClassroomValue = ALL_ROOMS_VALUE;
     }
-    await loadRosterFromSelection();
-    if (blockMode) {
+    await loadRosterFromSelection(++loadSeq, undefined, sessionId);
+    if (substituteView) {
+      if (![...substituteView.selection.bySubject.values()].some(row => row.id === sessionId))
+        throw new Error("เปิดคาบจากลิงก์ไม่ได้ กรุณาเลือกวิชา วันที่ และครั้งที่เช็คชื่ออีกครั้ง");
+    } else if (blockMode) {
       const roundIndex = blockRounds.findIndex(round => round.bySubject.get(target.subject_id)?.id === sessionId);
       if (roundIndex < 0) throw new Error("เปิดคาบจากลิงก์ไม่ได้ กรุณาเลือกวิชา วันที่ และครั้งที่เช็คชื่ออีกครั้ง");
       await selectBlockRound(roundIndex);
@@ -3492,11 +3824,12 @@ async function openLinkedLessonLog() {
 try { academicYears = await getAcademicYears(); } catch (error) { showToast(error.message, false); }
 elFilterTerm.value = academicTermOf(elDate.value, academicYears) || "";
 await populateGradeOptions();
+const initialCoverageDate = elDate.value;
 try {
-  const coverage = await getMyCoverageFor(elDate.value);
-  coveredSubjectIds = coverage.subjectIds;
+  const coverage = await loadTeachingCoverage(initialCoverageDate);
+  if (elDate.value === initialCoverageDate) applyTeachingCoverage(coverage);
 } catch (error) {
-  showToast(error.message, false);
+  if (elDate.value === initialCoverageDate) showToast(error.message, false);
 }
 await loadSubjects();
 await openLinkedLessonLog();
