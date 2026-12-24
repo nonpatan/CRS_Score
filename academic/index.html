@@ -143,6 +143,9 @@
     padding: 8px 0; border-top: 1px dashed var(--line); font-size: 14px;
   }
   .student-line .who { font-weight: 500; }
+  .unenrolled-list .student-line { display:block; overflow-wrap:anywhere; }
+  .unenrolled-list summary { min-height:44px; }
+  .unenrolled-list ul { margin:4px 0 0; padding-inline-start:20px; }
   .student-line .where { color: var(--muted); font-size: 13px; }
   .student-line .val { text-align: right; white-space: nowrap; color: var(--amber); font-weight: 600; }
   .student-line .val.critical { color: var(--danger); }
@@ -356,7 +359,7 @@
       <a href="retention.html">เรียนซ้ำชั้น</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261222-3"></script>
+    <script src="../app-shell.js?v=20261224-6"></script>
   </header>
 
   <main class="academic-content">
@@ -436,9 +439,10 @@ import {
   listSelectableYears, academicYearOf, academicTermOf, bangkokNow, toDateStr,
   getSetting, setSetting,
   loadAcademicOverviewData, buildAcademicOverview,
+  findUnenrolledStudents, attendanceRoomLabel, fetchAllRowsByIds,
   loadThemeWorkData, buildThemeWorkUnits, summarizeThemeWorks, themeWorkCountdown,
   themeWorkDaysLeft, THEME_WORK_REMINDER_LEAD_DAYS
-} from "../supabase-client.js?v=20261224-4";
+} from "../supabase-client.js?v=20261224-5";
 
 import { gradeQueueCounts, watchGradeRequests } from "./grade-lock.js?v=9";
 
@@ -570,6 +574,7 @@ async function populateYears() {
 // ---------- ช่องตั้งเกณฑ์ประถม (admin เท่านั้น — ตัวจริงกันด้วย RLS ของ app_settings) ----------
 async function setupAdminSetting() {
   const profile = await getProfile(session.user.id);
+  if (profile?.name || profile?.email) overviewOwnerNames.set(session.user.id, profile.name || profile.email);
   if (!profile || profile.role !== "admin") return;
   const box = document.getElementById("admin-setting");
   const input = document.getElementById("primary-percent");
@@ -593,8 +598,10 @@ async function setupAdminSetting() {
       return;
     }
     primaryWarnPercent = value;
-    msg.textContent = "บันทึกแล้ว — กำลังคำนวณใหม่…";
-    await render();
+    if (cachedRaw) {
+      msg.textContent = "บันทึกแล้ว — กำลังคำนวณใหม่…";
+      await render();
+    }
     msg.textContent = "บันทึกแล้ว · ใช้เกณฑ์ " + value + "% กับชั้นประถม";
   });
 }
@@ -785,16 +792,18 @@ function filterReadiness(readiness, coverage, term2Open) {
   return { groups, waitingCount: waiting ? coverage.filter(c => c.subject.term === "2").length : 0 };
 }
 
-function renderReadiness(overview, term2Open, needsTerm2Date, themeInfo = null, currentYear = null) {
+function renderReadiness(overview, term2Open, needsTerm2Date, themeInfo = null, currentYear = null, unenrolled = []) {
   const r = overview.readiness;
   const { groups, waitingCount } = filterReadiness(r, overview.coverage, term2Open);
+  groups.unenrolled = unenrolled;
   const blocks = [
     { key:"noPeriods", title:"วิชาที่ยังไม่ตั้งจำนวนคาบ", why:"สูตร มส. ใช้คาบทั้งรอบเป็นตัวหาร วิชาที่ยังไม่ตั้งจะไม่ขึ้นเตือน", fix:"จัดการโครงสร้าง", href:"manage.html" },
     { key:"noEnrollment", title:"วิชาที่ยังไม่มีนักเรียนลงทะเบียน", why:"หน้ากรอกคะแนน/เช็คชื่อ/สรุปผล จะว่างเปล่าเหมือนไม่มีเด็กในวิชา", fix:"เพิ่มทั้งห้องที่จัดการโครงสร้าง", href:"manage.html" },
     { key:"noSession", title:"วิชาที่ยังไม่เคยเช็คชื่อเลย", why:"ไม่มีข้อมูลการขาดเรียน จึงเฝ้าระวัง มส. ของวิชานี้ไม่ได้", fix:"เริ่มที่หน้าเช็คชื่อระดับพื้นฐาน", href:"attendance.html" },
     { key:"noOwner", title:"วิชาที่ยังไม่มีเจ้าของ", why:"มีแต่ผู้ดูแลระบบที่แก้โครงสร้าง/คะแนนของวิชานี้ได้", fix:"ตั้งเจ้าของวิชาที่จัดการโครงสร้าง", href:"manage.html" },
     { key:"yearless", title:"วิชาที่ยังไม่กรอกปีการศึกษา", why:"หายจากทุกรายงานที่กรองด้วยปี (รวมหน้านี้ด้วย)", fix:"เติมปีที่จัดการโครงสร้าง", href:"manage.html" },
-    { key:"noPlacement", title:"นักเรียนที่ยังไม่มีชั้นของปีนี้", why:"รายงานที่อิงชั้นรายปีจะมองไม่เห็นเด็กกลุ่มนี้", fix:"ตรวจที่หน้านักเรียน", href:"students.html" }
+    { key:"noPlacement", title:"นักเรียนที่ยังไม่มีชั้นของปีนี้", why:"รายงานที่อิงชั้นรายปีจะมองไม่เห็นเด็กกลุ่มนี้", fix:"ตรวจที่หน้านักเรียน", href:"students.html" },
+    { key:"unenrolled", title:"นักเรียนที่ยังไม่ได้ลงบางวิชา" }
   ];
   const rows = [];
   if (needsTerm2Date) rows.push({ kind:"ตั้งค่า", title:"ยังไม่ได้ตั้งวันเปิดภาคเรียนที่ 2", why:"ระบบจึงแยกไม่ได้ว่าวิชาภาค 2 ค้างจริง หรือแค่ยังไม่ถึงเวลา", fix:"ตั้งวันเปิดภาคเรียน", href:"manage.html" });
@@ -813,7 +822,8 @@ function renderReadiness(overview, term2Open, needsTerm2Date, themeInfo = null, 
   for (const block of blocks) {
     const items = groups[block.key];
     if (!items.length) continue;
-    rows.push({ ...block, kind:"ค้าง", title:block.title + " " + items.length + (block.key === "noPlacement" ? " คน" : " วิชา"), items });
+    const unit = block.key === "noPlacement" || block.key === "unenrolled" ? " คน" : " วิชา";
+    rows.push({ ...block, kind:"ค้าง", title:block.title + " " + items.length + unit, items });
   }
   if (waitingCount) rows.push({ kind:"รอภาค 2", title:waitingCount + " วิชา ยังไม่มีนักเรียนและยังไม่เช็คชื่อ", why:"ภาคยังไม่เปิด จึงไม่นับเป็นงานค้าง" });
   if ((r.gradesWithoutSubjects || []).length) rows.push({ kind:"ข้อมูล", title:"ชั้นที่ยังไม่มีวิชาในปีนี้: " + r.gradesWithoutSubjects.join(" · ") });
@@ -829,10 +839,19 @@ function renderReadiness(overview, term2Open, needsTerm2Date, themeInfo = null, 
     "<div class='dashboard-item' data-kind='" + row.kind + "'><div class='item-title'><span class='alert-kind'>" + row.kind + "</span><span>" + esc(row.title) + "</span></div>" +
     (row.why ? "<div class='item-meta'>" + esc(row.why) + "</div>" : "") +
     (row.href ? "<a class='item-link' href='" + row.href + "'>" + esc(row.fix) + " →</a>" : "") +
-    (row.items ? "<details><summary>ดูรายการ</summary>" + (row.key === "noPlacement"
+    (row.key === "unenrolled" ? unenrolledStudentDetails(row.items) :
+      row.items ? "<details><summary>ดูรายการ</summary>" + (row.key === "noPlacement"
       ? row.items.map(s => lineHtml(esc(s.name) + (s.grade_level ? " <span class='subject-note'>· ปัจจุบัน " + esc(s.grade_level) + "</span>" : ""))).join("")
       : renderTermGroups(groupByTerm(row.items), subjectLines)) + "</details>" : "") + "</div>"
   ).join("");
+}
+
+function unenrolledStudentDetails(items) {
+  return "<details class='unenrolled-list'><summary>ดูรายการ</summary>" + items.map(({ student, room, subjects }) =>
+    "<div class='student-line'><strong>" + esc(student.name) + " (" + esc(student.student_no) + ")</strong> · " + esc(room) +
+    "<ul>" + subjects.map(subject => "<li>" + esc([subject.code, subject.name].filter(Boolean).join(" ")) + " · " +
+      esc(overviewOwnerNames.get(subject.owner_id) || "ไม่ระบุครู") + "</li>").join("") + "</ul></div>"
+  ).join("") + "</details>";
 }
 
 function pickCoverageRows(list, noEnrollmentIds, members) {
@@ -928,6 +947,8 @@ function renderCoverage(overview, term2Open, members) {
 
 // ---------- โหลด + วาดทั้งหน้า ----------
 let cachedRaw = null;
+let overviewUnenrolled = [];
+const overviewOwnerNames = new Map();
 let themeInfo = null;
 let readinessContext = null;
 let themeLoadGeneration = 0;
@@ -967,7 +988,7 @@ async function loadThemeWorkOverview(year, term, today, isCurrentYear, generatio
     themeInfo = { year, term, window:data.window, summary:summarizeThemeWorks(units), today, isCurrentYear };
     renderThemeWorkCard(themeInfo);
     if (readinessContext) renderReadiness(readinessContext.overview,
-      readinessContext.term2Open, readinessContext.needsTerm2Date, themeInfo, readinessContext.currentYear);
+      readinessContext.term2Open, readinessContext.needsTerm2Date, themeInfo, readinessContext.currentYear, overviewUnenrolled);
   } catch {
     if (generation !== themeLoadGeneration) return;
     // เมื่อเช็คสิทธิ์ไม่ได้ ไม่ทราบว่าผู้ใช้มีสิทธิ์ดูข้อมูลโรงเรียนหรือไม่
@@ -1045,38 +1066,73 @@ async function render() {
   renderGrades(overview);
   renderRemarks(overview);
   readinessContext = { overview, term2Open, needsTerm2Date, currentYear };
-  renderReadiness(overview, term2Open, needsTerm2Date, themeInfo, currentYear);
+  renderReadiness(overview, term2Open, needsTerm2Date, themeInfo, currentYear, overviewUnenrolled);
   renderCoverage(overview, term2Open, cachedRaw.members || []);
 
   elState.hidden = true;
   elContent.hidden = false;
 }
 
+async function loadOverviewUnenrolled(raw, currentYear, term) {
+  if (String(raw.year) !== String(currentYear)) return [];
+  const subjects = raw.subjects.filter(subject => !subject.term || String(subject.term) === term);
+  const missing = findUnenrolledStudents({ subjects, enrollments: raw.enrollments, placements: raw.placements });
+  const items = new Map();
+  const ownerIds = new Set();
+  for (const group of missing) {
+    const subject = group.subject;
+    if (subject.owner_id && !overviewOwnerNames.has(subject.owner_id)) ownerIds.add(subject.owner_id);
+    for (const student of group.students) {
+      if (!items.has(student.id)) items.set(student.id, {
+        student, room: attendanceRoomLabel(group.grade_level, group.classroom), subjects: []
+      });
+      items.get(student.id).subjects.push(subject);
+    }
+  }
+  if (ownerIds.size) {
+    const { data } = await fetchAllRowsByIds(ids => sb.from("profiles").select("id,name,email").in("id", ids), [...ownerIds])
+      .catch(() => ({ data: [] }));
+    for (const profile of data || []) overviewOwnerNames.set(profile.id, profile.name || profile.email);
+  }
+  return [...items.values()].sort((a, b) => a.room.localeCompare(b.room, "th", { numeric: true }) ||
+    a.student.name.localeCompare(b.student.name, "th"));
+}
+
 async function loadYear(year) {
   if (!year) return;
   const generation = ++themeLoadGeneration;
+  cachedRaw = null;
+  overviewUnenrolled = [];
+  elScope.textContent = "";
   themeInfo = null;
   examExpanded = false;
   elExamCard.hidden = true;
   readinessContext = null;
   elThemeCard.hidden = true;
   showState("กำลังประมวลผลข้อมูลทั้งปีการศึกษา…");
+  let raw;
   try {
-    cachedRaw = await loadAcademicOverviewData(year);
+    raw = await loadAcademicOverviewData(year);
   } catch (e) {
-    showState(e.message || "โหลดข้อมูลไม่สำเร็จ");
+    if (generation === themeLoadGeneration) showState(e.message || "โหลดข้อมูลไม่สำเร็จ");
     return;
   }
-  if (!cachedRaw.subjects.length) {
+  if (generation !== themeLoadGeneration) return;
+  if (!raw.subjects.length) {
     showState("ปีการศึกษา " + year + " ยังไม่มีวิชาในระบบ");
     return;
   }
-  await render();
   const today = toDateStr(bangkokNow());
   const datedYears = selectableYears.filter(y => y.start_date);
-  const isCurrentYear = String(year) === String(academicYearOf(today, datedYears));
-  const term = isCurrentYear ? academicTermOf(today, datedYears) || "1" : "2";
-  void loadThemeWorkOverview(year, term, today, isCurrentYear, generation);
+  const currentYear = academicYearOf(today, datedYears);
+  const isCurrentYear = String(year) === String(currentYear);
+  const term = isCurrentYear ? academicTermOf(today, datedYears) : null;
+  const unenrolled = await loadOverviewUnenrolled(raw, currentYear, term);
+  if (generation !== themeLoadGeneration) return;
+  cachedRaw = raw;
+  overviewUnenrolled = unenrolled;
+  await render();
+  void loadThemeWorkOverview(year, isCurrentYear ? term || "1" : "2", today, isCurrentYear, generation);
   void loadExamCloseOverview(year, generation);
 }
 

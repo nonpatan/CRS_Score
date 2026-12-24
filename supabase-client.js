@@ -1589,7 +1589,7 @@ const studentPlacementsInFlight = new Map();
 export async function getStudentPlacements(year, studentIds = null) {
   if (!year) return { data: [], error: null };
 
-  const columns = "id,student_id,year,grade_level,classroom,student:student_id(id,student_no,name,graduated,left_school,student_type)";
+  const columns = "id,student_id,year,grade_level,classroom,student:student_id(id,student_no,name,graduated,left_school,student_type,created_at)";
   const order = ["grade_level", "classroom", "id"];
   if (Array.isArray(studentIds)) {
     const { data, error } = await fetchAllRowsByIds(ids => sb.from("student_year_placements")
@@ -2725,7 +2725,7 @@ export async function loadAcademicOverviewData(year) {
   const islamicIds = await loadIslamicCurriculumIds();
   const isGeneral = subject => !isKindergartenSubject(subject) && !isIslamicSubject(subject, islamicIds);
   const { data: yearSubjects, error: subjErr } = await sb.from("subjects")
-    .select("id,name,code,level,grade_level,subject_type,total_periods,owner_id,term,curriculum_id")
+    .select("id,name,code,level,grade_level,subject_type,total_periods,owner_id,year,term,curriculum_id")
     .eq("year", year);
   if (subjErr) throw new Error("โหลดรายวิชาไม่สำเร็จ: " + subjErr.message);
   const subjects = (yearSubjects || []).filter(isGeneral);
@@ -2776,6 +2776,62 @@ export function attendanceRoomLabel(grade, classroom) {
   if (!g) return c;
   if (!c) return g;
   return c.startsWith(g) ? c : g + "/" + c;
+}
+
+// เทียบวันปฏิทินไทยกับเวลาที่ฝ่ายทะเบียนเพิ่มนักเรียนเข้าระบบ
+export function studentRegisteredByDate(student, date) {
+  const timestamp = Date.parse(student.created_at);
+  if (!Number.isFinite(timestamp)) return true;
+  return new Date(timestamp + 7 * 60 * 60 * 1000).toISOString().slice(0, 10) <= date;
+}
+
+export function enrollmentSiblingKey(subject) {
+  return JSON.stringify([subjectCodeKey(subject), subject.grade_level, String(subject.year), String(subject.term ?? "")]);
+}
+
+// ผู้เรียกเลือกปีและภาคปัจจุบันก่อน ส่วนวันที่ใช้เฉพาะหน้าเช็คชื่อที่ย้อนวันได้
+export function findUnenrolledStudents({ subjects, enrollments, placements, date = null }) {
+  const roomsByGrade = new Map();
+  for (const placement of placements) {
+    const { year, grade_level, classroom, student } = placement;
+    if (!student || student.graduated || student.left_school || !isRegularStudent(student) ||
+        !attendanceRoomKey(grade_level, classroom) || (date && !studentRegisteredByDate(student, date))) continue;
+    const gradeKey = JSON.stringify([String(year), grade_level]);
+    if (!roomsByGrade.has(gradeKey)) roomsByGrade.set(gradeKey, new Map());
+    const rooms = roomsByGrade.get(gradeKey);
+    if (!rooms.has(classroom)) rooms.set(classroom, new Map());
+    rooms.get(classroom).set(student.id, student);
+  }
+
+  const eligibleSubjects = subjects.filter(s => s.subject_type !== "บูรณาการ" && !isKindergartenSubject(s));
+  const studentsBySubject = new Map(eligibleSubjects.map(s => [s.id, new Set()]));
+  for (const { subject_id, student_id } of enrollments) studentsBySubject.get(subject_id)?.add(student_id);
+
+  const studentsBySibling = new Map();
+  for (const subject of eligibleSubjects) {
+    const key = enrollmentSiblingKey(subject);
+    if (!studentsBySibling.has(key)) studentsBySibling.set(key, new Set());
+    for (const id of studentsBySubject.get(subject.id)) studentsBySibling.get(key).add(id);
+  }
+
+  const missing = [];
+  for (const subject of eligibleSubjects) {
+    const rooms = roomsByGrade.get(JSON.stringify([String(subject.year), subject.grade_level]));
+    if (!rooms) continue;
+    const enrolled = studentsBySubject.get(subject.id);
+    if (!enrolled.size) continue;
+    const siblings = studentsBySibling.get(enrollmentSiblingKey(subject));
+    for (const [classroom, room] of rooms) {
+      const students = [...room.values()];
+      const count = students.filter(student => enrolled.has(student.id)).length;
+      if (!count || count * 2 < students.length) continue;
+      const unenrolled = students.filter(student => !siblings.has(student.id));
+      if (unenrolled.length) missing.push({
+        subject, grade_level: subject.grade_level, classroom, students: unenrolled
+      });
+    }
+  }
+  return missing;
 }
 
 // ห้องของ session อ่านจากห้องรายวันของวันนั้นก่อน แล้วค่อยถอยไป placement ของปี

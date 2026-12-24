@@ -366,7 +366,7 @@ function syncFinanceKpiTones() {
         },
         "attendance.html": {
           title: "เช็คชื่อรายวิชาระดับพื้นฐาน",
-          description: "แตะวิชาของฉัน แล้วแตะสถานะเฉพาะคนที่ไม่ได้มา",
+          description: "แตะวิชาของฉัน แล้วเช็คสถานะให้ครบทุกคน",
           steps: ["เลือกวิชา", "แตะสถานะ", "บันทึก"]
         },
         "summary.html": {
