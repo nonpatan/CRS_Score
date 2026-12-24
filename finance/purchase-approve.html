@@ -304,7 +304,7 @@ import {
   PURCHASE_BUCKET, STATUS_TEXT, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemsEstimate,
   loadDetails, loadStockCatalog, neededState, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel,
   sameStockUnit, statusChip, stockAvailability, stockFlow, unitLabel, valueOf
-} from "./purchase-core.js?v=20261219-1";
+} from "./purchase-core.js?v=20261224-1";
 import { entryLabel } from "./acc-core.js?v=20261215-1";
 
 const session = await requireAuth();
@@ -580,12 +580,19 @@ if (session) {
       const row = UUID.test(id) && valueOf(await requestQuery()
         .select("*").eq("id", id).in("status", [...Object.keys(historyDates), "waiting", "returned", "approved"]).maybeSingle());
       if (!row) throw new Error("ไม่มีสิทธิ์ดูใบนี้");
-      const [data, accounting] = await Promise.all([loadDetails(row), loadAccountingStatuses([row])]);
+      const [data, accounting, received] = await Promise.all([
+        loadDetails(row),
+        loadAccountingStatuses([row]),
+        ["bought", "received"].includes(row.status)
+          ? fetchAllRows(() => sb.rpc("supply_purchase_received", { p_request:row.id }), ["move_date", "move_id"])
+            .then(valueOf).catch(() => [])
+          : []
+      ]);
       if (revision !== ticket) return;
       title.innerHTML = reqLabel(row, true);
       const chip = accountingChip(row, accounting);
       body.innerHTML = `<p class="meta">ผู้ขอ · ${esc(row.requester_name)}</p>${chip ? `<p class="chips">${chip}</p>` : ""}`
-        + detailsMarkup(data, today);
+        + detailsMarkup({ ...data, received }, today);
       bindReceipts(body, data.files, el("receipt-dialog"));
     } catch (error) {
       if (revision !== ticket) return;

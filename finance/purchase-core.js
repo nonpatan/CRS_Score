@@ -173,7 +173,7 @@ export function timelineMarkup(events) {
     <ol class="purchase-items">${events.map(event => `<li>${esc(eventText(event))}</li>`).join("")}</ol></details>` : "";
 }
 
-export function detailsMarkup({ request, items, events, files }, today) {
+export function detailsMarkup({ request, items, events, files, received = [] }, today) {
   const cancelled = request.status === "cancelled" && request.cancel_reason;
   const decision = request.status === "rejected" && request.decision_note;
   const note = cancelled || decision;
@@ -184,6 +184,12 @@ export function detailsMarkup({ request, items, events, files }, today) {
     ${files.length ? `<ul class="receipt-list">${files.map((file, index) =>
       `<li><button type="button" class="ghost" data-receipt="${index}">${file.file_path.endsWith(".pdf") ? "เปิด PDF" : "ดูภาพ"} ${index + 1}</button></li>`
     ).join("")}</ul><p class="notice" data-file-error role="alert" hidden></p>` : ""}`;
+  const keptInStock = received.length ? `
+    <h3>เก็บเข้าคลังโรงเรียน</h3>
+    <ul class="purchase-items">${received.map(move => `<li class="multiline">${esc(
+      [`${move.item_name} ${Number(move.qty)} ${move.unit}`, thaiShortDateText(move.move_date), move.created_by_name]
+        .filter(Boolean).join(" · ")
+    )}</li>`).join("")}</ul>` : "";
   return `
     <p class="chips">${statusChip(request)} ${request.self_approved ? '<span class="chip">อนุมัติใบของตนเอง</span>' : ""}</p>
     <p class="multiline purpose">${esc(request.purpose)}</p>
@@ -191,7 +197,7 @@ export function detailsMarkup({ request, items, events, files }, today) {
     ${note ? `<p class="notice multiline">${cancelled ? "เหตุผลที่ยกเลิก" : "เหตุผลที่ไม่อนุมัติ"} · ${esc(note)}</p>` : ""}
     ${request.status === "approved" ? `<p class="hint">${request.for_stock ? "ผู้จัดการกำลังจัดซื้อเพื่อเติมคลัง" : "ผู้จัดการอนุมัติแล้ว กำลังจัดซื้อ"}</p>` : ""}
     ${request.status === "issued" ? '<p class="hint">ได้รับของจากคลังแล้ว</p>' : ""}
-    <h3>รายการของ</h3>${itemsMarkup(items, request.status)}${bought}
+    <h3>รายการของ</h3>${itemsMarkup(items, request.status)}${bought}${keptInStock}
     ${timelineMarkup(events)}`;
 }
 

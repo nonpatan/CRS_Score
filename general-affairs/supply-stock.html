@@ -208,10 +208,22 @@
     <section id="count-print" aria-label="ใบตรวจนับวัสดุ"></section>
 
     <dialog id="move-dialog" class="overlay modal no-print" aria-labelledby="move-title">
-      <form id="move-form">
+      <form id="move-form" novalidate>
         <h2 id="move-title"></h2>
         <p id="move-item"></p>
-        <p id="receive-help" class="hint" hidden>ของที่ซื้อผ่านใบขอซื้อหรือใบเติมคลัง ระบบรับเข้าให้เองแล้ว ไม่ต้องลงซ้ำ</p>
+        <p id="receive-help" class="hint" hidden>ของที่ผูกคลังไว้ตอนกดซื้อแล้ว และใบเติมคลัง ระบบรับเข้าให้เองแล้ว ไม่ต้องลงซ้ำ</p>
+        <div id="move-purchase-fields" hidden>
+          <div id="purchase-search-field" class="field" hidden>
+            <label for="purchase-search">ค้นเลขใบ ชื่อของ หรือผู้ขอ</label>
+            <input id="purchase-search" type="search" autocomplete="off" aria-controls="move-purchase">
+          </div>
+          <div class="field">
+            <label for="move-purchase">มาจากใบขอซื้อ (ถ้ามี)</label>
+            <select id="move-purchase" aria-describedby="move-purchase-status move-purchase-help" disabled></select>
+            <p id="move-purchase-status" class="hint" role="status" hidden></p>
+            <p id="move-purchase-help" class="hint" hidden></p>
+          </div>
+        </div>
         <div class="field">
           <label for="move-qty">จำนวนที่ต้องการ *</label>
           <input id="move-qty" type="number" inputmode="decimal" min=".01" max="99999999.99" step=".01" required aria-describedby="move-balance move-qty-error">
@@ -224,7 +236,7 @@
         </div>
         <div class="field">
           <label id="move-note-label" for="move-note">หมายเหตุ</label>
-          <textarea id="move-note" rows="2" maxlength="300" aria-describedby="move-note-help"></textarea>
+          <textarea id="move-note" rows="2" maxlength="300" aria-describedby="move-note-help move-error"></textarea>
           <p id="move-note-help" class="hint"></p>
         </div>
         <div class="field"><label for="move-date">วันที่ *</label><input id="move-date" type="date" required></div>
@@ -260,8 +272,12 @@
         <div class="field"><label for="item-name">ชื่อวัสดุ *</label><input id="item-name" type="text" maxlength="150" required aria-describedby="name-help item-name-error"><p id="name-help" class="hint">ระบุรุ่น/ขนาดให้ชัด เช่น หมึก HP 682 ดำ</p><p id="item-name-error" class="error" role="alert" hidden></p></div>
         <div class="field"><label for="item-unit">หน่วย *</label><input id="item-unit" type="text" maxlength="30" list="unit-list" required aria-describedby="unit-help"><p id="unit-help" class="hint" hidden>เปลี่ยนหน่วยไม่ได้ เพราะวัสดุนี้มีการเคลื่อนไหวแล้ว</p></div>
         <datalist id="unit-list"><option>ตลับ</option><option>รีม</option><option>ด้าม</option><option>กล่อง</option><option>แพ็ค</option><option>ชิ้น</option><option>อัน</option><option>ขวด</option><option>ม้วน</option><option>แผ่น</option><option>ชุด</option></datalist>
-        <div class="field"><label for="item-category">หมวด</label><input id="item-category" type="text" maxlength="60" list="category-list"></div>
-        <datalist id="category-list"></datalist>
+        <div class="field"><label for="item-category">หมวด</label><select id="item-category"></select></div>
+        <div id="item-category-new-field" class="field" hidden>
+          <label for="item-category-new">ชื่อหมวดใหม่ *</label>
+          <input id="item-category-new" type="text" maxlength="60" aria-describedby="item-category-new-error" disabled>
+          <p id="item-category-new-error" class="error" role="alert" hidden></p>
+        </div>
         <div class="field"><label for="item-reorder">จุดสั่งเพิ่ม</label><input id="item-reorder" type="number" inputmode="decimal" min="0" max="99999999.99" step=".01" aria-describedby="reorder-help"><p id="reorder-help" class="hint">เหลือเท่านี้หรือน้อยกว่าจะขึ้นป้ายควรสั่งเพิ่ม</p></div>
         <div class="field"><label for="item-note">หมายเหตุ</label><textarea id="item-note" rows="2" maxlength="300"></textarea></div>
         <p id="item-error" class="error" role="alert" hidden></p>
@@ -277,7 +293,7 @@
 import { sb, requireAuth, signOut, fetchAllRows, getAcademicYears, academicYearOf, academicYearRange,
   evalThaiDateStr, listStaffPicker, checkDepartment, applyRestrictedMenuAccess } from "../supabase-client.js?v=20261224-1";
 import { toCsv } from "../finance/acc-core.js?v=20261215-1";
-import { isPurchaseManager, reqLabel, UUID, valueOf } from "../finance/purchase-core.js?v=20261219-1";
+import { isPurchaseManager, reqLabel, sameStockUnit, UUID, valueOf } from "../finance/purchase-core.js?v=20261219-1";
 import { KIND_TEXT, formatQty, moveText, countPreview, stockState } from "./supply-core.js?v=1";
 
 const session = await requireAuth();
@@ -308,6 +324,9 @@ if (session) {
   let staffList = null;
   let moveItem = null;
   let moveKind = null;
+  let moveRevision = 0;
+  let movePurchaseLines = [];
+  let unavailablePurchase = null;
   let editingItem = null;
   let historyReady = false;
   let historyRows = [];
@@ -594,7 +613,11 @@ if (session) {
     const values = categories.map(category => [category, category]);
     options(el("stock-category"), "ทุกหมวด", values);
     options(el("count-category"), "ทุกหมวด", values);
-    el("category-list").replaceChildren(...categories.map(category => new Option(category, category)));
+    const category = el("item-category");
+    options(category, "ไม่ระบุหมวด", values);
+    const addCategory = new Option("＋ เพิ่มหมวดใหม่", "__new_category__");
+    addCategory.dataset.newCategory = "true";
+    category.append(addCategory);
     options(el("history-item"), "ทุกรายการ", stock.map(row => [row.item_id, row.name]));
     readHistoryItemFromUrl();
     renderStock();
@@ -904,12 +927,128 @@ if (session) {
       ? "ใช้ทำอะไร" + (required ? " *" : "") : "หมายเหตุ";
   }
 
+  function purchaseLineLabel(line) {
+    const action = line.is_return ? "จ่ายผู้ขอ" : "ซื้อ";
+    return `${reqLabel(line)} · ${line.description} · ${action} ${formatQty(line.qty_max)} ${line.unit.trim()} · ${line.requester_name}`;
+  }
+
+  function renderMovePurchases() {
+    const select = el("move-purchase");
+    const selected = select.value;
+    const term = el("purchase-search").value.trim().toLocaleLowerCase("th");
+    select.replaceChildren(new Option("ไม่ได้มาจากใบขอซื้อ", ""));
+    if (unavailablePurchase) select.append(new Option(
+      purchaseLineLabel(unavailablePurchase) + " · เลือกรายการใหม่", unavailablePurchase.purchase_item_id));
+    for (const [isReturn, label] of [
+      [false, "ของที่เหลือ (ยังไม่เคยเข้าคลัง)"],
+      [true, "รับคืน (ระบบลงจ่ายให้ผู้ขอแล้ว)"]
+    ]) {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const line of movePurchaseLines) {
+        if (line.is_return !== isReturn) continue;
+        const text = purchaseLineLabel(line);
+        if (line.purchase_item_id === selected || text.toLocaleLowerCase("th").includes(term)) {
+          group.append(new Option(text, line.purchase_item_id));
+        }
+      }
+      if (group.children.length) select.append(group);
+    }
+    if ([...select.options].some(option => option.value === selected)) select.value = selected;
+  }
+
+  function selectedMovePurchase() {
+    const id = el("move-purchase").value;
+    return movePurchaseLines.find(line => line.purchase_item_id === id);
+  }
+
+  function purchaseQtyLeft(line) {
+    return Math.max(0, Math.round(Number(line.qty_max) * 100) - Math.round(Number(line.received) * 100));
+  }
+
+  const purchaseNoteError = "หมายเหตุยาวเกิน 200 ตัวอักษร กรุณาย่อก่อนบันทึก";
+
+  function validatePurchaseNote() {
+    if (el("move-purchase").value && el("move-note").value.length > 200) {
+      message("move-error", purchaseNoteError);
+      return false;
+    }
+    if (el("move-error").textContent === purchaseNoteError) message("move-error", "");
+    return true;
+  }
+
+  function updateMovePurchase() {
+    const select = el("move-purchase");
+    if (unavailablePurchase && select.value !== unavailablePurchase.purchase_item_id) {
+      unavailablePurchase = null;
+      renderMovePurchases();
+    }
+    const line = selectedMovePurchase();
+    const left = line ? formatQty(purchaseQtyLeft(line) / 100) : "";
+    let hint = "";
+    if (line) {
+      const unit = line.unit.trim();
+      const qty = formatQty(line.qty_max);
+      if (!sameStockUnit(line.unit, moveItem.unit)) {
+        const action = line.is_return ? "ในใบจ่ายผู้ขอ" : "ในใบซื้อมา";
+        hint = `${action} ${qty} ${unit} · ใส่จำนวนที่รับเข้าเป็น ${moveItem.unit}`
+          + (line.has_received ? " · เคยรับเข้าจากรายการนี้แล้ว" : "");
+      } else if (line.is_return) {
+        hint = `ระบบลงจ่ายให้ ${line.requester_name} ${qty} ${unit} แล้ว · ใส่เฉพาะจำนวนที่ผู้ขอไม่ได้รับ · รับคืนได้อีก ${left} ${unit}`;
+      } else {
+        hint = `ซื้อมา ${qty} ${unit} · รับเข้าคลังแล้ว ${formatQty(line.received)} · รับได้อีก ${left} ${unit}`;
+      }
+    }
+    message("move-purchase-help", hint);
+    el("move-note").maxLength = select.value ? 200 : 300;
+    validatePurchaseNote();
+    validateMoveQty(true);
+  }
+
+  async function loadMovePurchases(ticket, previous = null, stockRefresh = null) {
+    const select = el("move-purchase");
+    select.disabled = true;
+    message("move-purchase-status", "กำลังโหลดใบขอซื้อ…");
+    let rows = [];
+    let status = "";
+    try {
+      rows = valueOf(await fetchAllRows(() => sb.rpc("supply_purchase_lines"), "purchase_item_id"));
+    } catch {
+      status = "โหลดใบขอซื้อไม่สำเร็จ ปิดกล่องแล้วเปิดใหม่เพื่อเลือกใบ";
+    }
+    if (stockRefresh) await stockRefresh;
+    if (ticket !== moveRevision || !el("move-dialog").open) return;
+    movePurchaseLines = rows.filter(line => !line.is_return || line.stock_item_id === moveItem.item_id)
+      .sort((a, b) => Number(sameStockUnit(b.unit, moveItem.unit)) - Number(sameStockUnit(a.unit, moveItem.unit))
+        || Date.parse(b.bought_at) - Date.parse(a.bought_at));
+    // ถ้าใบเดิมรับครบระหว่างบันทึก ให้ผู้ใช้เลือกใหม่ก่อนส่งอีกครั้ง
+    unavailablePurchase = previous && !movePurchaseLines.some(line => line.purchase_item_id === previous.purchase_item_id)
+      ? previous : null;
+    el("purchase-search-field").hidden = movePurchaseLines.length <= 10;
+    if (el("purchase-search-field").hidden) el("purchase-search").value = "";
+    renderMovePurchases();
+    if (!movePurchaseLines.length && !status) status = "ไม่มีใบขอซื้อที่รอรับเข้าคลังใน 90 วันนี้";
+    message("move-purchase-status", status);
+    select.disabled = !movePurchaseLines.length && !unavailablePurchase;
+    updateMovePurchase();
+  }
+
   async function openMove(row, kind) {
+    const ticket = ++moveRevision;
     moveKind = kind;
     moveItem = row;
     const issue = kind === KIND_TEXT.out;
     const form = el("move-form");
     form.reset();
+    movePurchaseLines = [];
+    unavailablePurchase = null;
+    options(el("move-purchase"), "ไม่ได้มาจากใบขอซื้อ", []);
+    el("move-purchase").disabled = true;
+    el("move-purchase-fields").hidden = issue;
+    el("purchase-search-field").hidden = true;
+    message("move-purchase-status", "");
+    message("move-purchase-help", "");
+    el("move-note").maxLength = 300;
     el("move-title").textContent = kind;
     el("move-item").textContent = row.name;
     el("receive-help").hidden = issue;
@@ -931,15 +1070,16 @@ if (session) {
     updateMoveNote();
     el("move-dialog").showModal();
     el("move-qty").focus();
+    if (!issue) await loadMovePurchases(ticket);
     if (issue && !staffList) {
       try {
         staffList = await listStaffPicker();
-        if (moveItem === row && el("move-dialog").open && moveKind === kind) {
+        if (ticket === moveRevision && el("move-dialog").open) {
           renderStaff();
           message("recipient-status", "");
         }
       } catch {
-        if (moveItem === row && el("move-dialog").open && moveKind === kind) {
+        if (ticket === moveRevision && el("move-dialog").open) {
           message("recipient-status", "โหลดรายชื่อผู้รับไม่สำเร็จ ระบุว่าใช้ทำอะไรในหมายเหตุ หรือเปิดกล่องอีกครั้งเพื่อลองใหม่");
         }
       }
@@ -949,14 +1089,18 @@ if (session) {
   function validateMoveQty(show) {
     const input = el("move-qty");
     const over = moveKind === KIND_TEXT.out && input.value !== "" && Number(input.value) > Number(moveItem.balance);
-    const error = over ? `คงเหลือ ${formatQty(moveItem.balance)} ${moveItem.unit} ไม่พอจ่าย ${formatQty(input.value)}` : "";
+    const line = selectedMovePurchase();
+    let error = over ? `คงเหลือ ${formatQty(moveItem.balance)} ${moveItem.unit} ไม่พอจ่าย ${formatQty(input.value)}` : "";
+    if (line && sameStockUnit(line.unit, moveItem.unit) && Math.round(Number(input.value) * 100) > purchaseQtyLeft(line)) {
+      error = `${line.is_return ? "รับคืนได้อีก" : "รับได้อีก"}ไม่เกิน ${formatQty(purchaseQtyLeft(line) / 100)} ${moveItem.unit}`;
+    }
     input.setCustomValidity(error);
     if (show || !error) {
       message("move-qty-error", error);
       if (error) input.setAttribute("aria-invalid", "true");
       else input.removeAttribute("aria-invalid");
     }
-    return !over;
+    return !error;
   }
 
   function dialogBusy(id, busy) {
@@ -978,9 +1122,21 @@ if (session) {
       qty.focus();
       return;
     }
+    if (!qty.reportValidity()) return;
     if (note.required && !note.value.trim()) {
       message("move-error", "ระบุผู้รับหรือเขียนว่าใช้ทำอะไร");
       note.focus();
+      return;
+    }
+    if (!validatePurchaseNote()) {
+      note.focus();
+      return;
+    }
+    if (!note.reportValidity()) return;
+    const purchaseLine = selectedMovePurchase();
+    if (el("move-purchase").value && !purchaseLine) {
+      message("move-error", "เลือกรายการในใบขอซื้อใหม่ หรือเลือกไม่ได้มาจากใบขอซื้อ");
+      el("move-purchase").focus();
       return;
     }
     const kind = moveKind;
@@ -991,7 +1147,10 @@ if (session) {
     message("move-error", "");
     save.textContent = "กำลังบันทึก…";
     try {
-      const { data, error } = await sb.rpc("supply_move", payload);
+      const { data, error } = await (purchaseLine
+        ? sb.rpc("supply_receive_purchase", { p_item:payload.p_item, p_qty:payload.p_qty, p_date:payload.p_date,
+          p_purchase_item:purchaseLine.purchase_item_id, p_note:payload.p_note })
+        : sb.rpc("supply_move", payload));
       if (error) throw error;
       el("move-dialog").close();
       await loadStock();
@@ -1000,10 +1159,15 @@ if (session) {
     } catch (error) {
       message("move-error", errorText(error, "บันทึกไม่สำเร็จ ตรวจประวัติก่อนลองบันทึกอีกครั้ง"));
       if (error.code === "22023") {
-        await loadStock();
-        moveItem = stockById.get(payload.p_item) || moveItem;
-        message("move-balance", `คงเหลือ ${formatQty(moveItem.balance)} ${moveItem.unit}`);
-        validateMoveQty(true);
+        const stockRefresh = loadStock().then(() => {
+          moveItem = stockById.get(payload.p_item) || moveItem;
+          message("move-balance", `คงเหลือ ${formatQty(moveItem.balance)} ${moveItem.unit}`);
+        });
+        if (kind === KIND_TEXT.in) await loadMovePurchases(++moveRevision, purchaseLine, stockRefresh);
+        else {
+          await stockRefresh;
+          validateMoveQty(true);
+        }
       }
     } finally {
       dialogBusy("move", false);
@@ -1022,6 +1186,24 @@ if (session) {
     }
   }
 
+  function clearItemCategoryError() {
+    message("item-category-new-error", "");
+    el("item-category-new").removeAttribute("aria-invalid");
+  }
+
+  function updateItemCategory(focus = false) {
+    const adding = el("item-category").selectedOptions[0]?.dataset.newCategory === "true";
+    const input = el("item-category-new");
+    el("item-category-new-field").hidden = !adding;
+    input.disabled = !adding;
+    clearItemCategoryError();
+    if (adding && focus) input.focus();
+  }
+
+  function normalizeCategory(value) {
+    return value.trim().replace(/\s+/g, " ");
+  }
+
   async function openItem(row) {
     editingItem = row || null;
     const form = el("item-form");
@@ -1033,6 +1215,8 @@ if (session) {
     for (const field of ["name", "unit", "category", "reorder", "note"]) {
       el("item-" + field).value = row?.[field === "reorder" ? "reorder_at" : field] ?? "";
     }
+    el("item-category-new").value = "";
+    updateItemCategory();
     el("item-unit").readOnly = Boolean(row?.last_move_at);
     el("unit-help").hidden = !el("item-unit").readOnly;
     el("item-dialog").showModal();
@@ -1065,7 +1249,22 @@ if (session) {
       (name.value.trim() ? unit : name).focus();
       return;
     }
-    const payload = { name:name.value.trim(), unit:unit.value.trim(), category:el("item-category").value.trim() || null,
+    const category = el("item-category");
+    let categoryName = category.value || null;
+    if (category.selectedOptions[0]?.dataset.newCategory === "true") {
+      const input = el("item-category-new");
+      const newName = normalizeCategory(input.value);
+      if (!newName) {
+        message("item-category-new-error", "พิมพ์ชื่อหมวดใหม่ หรือเลือกไม่ระบุหมวด");
+        input.setAttribute("aria-invalid", "true");
+        input.focus();
+        return;
+      }
+      const match = newName.toLocaleLowerCase("th");
+      categoryName = stock.find(row => row.category
+        && normalizeCategory(row.category).toLocaleLowerCase("th") === match)?.category ?? newName;
+    }
+    const payload = { name:name.value.trim(), unit:unit.value.trim(), category:categoryName,
       reorder_at:el("item-reorder").value === "" ? null : Number(el("item-reorder").value),
       note:el("item-note").value.trim() || null };
     if (el("item-unit").readOnly) delete payload.unit;
@@ -1227,6 +1426,9 @@ if (session) {
   }
   el("move-qty").addEventListener("blur", () => validateMoveQty(true));
   el("move-qty").addEventListener("input", () => validateMoveQty(!el("move-qty-error").hidden));
+  el("purchase-search").addEventListener("input", renderMovePurchases);
+  el("move-purchase").addEventListener("change", updateMovePurchase);
+  el("move-note").addEventListener("input", validatePurchaseNote);
   el("recipient-search").addEventListener("input", renderStaff);
   el("move-recipient").addEventListener("change", updateMoveNote);
   el("move-form").addEventListener("submit", saveMove);
@@ -1234,6 +1436,8 @@ if (session) {
     message("item-name-error", "");
     el("item-name").removeAttribute("aria-invalid");
   });
+  el("item-category").addEventListener("change", () => updateItemCategory(true));
+  el("item-category-new").addEventListener("input", clearItemCategoryError);
   el("item-form").addEventListener("submit", saveItem);
   el("item-dialog").addEventListener("close", () => delete el("item-save").dataset.loadFailed);
   el("open-restock").onclick = openRestock;

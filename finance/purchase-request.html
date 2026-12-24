@@ -158,7 +158,7 @@ import {
 import {
   UUID, bindReceipts, detailsMarkup, esc, hasUnitLetters, loadDetails, loadStockCatalog,
   neededMarkup, purchaseError, reqLabel, sameStockUnit, statusChip, stockAvailability, timelineMarkup, valueOf
-} from "./purchase-core.js?v=20261219-1";
+} from "./purchase-core.js?v=20261224-1";
 
 const session = await requireAuth();
 if (session) {
@@ -410,7 +410,14 @@ if (session) {
         const row = UUID.test(id) && valueOf(await requestQuery().select("*")
           .eq("id", id).maybeSingle());
         if (!row) throw Object.assign(new Error("ไม่มีสิทธิ์ดูใบนี้"), { code:"P0002" });
-        data = await loadDetails(row);
+        const [details, received] = await Promise.all([
+          loadDetails(row),
+          ["bought", "received"].includes(row.status)
+            ? fetchAllRows(() => sb.rpc("supply_purchase_received", { p_request:row.id }), ["move_date", "move_id"])
+              .then(valueOf).catch(() => [])
+            : []
+        ]);
+        data = { ...details, received };
       }
       if (revision !== ticket) return false;
       current = data?.request || null;
