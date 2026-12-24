@@ -6910,7 +6910,19 @@ export function summarizeSubstitutes(duties) {
   return [...people.values()];
 }
 
-export function leaveWaitingText(people, headSkipped, nameOf) {
+function leaveAnswerDeadline(startDate, today) {
+  const deadline = addDaysStr(startDate, -1);
+  return { deadline, tonight: today === deadline, overdue: today > deadline };
+}
+
+export function leaveAnswerBy(startDate, today) {
+  const { deadline, tonight, overdue } = leaveAnswerDeadline(startDate, today);
+  const text = overdue ? "เลยกำหนดตอบแล้ว · ยังกดได้" : tonight
+    ? "ตอบภายในคืนนี้ก่อนเที่ยงคืน" : `ตอบภายใน ${thaiShortDateText(deadline)} ก่อนเที่ยงคืน`;
+  return { text, overdue };
+}
+
+export function leaveWaitingText(people, headSkipped, nameOf, startDate, today) {
   const heading = headSkipped ? "ยังไม่ถึง ผอ." : "ยังไม่ถึงหัวหน้าฝ่ายบุคคล";
   const pending = people.filter(person => person.pending);
   const declined = people.filter(person => person.declined);
@@ -6920,8 +6932,12 @@ export function leaveWaitingText(people, headSkipped, nameOf) {
     reasons.push(`${who} กดเปลี่ยนคนแทนด้านล่าง`);
   }
   if (pending.length) {
-    reasons.push(pending.length <= 2 ? `รอ ${pending.map(person => nameOf(person.staff_id)).join(" และ ")} กดรับ`
-      : `รอคนแทน ${pending.length} คนกดรับ`);
+    const waiting = pending.length <= 2 ? `รอ ${pending.map(person => nameOf(person.staff_id)).join(" และ ")} กดรับ`
+      : `รอคนแทน ${pending.length} คนกดรับ`;
+    const { deadline, tonight, overdue } = leaveAnswerDeadline(startDate, today);
+    const timing = overdue ? "· เลยกำหนดตอบแล้ว เลือกเปลี่ยนคนแทนหรือติดต่อฝ่ายบุคคลได้" : tonight
+      ? "ภายในคืนนี้" : `ภายใน ${thaiShortDateText(deadline)}`;
+    reasons.push(`${waiting} ${timing}`);
   }
   return { heading, reason: reasons.join(" · ") || "รอคนแทนกดรับ" };
 }

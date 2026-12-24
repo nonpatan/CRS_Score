@@ -622,8 +622,9 @@ import { lessonPlanAlertRows } from "./academic/lesson-plans.js?v=13";
     loadAcademicProjects, filterProjectsInMonth, countPendingProjects, projectResponsibleName,
     loadMyDashboardAlerts, pickMyDashboardAlerts, loadDutyMonthReminders,
     isProjectApprover, isMakeupApprover, listPendingMakeupRequests,
-    bangkokNow, toDateStr, formatMoney, evalThaiDateStr, thaiShortDateText, fetchAllRows, fetchAllRowsByIds, LEAVE_NOTICE_KINDS
-  } from "./supabase-client.js?v=20261224-3";
+    bangkokNow, toDateStr, formatMoney, evalThaiDateStr, thaiShortDateText, fetchAllRows, fetchAllRowsByIds,
+    LEAVE_NOTICE_KINDS, leaveAnswerBy
+  } from "./supabase-client.js?v=20261224-4";
 import { gradeQueueCounts, watchGradeRequests } from "./academic/grade-lock.js?v=9";
 import { isPurchaseManager } from "./finance/purchase-core.js?v=20261219-1";
 import { dueState as sarabanDueState, getRoles as getSarabanRoles, valueOf as sarabanValue } from "./general-affairs/saraban-core.js?v=20261215-2";
@@ -851,10 +852,15 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
     const loadSubstitutes = async () => {
       // กล่องคำขอคืนเฉพาะรายการของผู้ใช้ จึงดูได้ว่ายังมีงานที่เจ้าตัวต้องตอบหรือไม่
       const inbox = sarabanValue(await sb.rpc("leave_substitute_inbox")) || [];
-      const count = inbox.filter(row => row.status === "รอคนแทน"
-        && row.items.some(item => item.sub_status === "รอตอบ")).length;
-      return count ? [{ text:`มีคนขอให้คุณแทน ${count} ใบ`,
-        href:"personnel/leave-request.html?tab=sub", linkLabel:"ดูคำขอให้แทน" }] : [];
+      const pending = inbox.filter(row => row.status === "รอคนแทน"
+        && row.items.some(item => item.sub_status === "รอตอบ"));
+      if (!pending.length) return [];
+      const today = toDateStr(bangkokNow());
+      const deadlines = pending.sort((a, b) => a.start_date.localeCompare(b.start_date))
+        .map(row => leaveAnswerBy(row.start_date, today));
+      const nearest = deadlines.find(deadline => !deadline.overdue) || deadlines.at(-1);
+      return [{ text:`มีคนขอให้คุณแทน ${pending.length} ใบ · ${nearest.text}`,
+        href:"personnel/leave-request.html?tab=sub", linkLabel:"ดูคำขอให้แทน" }];
     };
     const loadNews = async () => {
       const newsKinds = LEAVE_NOTICE_KINDS.filter(kind => !stages[kind] && kind !== "leave_sub_request");

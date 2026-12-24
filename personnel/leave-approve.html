@@ -138,8 +138,9 @@ import {
   sb, requireAuth, signOut, myStaffId, fetchAllRows, getAcademicYears, getLeaveApprovalRoles,
   academicYearOf, leaveRequestNumber, leaveRequestDates, LEAVE_PORTIONS, LEAVE_HEAD_SKIPPED,
   createLeaveRequestStatsLoader, markLeaveNotices, mergeLeaveDutyParts, summarizeSubstitutes, leaveCheckText,
-  leaveDutyTime, thaiShortDateText, evalThaiDateStr, leaveNoTimetableMessage, loadLeaveRequestDuties, listStaffPicker
-} from "../supabase-client.js?v=20261224-3";
+  leaveDutyTime, thaiShortDateText, evalThaiDateStr, leaveNoTimetableMessage, loadLeaveRequestDuties, listStaffPicker,
+  bangkokNow, toDateStr, leaveAnswerBy
+} from "../supabase-client.js?v=20261224-4";
 import {
   html, valueOf, userError, fieldError, makeToast, openFileTab, signaturePng, signaturePath, uploadAndSave
 } from "../general-affairs/saraban-core.js?v=20261215-2";
@@ -244,11 +245,12 @@ async function fillStats(card) {
   } finally { syncActions(card); }
 }
 
-function syncDuties(card, row) {
+function syncDuties(card, row, today) {
   const duties = mergeLeaveDutyParts(row.duties || []);
   const wrap = card.querySelector("[data-duties]");
   const names = duties.map(item => staffNames.get(item.substitute_staff_id) || "บุคลากร");
-  const signature = JSON.stringify([row.status, row.no_timetable_dates, duties, names]);
+  const overdue = row.status === "รอคนแทน" && leaveAnswerBy(row.start_date, today).overdue;
+  const signature = JSON.stringify([row.status, row.no_timetable_dates, duties, names, overdue]);
   if (wrap.dataset.signature === signature) return;
   wrap.dataset.signature = signature;
   const open = wrap.querySelector("details")?.open;
@@ -258,7 +260,7 @@ function syncDuties(card, row) {
   const awaitingText = awaiting.map(person =>
     `${nameOf(person.staff_id)} (${person.pending + person.declined} รายการ${person.declined ? ` · ไม่สะดวก ${person.declined}` : ""})`).join(", ");
   wrap.innerHTML = `${warning ? `<p class="warn">${html(warning)}</p>` : ""}
-    ${row.status === "รอคนแทน" && awaiting.length ? `<p class="hint"><strong>รอ ${awaiting.length} คน</strong> · ${html(awaitingText)}</p>` : ""}
+    ${row.status === "รอคนแทน" && awaiting.length ? `<p class="hint"><strong>รอ ${awaiting.length} คน</strong> · ${html(awaitingText)}${overdue ? " · เลยกำหนดตอบแล้ว" : ""}</p>` : ""}
     ${duties.length ? `<details class="queue-duties"${open ? " open" : ""}><summary>ภาระระหว่างลา · ${duties.length} รายการ</summary>
       <table aria-label="ภาระระหว่างลา"><thead><tr>${["วัน","เวลา","รายการ","ห้อง","คนแทน","สถานะ"].map(label => `<th scope="col">${label}</th>`).join("")}</tr></thead>
       <tbody>${duties.map(item => `<tr>
@@ -336,6 +338,7 @@ function groupedRows() {
 }
 
 function renderQueue() {
+  const today = toDateStr(bangkokNow());
   const groups = groupedRows();
   announceCounts(groups);
   const current = groups[activeTab].slice(0, visibleLimit);
@@ -351,7 +354,7 @@ function renderQueue() {
     const previous = older.get(row.id);
     const card = previous && previous.row.updated_at === row.updated_at ? previous : makeCard(row);
     card.row = row;
-    syncDuties(card, row);
+    syncDuties(card, row, today);
     card.classList.toggle("highlight", row.id === highlight);
     return card;
   });

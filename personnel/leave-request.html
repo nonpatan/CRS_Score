@@ -228,8 +228,8 @@ import {
   createLeaveRequestStatsLoader, leaveRequestNumber, leaveRequestDates, leaveOverlaps,
   LEAVE_PORTIONS, LEAVE_OPEN_STATUSES, markLeaveNotices, listStaffPicker, loadLeaveRequestDuties,
   groupLeaveDuties, leaveDutyLabel, leaveDutyTime, leaveNoTimetableMessage, mergeLeaveDutyParts,
-  summarizeSubstitutes, leaveWaitingText, substituteOptionsFor, defaultLeaveChecks, leaveCheckText
-} from "../supabase-client.js?v=20261224-3";
+  summarizeSubstitutes, leaveAnswerBy, leaveWaitingText, substituteOptionsFor, defaultLeaveChecks, leaveCheckText
+} from "../supabase-client.js?v=20261224-4";
 import { html, valueOf, userError, fieldError, makeToast, uploadAndSave } from "../general-affairs/saraban-core.js?v=20261215-2";
 import { busyStaffIds, loadTimetableForDate } from "../academic/timetable-fet.js?v=20261224-1";
 
@@ -249,6 +249,7 @@ let dutyBlocks = [], dutyItems = [], dutyOptions = new Map(), dutyChoices = new 
 let dutyChecks = new Map();
 let dutyReady = false, dutyDays = [], dutyAttempted = false;
 let replacing = null, refreshVersion = 0, inboxVersion = 0, refreshTimer;
+let inboxRenderedOn = "";
 
 function setMessage(id, message, warning = false) {
   const note = el(id);
@@ -767,6 +768,7 @@ async function renderPreview(version, row) {
 }
 
 function renderList() {
+  const today = toDateStr(bangkokNow());
   const statusMessage = rows.length
     ? (rows.some(row => row.duties === null) ? "โหลดรายการคนแทนไม่สำเร็จ กรุณาโหลดหน้าใหม่" : "")
     : (el("request-card").hidden ? "ยังไม่มีใบลาออนไลน์ของคุณ" : "ยังไม่มีใบลาออนไลน์ กรอกฟอร์มด้านบนเพื่อยื่นใบแรก");
@@ -775,7 +777,8 @@ function renderList() {
     const tone = row.status === "อนุญาต" ? "ok" : row.status === "ไม่อนุญาต" ? "err"
       : LEAVE_OPEN_STATUSES.includes(row.status) ? "wait" : "";
     const people = row.duties?.length ? summarizeSubstitutes(mergeLeaveDutyParts(row.duties)) : [];
-    const waiting = row.status === "รอคนแทน" ? leaveWaitingText(people, row.head_skipped, staffName) : null;
+    const waiting = row.status === "รอคนแทน"
+      ? leaveWaitingText(people, row.head_skipped, staffName, row.start_date, today) : null;
     const acceptedAt = people.length && people.every(person => person.accepted === person.items.length)
       ? row.duties.map(item => item.responded_at).filter(Boolean).sort().at(-1) : null;
     const timeline = [
@@ -864,7 +867,8 @@ async function loadRows() {
   renderList();
 }
 
-function renderInbox() {
+function renderInbox(today = toDateStr(bangkokNow())) {
+  inboxRenderedOn = today;
   const count = inbox.filter(isPending).length;
   el("sub-count").textContent = String(count);
   el("tab-sub").setAttribute("aria-label", `ขอให้ฉันแทน รอตอบ ${count} ใบ`);
@@ -888,7 +892,7 @@ function renderInbox() {
           ${item.check_periods != null ? `<div>${html(leaveCheckText(item.check_periods, item.title))}</div>` : ""}
           <span class="hint">${html(subStatus(item.sub_status))}${item.decline_note ? ` · ${html(item.decline_note)}` : ""}</span>
           ${item.worksheet_note ? `<span class="hint">ใบงานที่ฝาก · ${html(item.worksheet_note)}</span>` : ""}</li>`).join("")}</ul></div>`).join("")}
-      ${pending ? `<div class="actions">
+      ${pending ? `<p class="warn">${html(leaveAnswerBy(row.start_date, today).text)}</p><div class="actions">
         <button type="button" class="primary" data-answer="รับ">รับแทนทั้งหมด ${pending} รายการ</button>
         <button type="button" data-answer="ไม่สะดวก">ไม่สะดวก</button>
       </div><p class="hint" data-answer-progress role="status"></p>` : ""}
@@ -909,9 +913,10 @@ async function loadInbox(force = false) {
     const fresh = valueOf(await sb.rpc("leave_substitute_inbox")) || [];
     if (version !== inboxVersion || (responding && !force)) return;
     el("retry-inbox").hidden = true;
-    if (force || JSON.stringify(inbox) !== JSON.stringify(fresh)) {
+    const today = toDateStr(bangkokNow());
+    if (force || inboxRenderedOn !== today || JSON.stringify(inbox) !== JSON.stringify(fresh)) {
       inbox = fresh;
-      renderInbox();
+      renderInbox(today);
     } else setMessage("inbox-status", inbox.length || removedNotice ? "" : "ยังไม่มีใครขอให้คุณแทน");
     if (activeView === "sub") acknowledgeInbox();
   } catch (error) {
