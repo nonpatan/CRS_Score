@@ -51,8 +51,8 @@
   .notice, .readonly { padding:10px 12px; border-radius:8px; }
   .notice { color:var(--amber); background:var(--amber-soft); }
   .notice[role="alert"] { color:var(--danger); background:var(--danger-soft); }
-  .chip { padding:2px 8px; border-radius:999px; font-size:13px; font-weight:700; color:var(--muted); background:var(--bg); }
-  .chip:is([data-status="waiting"],[data-status="returned"],[data-status="approved"],[data-status="soon"]) { color:var(--amber); background:var(--amber-soft); }
+  .chip { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:700; color:var(--muted); background:var(--bg); }
+  .chip:is([data-status="waiting"],[data-status="returned"],[data-status="approved"],[data-status="soon"],[data-status="awaiting-receipt"]) { color:var(--amber); background:var(--amber-soft); }
   .chip:is([data-status="rejected"],[data-status="cancelled"],[data-status="late"]) { color:var(--danger); background:var(--danger-soft); }
   .chip:is([data-status="bought"],[data-status="received"],[data-status="issued"]) { color:var(--teal); background:var(--teal-soft); }
   .empty { margin:0; padding:12px 0; }
@@ -64,6 +64,9 @@
   .toast { position:sticky; bottom:10px; z-index:2; padding:0 12px; border-radius:8px; color:var(--white); background:var(--teal); pointer-events:none; }
   .toast:not(:empty) { padding-block:10px; }
   .status-line { margin:0; color:var(--muted); }
+  #my-requests:not([hidden]) ~ .status-line {
+    position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%);
+  }
   dialog { width:min(calc(100% - 24px), 560px); max-height:calc(100dvh - 24px); padding:16px; border:1px solid var(--line); border-radius:12px; color:var(--ink); background:var(--white); }
   dialog::backdrop { background:color-mix(in srgb, var(--ink) 60%, transparent); }
   dialog img { display:block; width:auto; max-width:100%; max-height:64dvh; margin-bottom:10px; object-fit:contain; }
@@ -71,9 +74,25 @@
     .actions > .primary { width:100%; }
   }
   .request-grid { display:grid; gap:0 16px; }
-  .request-row { display:block; padding:12px 0; border-top:1px solid var(--line); color:var(--ink); text-decoration:none; }
+  .request-group { margin-bottom:12px; }
+  .request-group:last-child { margin-bottom:0; }
+  .request-group.attention { padding:12px; border-radius:8px; background:var(--amber-soft); }
+  .request-group.attention h3 { color:var(--amber); }
+  .request-group.attention .chip { background:var(--white); }
+  .request-entry { display:grid; gap:8px; min-width:0; border-top:1px solid var(--line); }
+  .request-entry > .primary { margin-bottom:12px; }
+  .request-row {
+    display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:44px;
+    padding:12px 0; color:var(--ink); text-decoration:none;
+  }
   .request-row:hover strong { text-decoration:underline; }
+  .request-copy { min-width:0; }
+  .request-chevron { flex:none; color:var(--muted); }
   .request-row .short-purpose { display:block; margin:4px 0; }
+  .receive-panel:not(:empty) { margin-bottom:12px; }
+  @media (min-width:481px) {
+    .request-entry > .primary, .receive-panel > .primary { width:auto; justify-self:start; }
+  }
   .item-editor { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:end; margin:0 0 10px; padding:10px; border:1px solid var(--line); border-radius:8px; }
   .item-editor label { margin:0; }
   .item-editor input { display:block; margin-top:4px; }
@@ -92,7 +111,7 @@
     .item-description { grid-column:auto; }
     .item-editor:has(.item-unit-error:not([hidden])) > button { align-self:start; margin-top:calc(1lh + 6px); }
   }
-  @media (min-width:1600px) { .request-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+  @media (min-width:1600px) { .request-grid { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; } }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
 </head>
@@ -111,7 +130,8 @@
       <h2 id="list-title" tabindex="-1">ใบขอซื้อของฉัน</h2>
       <button id="new-request" type="button" class="primary">ขอซื้อของใหม่</button>
     </div>
-    <div id="request-list" class="request-grid"></div>
+    <p id="list-error" class="notice" role="alert" hidden></p>
+    <div id="request-list"></div>
   </section>
   <section class="card" id="request-detail" aria-labelledby="detail-title" hidden>
     <div class="card-heading">
@@ -120,6 +140,7 @@
     </div>
     <p id="detail-error" class="notice" role="alert" hidden></p>
     <button id="reload-detail" type="button" class="ghost" hidden>โหลดใบขอซื้อใหม่</button>
+    <div id="detail-receive" class="receive-panel"></div>
     <div id="detail-body"></div>
     <form id="request-form" hidden>
       <div class="field">
@@ -167,10 +188,9 @@ if (session) {
   const form = el("request-form"), editor = el("item-editor"), detailTitle = el("detail-title");
   const problem = el("detail-error"), reload = el("reload-detail");
   const today = toDateStr(bangkokNow());
-  const actionPriority = status => ["returned","bought"].includes(status) ? 0 : 1;
   const requestQuery = () => sb.from("purchase_requests");
   let staffId, current, savedItems = [], revision = 0, busy = false, toastTimer = 0, rowCounter = 0, dirty = false;
-  let catalog;
+  let catalog, listReceiptPending = false;
 
   function getCatalog() {
     catalog ??= loadStockCatalog().catch(error => { catalog = null; throw error; });
@@ -210,28 +230,90 @@ if (session) {
     if (url.href !== location.href) history[method + "State"](null, "", url);
   }
 
-  async function loadList(focus = false) {
+  function listError(message) {
+    const error = el("list-error");
+    error.hidden = !message;
+    error.textContent = message;
+  }
+
+  function syncListReceiptControls() {
+    list.querySelectorAll("button").forEach(button => { button.disabled = listReceiptPending; });
+    form.inert = listReceiptPending;
+    for (const id of ["receive-request", "cancel-request", "delete-draft"]) {
+      const button = el(id);
+      if (button) button.disabled = listReceiptPending;
+    }
+  }
+
+  function awaitingReceipt(row) {
+    return row.status === "bought" && !row.for_stock;
+  }
+
+  function requesterStatusChip(row) {
+    return awaitingReceipt(row)
+      ? '<span class="chip" data-status="awaiting-receipt">ของมาแล้ว รอคุณกดรับ</span>'
+      : statusChip(row);
+  }
+
+  function requestRowsMarkup(rows) {
+    return `<div class="request-grid">${rows.map(row => `
+      <div class="request-entry">
+        <a class="request-row" href="?id=${esc(row.id)}">
+          <span class="request-copy">
+            <span class="chips"><strong>${reqLabel(row, true)}</strong> ${requesterStatusChip(row)}</span>
+            <span class="short-purpose">${esc(row.purpose)}</span>
+            <span class="meta">${row.purchase_items[0]?.count || 0} รายการ</span>${neededMarkup(row, today)}
+          </span>
+          <svg class="request-chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="m6 3 5 5-5 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </a>
+        ${awaitingReceipt(row) ? `<button type="button" class="primary" data-receive="${esc(row.id)}" aria-label="ได้รับของแล้ว ${esc(reqLabel(row))}">ได้รับของแล้ว</button>` : ""}
+      </div>`).join("")}</div>`;
+  }
+
+  async function loadList(focus = false, ticket = ++revision) {
     const target = el("request-list");
     list.hidden = false;
     detail.hidden = true;
+    el("detail-receive").replaceChildren();
     current = null;
     dirty = false;
+    listError("");
     target.innerHTML = '<p class="empty" role="status">กำลังโหลดใบขอซื้อ…</p>';
     try {
       const rows = valueOf(await fetchAllRows(() => requestQuery().select(
         "id,req_year,req_no,status,purpose,needed_by,created_at,for_stock,purchase_items(count)"
       ).eq("requester_staff_id", staffId)));
-      rows.sort((a, b) => actionPriority(a.status) - actionPriority(b.status) || Date.parse(b.created_at) - Date.parse(a.created_at));
-      target.innerHTML = rows.map(row => `
-        <a class="request-row" href="?id=${row.id}">
-          <span class="chips"><strong>${reqLabel(row, true)}</strong> ${statusChip(row)}</span>
-          <span class="short-purpose">${esc(row.purpose)}</span>
-          <span class="meta">${row.purchase_items[0]?.count || 0} รายการ</span>${neededMarkup(row, today)}
-        </a>`).join("") || '<p class="empty">ยังไม่มีใบขอซื้อ กดขอซื้อของใหม่เพื่อเริ่ม</p>';
+      if (revision !== ticket) return;
+      const groups = [[], [], []];
+      for (const row of rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))) {
+        if (awaitingReceipt(row)) groups[0].push(row);
+        else if (row.status === "returned" && !row.for_stock) groups[1].push(row);
+        else groups[2].push(row);
+      }
+      const [receivable, returned, other] = groups;
+      if (receivable.length || returned.length) {
+        const titles = ["รอคุณกดรับของ", "ต้องแก้แล้วส่งใหม่", "ใบอื่น ๆ"];
+        target.innerHTML = groups.map((group, index) => group.length ? `
+          <section class="request-group${index < 2 ? " attention" : ""}">
+            <h3>${titles[index]} (${group.length})</h3>
+            ${requestRowsMarkup(group)}
+          </section>` : "").join("");
+      } else {
+        target.innerHTML = other.length ? requestRowsMarkup(other)
+          : '<p class="empty">ยังไม่มีใบขอซื้อ กดขอซื้อของใหม่เพื่อเริ่ม</p>';
+      }
+      const byId = new Map(receivable.map(row => [row.id, row]));
+      target.querySelectorAll("[data-receive]").forEach(button => {
+        button.onclick = () => receiveFromList(byId.get(button.dataset.receive), button);
+      });
     } catch {
+      if (revision !== ticket) return;
       target.innerHTML = '<p class="notice" role="alert">โหลดใบขอซื้อไม่สำเร็จ</p><button id="retry-list" type="button" class="ghost">โหลดรายการใหม่</button>';
       el("retry-list").onclick = () => loadList(true);
     }
+    if (listReceiptPending) syncListReceiptControls();
     if (focus && !list.hidden) el("list-title").focus();
   }
 
@@ -385,11 +467,17 @@ if (session) {
       body.innerHTML = detailsMarkup(data, today);
       bindReceipts(body, data.files, el("receipt-dialog"));
       if (own && !row.for_stock && row.status === "waiting") actions.innerHTML = '<div class="actions"><button type="button" class="danger" id="cancel-request">ยกเลิกคำขอ</button></div>';
-      if (own && !row.for_stock && row.status === "bought") actions.innerHTML = '<div class="actions"><button type="button" class="primary" id="receive-request">ได้รับของแล้ว</button></div>';
+      if (own && awaitingReceipt(row)) {
+        body.querySelector('.chip[data-status="bought"]').outerHTML = requesterStatusChip(row);
+        el("detail-receive").innerHTML = `
+          <p class="hint">ผู้จัดการซื้อของให้แล้ว ได้รับครบแล้วกดปุ่มนี้</p>
+          <button type="button" class="primary" id="receive-request">ได้รับของแล้ว</button>`;
+      }
     }
     el("delete-draft")?.addEventListener("click", deleteDraft);
     el("cancel-request")?.addEventListener("click", cancelRequest);
     el("receive-request")?.addEventListener("click", receiveRequest);
+    if (listReceiptPending) syncListReceiptControls();
     if (focus) detailTitle.focus();
   }
 
@@ -401,6 +489,8 @@ if (session) {
     form.hidden = true;
     current = null;
     errorMessage("");
+    el("detail-receive").replaceChildren();
+    if (listReceiptPending) el("operation-status").textContent = "";
     el("detail-actions").replaceChildren();
     el("detail-body").innerHTML = '<p class="empty" role="status">กำลังโหลดใบขอซื้อ…</p>';
     detailTitle.textContent = "ใบขอซื้อ";
@@ -425,6 +515,7 @@ if (session) {
       return true;
     } catch (error) {
       if (revision !== ticket) return false;
+      el("detail-receive").replaceChildren();
       el("detail-body").replaceChildren();
       errorMessage(purchaseError(error, "โหลดใบขอซื้อไม่สำเร็จ"), error.code !== "P0002");
       if (focus) detailTitle.focus();
@@ -606,20 +697,74 @@ if (session) {
     }, async (id, { reason }) => valueOf(await sb.rpc("purchase_cancel", { p_request:id, p_reason:reason })), "ยกเลิกคำขอแล้ว");
   }
 
+  function receiveOptions(row) {
+    return {
+      title:"ได้รับของแล้ว", message:`ยืนยันว่าได้รับของตามใบ ${reqLabel(row)} · ${row.purpose}`,
+      okLabel:"ได้รับของแล้ว", danger:false
+    };
+  }
+
+  async function recordReceipt(id) {
+    valueOf(await sb.rpc("purchase_receive", { p_request:id }));
+  }
+
   function receiveRequest() {
-    return changeStatus({
-      title:"ได้รับของแล้ว", message:`ยืนยันว่าได้รับของตามใบ ${reqLabel(current)}`, okLabel:"ได้รับของแล้ว", danger:false
-    }, async id => valueOf(await sb.rpc("purchase_receive", { p_request:id })), "บันทึกการรับของแล้ว");
+    if (!current) return;
+    return changeStatus(receiveOptions(current), recordReceipt, "บันทึกการรับของแล้ว");
+  }
+
+  async function receiveFromList(row, button) {
+    if (busy || list.hidden) return;
+    const ticket = revision;
+    const originalText = button.textContent;
+    const originalLabel = button.getAttribute("aria-label");
+    busy = true;
+    listReceiptPending = true;
+    let returnFocus = false;
+    let saving = false;
+    try {
+      if (!await window.crsAskConfirm(receiveOptions(row))) {
+        returnFocus = true;
+        return;
+      }
+      if (revision !== ticket) return;
+      listError("");
+      syncListReceiptControls();
+      saving = true;
+      const message = "กำลังบันทึก…";
+      button.textContent = message;
+      button.setAttribute("aria-label", `${message} ${reqLabel(row)}`);
+      el("operation-status").textContent = message;
+      await recordReceipt(row.id);
+      if (revision !== ticket) return;
+      await loadList(true, ticket);
+      if (revision === ticket) notify("บันทึกการรับของแล้ว");
+    } catch (error) {
+      if (revision !== ticket) return;
+      if (["55000", "P0002"].includes(error.code)) await loadList(true, ticket);
+      else returnFocus = true;
+      if (revision === ticket) listError(purchaseError(error, "ทำรายการไม่สำเร็จ กรุณาลองอีกครั้ง"));
+    } finally {
+      if (saving) {
+        button.textContent = originalText;
+        button.setAttribute("aria-label", originalLabel);
+      }
+      busy = false;
+      listReceiptPending = false;
+      syncListReceiptControls();
+      el("operation-status").textContent = "";
+      if (returnFocus && revision === ticket) button.focus();
+    }
   }
 
   async function followRoute(focus = true) {
     const id = new URLSearchParams(location.search).get("id");
     if (id) await openRequest(id, focus);
-    else { revision++; await loadList(focus); }
+    else await loadList(focus);
   }
 
   async function leaveEditor() {
-    if (busy) return false;
+    if (busy && !listReceiptPending) return false;
     return !dirty || await window.crsAskConfirm({
       title:"ออกจากใบขอซื้อ", message:"การแก้ไขในหน้านี้ยังไม่ได้บันทึก", okLabel:"ออกจากใบขอซื้อ"
     });
@@ -648,7 +793,7 @@ if (session) {
   form.addEventListener("focusout", ({ target }) => { if (target.name === "unit" && !target.readOnly) validateUnit(target); });
   form.addEventListener("invalid", ({ target }) => { if (target.name === "unit" && !target.readOnly) validateUnit(target); }, true);
   form.addEventListener("submit", save);
-  window.addEventListener("popstate", () => { if (staffId && !busy) void followRoute(false); });
+  window.addEventListener("popstate", () => { if (staffId && (!busy || listReceiptPending)) void followRoute(false); });
   window.addEventListener("beforeunload", event => { if (dirty && !busy) event.preventDefault(); });
 
   try {
