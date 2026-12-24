@@ -797,6 +797,7 @@ import {
   sb, requireAuth, signOut, getRosterForSubject,
   loadGradeWeights, loadSubjectData, loadSubjectsData, computeSubjectResult, computeIntegratedResult,
   computeStudentSubjectResults, computeGpa, percentToGrade, isKindergartenSubject,
+  loadIslamicCurriculumIds, isIslamicSubject, subjectNameWithCurriculum,
   getActiveYear, setActiveYear, distinctYears, getStudentPlacements,
   computeSubjectCompetencySource, computeAssessmentCompetencySource,
   computeCombinedCompetencyResult, loadCompetencySettings, computeAttendanceRisk, isPrimaryGrade,
@@ -806,8 +807,8 @@ import {
   listHomeroomTeachers, loadLetterSigners, thaiLetterDateText, competencyStageForGrade, KG_COMPETENCY_STAGE,
   subjectTotalScore, subjectCurrentScore, PRIMARY_HALVES, renderPrimaryHalfBar,
   isAutoPresentStudent, isAutoAbsentStudent, checkDepartment, getProfile,
-} from "../supabase-client.js?v=20261224-1";
-import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=12";
+} from "../supabase-client.js?v=20261224-2";
+import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=13";
 import { traitLevel, activityRows, reportTerms, sortReportSubjects, primaryReportRows } from "../shared/report-card.js?v=20261121-2";
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
@@ -994,7 +995,7 @@ document.getElementById("tab-competency").addEventListener("click", () => setRep
 // ป้ายกำกับวิชาในดรอปดาวน์: รหัสวิชา · ชื่อวิชา · ปีการศึกษา (ถ้ามี) · ภาคเรียน (ถ้ามี) · บูรณาการ (ถ้าใช่)
 // โชว์ปีเสมอ เพื่อกันเลือกวิชาผิดปีเมื่อมีวิชาชื่อซ้ำหลายปี (ยืนยันกับผู้ใช้แล้ว)
 function subjectLabel(s) {
-  const parts = [s.code || "(ไม่มีรหัส)", s.name];
+  const parts = [s.code || "(ไม่มีรหัส)", subjectNameWithCurriculum(s, islamicIds)];
   if (s.year) parts.push("ปี " + s.year);
   if (s.term) parts.push("ภาค " + s.term);
   if (s.subject_type === "บูรณาการ") parts.push("บูรณาการ");
@@ -1015,11 +1016,14 @@ function fillSelect(el, items, getLabel, placeholder) {
   }
 }
 
+let islamicIds = new Set();
 async function loadSubjects() {
   requireAuth();
   fillYearOptions();
   const res = await sb.from("subjects").select("*").order("created_at");
   if (res.error) { showEmpty("โหลดวิชาไม่สำเร็จ: " + res.error.message); return; }
+  try { islamicIds = await loadIslamicCurriculumIds(); }
+  catch (error) { showEmpty(error.message); return; }
   allSubjects = (res.data || []).filter(subject => !isKindergartenSubject(subject));
 
   loadClassroomsByGrade(elFilterGrade.value);
@@ -2705,13 +2709,16 @@ function competencySettingsIssue() {
 }
 
 function loadCompSubjectResults({ year = elCompYear.value, grade = elCompGrade.value,
-  term = elCompTerm.value, half, cache = compSubjectResultsCache } = {}) {
+  term = elCompTerm.value, half, cache = compSubjectResultsCache, curriculumScope = "สามัญ" } = {}) {
   term = grade.startsWith("ม.") ? term : "";
-  const key = [year, grade, term, grade.startsWith("ป.") ? (half ?? compPrimaryHalf) : ""].join("|");
+  const key = [year, grade, term, grade.startsWith("ป.") ? (half ?? compPrimaryHalf) : "", curriculumScope].join("|");
   if (!cache.has(key)) cache.set(key,
-    computeStudentSubjectResults({ grade, year, term:term || undefined })
+    computeStudentSubjectResults({ grade, year, term:term || undefined, curriculumScope })
       .then(results => ({ results, error:"" }))
-      .catch(error => ({ results:new Map(), error:error?.message || String(error) })));
+      .catch(error => {
+        cache.delete(key);
+        return { results:new Map(), error:error?.message || String(error) };
+      }));
   return cache.get(key);
 }
 
@@ -3070,20 +3077,23 @@ function primaryCompetencyTodo(halves) {
 }
 
 async function loadCompetencyScopeShared(year, grade, term) {
-  let subjectQuery = sb.from("subjects").select("id,name,owner_id").eq("year", year).eq("grade_level", grade);
-  if (grade.startsWith("อ.")) subjectQuery = subjectQuery.eq("level", "อนุบาล").eq("name", "การจัดประสบการณ์");
+  const kindergarten = grade.startsWith("อ.");
+  let subjectQuery = sb.from("subjects").select("id,name,owner_id,curriculum_id").eq("year", year).eq("grade_level", grade);
+  if (kindergarten) subjectQuery = subjectQuery.eq("level", "อนุบาล").eq("name", "การจัดประสบการณ์");
   if (term) subjectQuery = subjectQuery.eq("term", term);
   const assessmentQuery = () => {
     let query = sb.from("competency_assessments").select("id,name,source_type,term,owner_id").eq("year", year);
     if (term) query = query.eq("term", term);
     return query;
   };
-  const [subjectResult, assessmentResult, externalRows] = await Promise.all([
-    subjectQuery, fetchAllRows(assessmentQuery, "id"), grade.startsWith("อ.") ? [] : loadExternalCompetencyScope(year, grade)
+  const [subjectResult, assessmentResult, externalRows, islamicIds] = await Promise.all([
+    subjectQuery, fetchAllRows(assessmentQuery, "id"), kindergarten ? [] : loadExternalCompetencyScope(year, grade),
+    kindergarten ? new Set() : loadIslamicCurriculumIds()
   ]);
   if (subjectResult.error) return { ok:false, message:"โหลดข้อมูลรายวิชาไม่สำเร็จ: " + subjectResult.error.message };
   if (assessmentResult.error) return { ok:false, message:"โหลดกิจกรรม/กิจวัตรไม่สำเร็จ: " + assessmentResult.error.message };
-  const subjectRows = subjectResult.data || [], assessments = assessmentResult.data || [];
+  const subjectRows = (subjectResult.data || []).filter(row => !isIslamicSubject(row, islamicIds));
+  const assessments = assessmentResult.data || [];
   const subjectIds = subjectRows.map(row => row.id);
   const assessmentIds = assessments.map(row => row.id);
   const unitPromise = subjectIds.length ? sb.from("units")
@@ -3116,7 +3126,6 @@ async function loadCompetencyScopeShared(year, grade, term) {
   if (unitResult.error) return { ok:false, message:"โหลดโครงสร้างสมรรถนะรายวิชาไม่สำเร็จ: " + unitResult.error.message };
   if (plannedResult.error) return { ok:false, message:"โหลดองค์ประกอบกิจกรรม/กิจวัตรไม่สำเร็จ: " + plannedResult.error.message };
   if (sessionResult.error) return { ok:false, message:"โหลดครั้งประเมินไม่สำเร็จ: " + sessionResult.error.message };
-  const kindergarten = grade.startsWith("อ.");
   const plannedRows = (plannedResult.data || []).filter(row => kindergarten
     ? row.element?.stage === KG_COMPETENCY_STAGE : row.element?.stage !== KG_COMPETENCY_STAGE);
   // นับเฉพาะองค์ประกอบช่วงชั้นเดียวกับชั้นที่ดู — ครั้งของช่วงชั้นอื่นไม่ใช่ครั้งที่นักเรียนชั้นนี้ควรอยู่
@@ -3603,12 +3612,13 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
     if (result.error) throw result.error;
     return result.data || [];
   };
-  const [links, placements, settings, competencies] = await Promise.all([
+  const [links, placements, settings, competencies, islamicIds] = await Promise.all([
     fetchAllRows(() => sb.from("integration_members").select("integrated_subject_id,member_subject_id"),
       ["integrated_subject_id", "member_subject_id"]).then(dataOrThrow),
     publishRooms ? loadGradeReleasePlacements(year).then(dataOrThrow) : [],
     publishRooms ? loadCompetencySettings(year) : null,
-    publishRooms ? sb.from("core_competencies").select("*").order("seq").then(dataOrThrow) : []
+    publishRooms ? sb.from("core_competencies").select("*").order("seq").then(dataOrThrow) : [],
+    loadIslamicCurriculumIds()
   ]);
   if (publishRooms && (!competencies.length || settings.levels.length !== 4 ||
       competencies.some(competency => !settings.weights.some(weight => weight.competency_id === competency.id)))) {
@@ -3619,13 +3629,15 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
   const period = { year, term, half:term === "1" ? "กลางปี" : "ปลายปี", cache };
   const rooms = releaseRooms(placements);
   const subjects = new Map(scopedSubjects.map(subject => [subject.id, subject]));
+  const islamicGrades = new Set(scopedSubjects.filter(subject => isIslamicSubject(subject, islamicIds))
+    .map(subject => subject.grade_level));
   const placedById = new Map(placements.map(row => [row.student_id, row]));
   const repairStudents = new Map();
   return {
     rooms, placements,
     compute:async room => {
       const { grade } = room;
-      if (!scopedSubjects.some(subject => subject.grade_level === grade)) return [];
+      if (!scopedSubjects.some(subject => subject.grade_level === grade && !isIslamicSubject(subject, islamicIds))) return [];
       const sharedScope = () => {
         if (!sharedCache.has(grade)) {
           const key = [year, grade].join("|");
@@ -3645,12 +3657,15 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
     repairs:async () => {
       const candidates = [];
       for (const grade of new Set(scopedSubjects.map(subject => subject.grade_level).filter(Boolean))) {
-        if (cancelled()) return [];
-        const { results, error } = await loadCompSubjectResults({ ...period, grade });
-        if (error) throw new Error(grade + " · โหลดผล ร./มส. ไม่สำเร็จ: " + error);
-        const rows = gradeRepairCandidates(results, blockedSubjectsFor, parentByMember);
-        for (const row of rows) repairStudents.set(row.student_id, results.get(row.student_id)?.student);
-        candidates.push(...rows);
+        const scopes = islamicGrades.has(grade) ? ["สามัญ", "อิสลามศึกษา"] : ["สามัญ"];
+        for (const curriculumScope of scopes) {
+          if (cancelled()) return [];
+          const { results, error } = await loadCompSubjectResults({ ...period, grade, curriculumScope });
+          if (error) throw new Error(grade + " · " + curriculumScope + " · โหลดผล ร./มส. ไม่สำเร็จ: " + error);
+          const rows = gradeRepairCandidates(results, blockedSubjectsFor, parentByMember);
+          for (const row of rows) repairStudents.set(row.student_id, results.get(row.student_id)?.student);
+          candidates.push(...rows);
+        }
       }
       // วิชาบูรณาการคิด มส. รวม แต่เปิดสิทธิ์ซ่อมเฉพาะวิชาย่อยที่นักเรียนลงทะเบียนจริง
       const subjectIds = [...new Set(candidates.map(row => row.subject_id).filter(id => subjects.has(id)))];

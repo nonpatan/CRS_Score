@@ -27,7 +27,8 @@
 </div></main></div>
 <script type="module">
 import {sb,requireAuth,signOut,getProfile,checkDepartment,getAcademicYears,getActiveYear,getStudentPlacements,
-  fetchAllRows,pickCountableSubjects,percentToGrade,isAutoPresentStudent,isRegularStudent,GRADE_ORDER,isKindergartenSubject} from "../supabase-client.js?v=20261224-1";
+  fetchAllRows,pickCountableSubjects,percentToGrade,isAutoPresentStudent,isRegularStudent,GRADE_ORDER,isKindergartenSubject,
+  loadIslamicCurriculumIds,isIslamicSubject} from "../supabase-client.js?v=20261224-2";
 import {gradeLockError} from "./grade-lock.js?v=9";
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -38,20 +39,21 @@ async function loadYear(){
   const token=++loadSeq,year=el("year").value;resetTransfer();loading=true;lock(true);el("retry").hidden=true;el("load-status").textContent="กำลังโหลดรายชื่อนักเรียนและรายการผล…";
   el("transfer-students").replaceChildren();subjects=[];placements=[];subjectRows=[];competencyRows=[];traitRows=[];activityRows=[];
   try{
-    const [s,p,c,t,ac,lv]=await Promise.all([
+    const [s,p,c,t,ac,lv,islamicIds]=await Promise.all([
       fetchAllRows(()=>sb.from("subjects").select("*").eq("year",year)),getStudentPlacements(year),
       sb.from("core_competencies").select("id,name,seq").order("seq"),
       sb.from("core_traits").select("id,name,seq").eq("active",true).order("seq"),
       sb.from("activity_categories").select("code,sort_order,active").eq("active",true).order("sort_order"),
-      sb.from("competency_interpretation_levels").select("min_score,max_score,label").eq("year",year).order("min_score")]);
+      sb.from("competency_interpretation_levels").select("min_score,max_score,label").eq("year",year).order("min_score"),
+      loadIslamicCurriculumIds()]);
     for(const result of [s,p,c,t,ac,lv])if(result.error)throw result.error;
-    const gradeSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject));
+    const gradeSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject)&&!isIslamicSubject(subject,islamicIds));
     const integrated=gradeSubjects.filter(s=>s.subject_type==="บูรณาการ").map(s=>s.id);
-    const links=integrated.length?await sb.from("integration_members").select("integrated_subject_id,member_subject_id").in("integrated_subject_id",integrated):{data:[]};if(links.error)throw links.error;
+    const links=integrated.length?await sb.from("integration_members").select("integrated_subject_id,member_subject_id,member:member_subject_id(curriculum_id)").in("integrated_subject_id",integrated):{data:[]};if(links.error)throw links.error;
     if(token!==loadSeq)return;
     subjects=pickCountableSubjects(gradeSubjects,links.data||[]).sort((a,b)=>GRADE_ORDER.indexOf(a.grade_level)-GRADE_ORDER.indexOf(b.grade_level)||String(a.term||"").localeCompare(String(b.term||""))||a.name.localeCompare(b.name,"th"));
     const kindergartenIds=new Set((s.data||[]).filter(isKindergartenSubject).map(subject=>subject.id));
-    placements=p.data||[];competencies=c.data||[];traits=t.data||[];activityCategories=ac.data||[];transferLevels=lv.data||[];memberLinks=(links.data||[]).filter(link=>!kindergartenIds.has(link.member_subject_id));
+    placements=p.data||[];competencies=c.data||[];traits=t.data||[];activityCategories=ac.data||[];transferLevels=lv.data||[];memberLinks=(links.data||[]).filter(link=>!kindergartenIds.has(link.member_subject_id)&&!isIslamicSubject(link.member,islamicIds));
     renderTransferStudents();el("load-status").textContent=`โหลดปี ${year} แล้ว`;
   }catch(error){if(token!==loadSeq)return;el("load-status").textContent="โหลดไม่สำเร็จ: "+error.message+" · กดลองโหลดอีกครั้ง";el("retry").hidden=false;}
   finally{if(token===loadSeq){loading=false;lock(false);}}

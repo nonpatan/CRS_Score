@@ -657,7 +657,7 @@
 </div>
 
 <script type="module">
-import { sb, requireAuth, signOut, getProfile, getRosterForSubject, computeMissedPeriods, isKindergartenSubject, computeAttendanceRisk, MS_RETAKE_RATIO, MS_MAKEUP_RATIO, MS_WARN_PERCENT_PRIMARY, MS_WARN_PERCENT_SECONDARY, isLateMakeup, isPrimaryGrade, getAcademicYears, academicYearOf, academicTermOf, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, getSetting, getMyCoverageFor, loadDailyPrefill, getStudentPlacements, roomsFromPlacements, attendanceRoomLabel, attendanceSessionRooms, loadLessonLogBySession, loadLessonLogPlanOptions, loadLessonLogPlan, loadLessonPlanChoices, loadUnlinkedSessions, saveLessonLog, summarizeLessonLogSessions, lessonSessionAttendanceCounts, loadMyThemeWorkReminder, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261224-1";
+import { sb, requireAuth, signOut, getProfile, getRosterForSubject, computeMissedPeriods, isKindergartenSubject, computeAttendanceRisk, MS_RETAKE_RATIO, MS_MAKEUP_RATIO, MS_WARN_PERCENT_PRIMARY, MS_WARN_PERCENT_SECONDARY, isLateMakeup, isPrimaryGrade, getAcademicYears, academicYearOf, academicTermOf, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, getSetting, getMyCoverageFor, loadDailyPrefill, getStudentPlacements, roomsFromPlacements, attendanceRoomLabel, attendanceSessionRooms, loadLessonLogBySession, loadLessonLogPlanOptions, loadLessonLogPlan, loadLessonPlanChoices, loadUnlinkedSessions, saveLessonLog, summarizeLessonLogSessions, lessonSessionAttendanceCounts, loadMyThemeWorkReminder, fetchAllRows, fetchAllRowsByIds, loadIslamicCurriculumIds, subjectNameWithCurriculum } from "../supabase-client.js?v=20261224-2";
 import { wireDocLinks } from "../shared/doc-files.js?v=20261222-1";
 import { planOverallStatus } from "./lesson-plans.js?v=13";
 import { loadTimetableForDate, daySlots, normalizeDetails, attendancePeriodsOf } from "./timetable-fet.js?v=20261224-1";
@@ -1396,8 +1396,9 @@ btnSaveLessonLog.addEventListener("click", async () => {
 
 // ป้ายกำกับวิชาในดรอปดาวน์: รหัสวิชา · ชื่อวิชา · ปีการศึกษา (ถ้ามี) · ภาคเรียน (ถ้ามี) · บูรณาการ (ถ้าใช่)
 // โชว์ปีเสมอ เพื่อกันเลือกวิชาผิดปีเมื่อมีวิชาชื่อซ้ำหลายปี (ยืนยันกับผู้ใช้แล้ว)
+let islamicIds = new Set();
 function subjectLabel(s) {
-  const parts = [s.code || "(ไม่มีรหัส)", s.name];
+  const parts = [s.code || "(ไม่มีรหัส)", subjectNameWithCurriculum(s, islamicIds)];
   if (s.year) parts.push("ปี " + s.year);
   if (s.term) parts.push("เทอม " + s.term);
   if (s.subject_type === "บูรณาการ") parts.push("บูรณาการ");
@@ -1832,7 +1833,7 @@ async function refreshMySubjects() {
       allSubjects.find(row => row.id === id)?.owner_id !== session.user.id);
     const jobs = isAdminUser ? [] : substituteJobs(substitutes);
     const ownSelection = integrated && members.some(id => allSubjects.find(row => row.id === id)?.owner_id === session.user.id);
-    button.innerHTML = "<strong>" + escapeHtml((subject.code || "") + " " + subject.name) + "</strong><span class='hint'>" +
+    button.innerHTML = "<strong>" + escapeHtml((subject.code || "") + " " + subjectNameWithCurriculum(subject, islamicIds)) + "</strong><span class='hint'>" +
       escapeHtml(subject.grade_level || "") + (subject.subject_type === "บูรณาการ" ? " · บูรณาการ · วิชาย่อยของฉัน " + ownCount : "") +
       (jobs.length && !ownSelection ? "" : " · " + (result.error ? "ตรวจสอบครั้งที่เช็คไม่สำเร็จ" : n ? "✓ เช็คแล้ว " + n + " ครั้ง" : "ยังไม่เช็ควันนี้")) + "</span>" +
       jobs.map(job => "<span class='hint'>" + escapeHtml(substituteJobLabel(job)) + "</span>").join("");
@@ -1883,6 +1884,8 @@ async function loadSubjects() {
     .select("*")
     .order("created_at");
   if (error) { showToast("โหลดวิชาไม่สำเร็จ: " + error.message, false); return; }
+  try { islamicIds = await loadIslamicCurriculumIds(); }
+  catch (error) { showToast(error.message, false); return; }
   allSubjects = (data || []).filter(subject => !isKindergartenSubject(subject));
 
   // วิชาพื้นฐานที่เป็นสมาชิกของวิชาบูรณาการ ไม่โชว์ใน dropdown หลัก (ยืนยันแล้ว 2026-07)
@@ -2072,7 +2075,7 @@ async function loadMemberOptions(integratedId, seq = loadSeq) {
 
     const info = document.createElement("span");
     info.className = "student-info";
-    info.innerHTML = "<span class='name'>" + escapeHtml(m.name) + "</span>" +
+    info.innerHTML = "<span class='name'>" + escapeHtml(subjectNameWithCurriculum(m, islamicIds)) + "</span>" +
       (!hasStudents ? " <span class='hint'>(ไม่มีนักเรียน)</span>" : "");
 
     // ข้อ 3b: ช่องคาบรายวิชา ค่าเริ่มต้นว่างเปล่า (ให้ครูกรอกเองทุกครั้ง)

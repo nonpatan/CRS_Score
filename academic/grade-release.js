@@ -203,7 +203,7 @@ const openRequests = (year, term) => read(fetchAllRows(() => {
 
 async function loadReleaseSubjects(year, term) {
   const rows = await read(fetchAllRows(() => sb.from("subjects")
-    .select("id,name,grade_level,term,level").eq("year", year).or(`term.eq.${term},term.is.null`)));
+    .select("id,name,grade_level,term,level,curriculum_id").eq("year", year).or(`term.eq.${term},term.is.null`)));
   return rows.filter(subject => !isKindergartenSubject(subject));
 }
 

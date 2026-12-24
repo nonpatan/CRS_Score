@@ -225,7 +225,7 @@ input[data-score-key] { scroll-margin-top:24px; scroll-margin-bottom:108px; }
 <div id="toast" class="toast"></div>
 </main></div>
 <script type="module">
-import { clearMyExamCloseCache, sb, requireAuth, signOut, getProfile, getRosterForSubject, loadGradeWeights, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, loadSubjectData, computeSubjectResult, isKindergartenSubject, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, attendanceRoomLabel, computeEntryProgress, buildEntryRooms, diffScoreInputs, renderPrimaryHalfBar } from "../supabase-client.js?v=20261224-1";
+import { clearMyExamCloseCache, sb, requireAuth, signOut, getProfile, getRosterForSubject, loadGradeWeights, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, loadSubjectData, computeSubjectResult, isKindergartenSubject, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, attendanceRoomLabel, computeEntryProgress, buildEntryRooms, diffScoreInputs, renderPrimaryHalfBar, loadIslamicCurriculumIds, subjectNameWithCurriculum } from "../supabase-client.js?v=20261224-2";
 const $ = id => document.getElementById(id);
 function escapeHtml(value) { return String(value ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 import { readGradeLock, gradeRowLocked, gradeLockError, renderGradeLockBanner, renderGradeLockRow } from "./grade-lock.js?v=9";
@@ -269,7 +269,8 @@ const progress = () => computeEntryProgress({ units:subjectData?.units || [], ro
 const allCollections = () => (subjectData?.units || []).flatMap(u => u.indicators || []).flatMap(i => i.collections || []);
 function currentIndicator() { return (subjectData?.units || []).flatMap(u => u.indicators || []).find(i => i.id === selection?.indicatorId); }
 function currentCollection() { return allCollections().find(c => c.id === selection?.collectionId); }
-function subjectLabel(s) { return [s.code || "(ไม่มีรหัส)", s.name, "ปี " + s.year, s.term ? "ภาค " + s.term : ""].filter(Boolean).join(" · "); }
+let islamicIds = new Set();
+function subjectLabel(s) { return [s.code || "(ไม่มีรหัส)", subjectNameWithCurriculum(s, islamicIds), "ปี " + s.year, s.term ? "ภาค " + s.term : ""].filter(Boolean).join(" · "); }
 function nextEntryAction(p) {
   const ordered = ["วิชา", "สมรรถนะหลัก"].flatMap(kind => (p.kinds[kind] || []).slice().sort((a,b) => Number(a.seq || 0)-Number(b.seq || 0)).flatMap(unit =>
     (unit.indicators || []).slice().sort((a,b) => Number(a.seq || 0)-Number(b.seq || 0)).flatMap(indicator => (indicator.collections || []).slice().sort((a,b) => Number(a.seq || 0)-Number(b.seq || 0)).map(collection => ({ kind, indicator, collection })))));
@@ -391,7 +392,7 @@ async function renderSubjects() {
     const missingExam = Math.max(0, p.exam.total - p.exam.filled);
     const action = nextEntryAction(p);
     const remaining = [!p.exam.total ? "ยังไม่มีรายชื่อนักเรียน" : weight ? (missingExam ? "สอบ" + (subjectHalf || "ปลายภาค") + " (ขาด " + missingExam + " คน)" : "") : "ยังไม่มีอัตราส่วนคะแนนสอบ", !s.exam_closed_at ? "ยังไม่ปิดคะแนนสอบ" : ""].filter(Boolean);
-    return `<div class="subject-card" data-subject="${escapeHtml(s.id)}"><button class="subject-open"><div class="meta">${escapeHtml(s.code || "ไม่มีรหัส")} · ${escapeHtml(s.grade_level || "")} ${s.level === "มัธยม" && s.credits != null ? "· " + escapeHtml(s.credits) + " หน่วยกิต" : ""}</div><div class="subject-name">${escapeHtml(s.name)}</div>${member ? `<div class="meta">วิชาย่อยของ “${escapeHtml(member.name)}”</div>` : ""}<div class="meta">ปี ${escapeHtml(s.year)}${s.term ? " · ภาค " + escapeHtml(s.term) : ""}</div></button><div class="subject-progress"><div class="progress"><span style="width:${p.collectTotal ? 100*p.collectDone/p.collectTotal : 0}%"></span></div><span class="hint">ครบ ${p.collectDone}/${p.collectTotal} ครั้ง</span></div><button class="${action.type === "view" ? "ghost" : "primary"} subject-continue" data-entry-action="${action.type}" data-collection="${escapeHtml(action.id || "")}">${escapeHtml(action.label)}${action.detail ? `<small title="${escapeHtml(action.detail)}">${escapeHtml(action.detail)}</small>` : ""}</button><div class="meta subject-remaining">${escapeHtml(remaining.length ? "ยังมี: " + remaining.join(" · ") : "สอบ: ครบ " + p.exam.filled + " คน")}</div>${action.type === "open" ? `<a href="manage.html" class="meta">จัดการโครงสร้าง ›</a>` : ""}</div>`;
+    return `<div class="subject-card" data-subject="${escapeHtml(s.id)}"><button class="subject-open"><div class="meta">${escapeHtml(s.code || "ไม่มีรหัส")} · ${escapeHtml(s.grade_level || "")} ${s.level === "มัธยม" && s.credits != null ? "· " + escapeHtml(s.credits) + " หน่วยกิต" : ""}</div><div class="subject-name">${escapeHtml(subjectNameWithCurriculum(s, islamicIds))}</div>${member ? `<div class="meta">วิชาย่อยของ “${escapeHtml(member.name)}”</div>` : ""}<div class="meta">ปี ${escapeHtml(s.year)}${s.term ? " · ภาค " + escapeHtml(s.term) : ""}</div></button><div class="subject-progress"><div class="progress"><span style="width:${p.collectTotal ? 100*p.collectDone/p.collectTotal : 0}%"></span></div><span class="hint">ครบ ${p.collectDone}/${p.collectTotal} ครั้ง</span></div><button class="${action.type === "view" ? "ghost" : "primary"} subject-continue" data-entry-action="${action.type}" data-collection="${escapeHtml(action.id || "")}">${escapeHtml(action.label)}${action.detail ? `<small title="${escapeHtml(action.detail)}">${escapeHtml(action.detail)}</small>` : ""}</button><div class="meta subject-remaining">${escapeHtml(remaining.length ? "ยังมี: " + remaining.join(" · ") : "สอบ: ครบ " + p.exam.filled + " คน")}</div>${action.type === "open" ? `<a href="manage.html" class="meta">จัดการโครงสร้าง ›</a>` : ""}</div>`;
   }).join("")).join("");
   $("subject-list").querySelectorAll(".subject-card").forEach(card => card.addEventListener("click", async event => {
     if (event.target.closest("a")) return;
@@ -402,8 +403,9 @@ async function renderSubjects() {
   }));
 }
 async function loadSubjects() {
-  const [subjectResult, memberResult, years] = await Promise.all([sb.from("subjects").select("*").order("created_at"), sb.from("integration_members").select("member_subject_id,integrated:integrated_subject_id(id,name)"), getAcademicYears()]);
+  const [subjectResult, memberResult, years, curriculumIds] = await Promise.all([sb.from("subjects").select("*").order("created_at"), sb.from("integration_members").select("member_subject_id,integrated:integrated_subject_id(id,name)"), getAcademicYears(), loadIslamicCurriculumIds()]);
   if (subjectResult.error) throw new Error(subjectResult.error.message); if (memberResult.error) throw new Error(memberResult.error.message);
+  islamicIds = curriculumIds;
   allSubjects = subjectResult.data || []; memberships = new Map((memberResult.data || []).map(row => [row.member_subject_id, row.integrated]));
   academicYears = years;
   const yearsAvailable = distinctYears(allSubjects.filter(s => !isKindergartenSubject(s))); $("filter-year").innerHTML = "<option value=''>ทุกปี</option>" + yearsAvailable.map(y => `<option value="${escapeHtml(y)}">${escapeHtml(y)}</option>`).join("");

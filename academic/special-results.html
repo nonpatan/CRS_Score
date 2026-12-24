@@ -22,7 +22,8 @@
 </div></main></div>
 <script type="module">
 import {sb,requireAuth,signOut,getProfile,checkDepartment,getAcademicYears,getActiveYear,getStudentPlacements,
-  fetchAllRows,pickCountableSubjects,pickOnePerCode,percentToGrade,isAutoPresentStudent,GRADE_ORDER,isKindergartenSubject} from "../supabase-client.js?v=20261224-1";
+  fetchAllRows,pickCountableSubjects,pickOnePerCode,percentToGrade,isAutoPresentStudent,GRADE_ORDER,isKindergartenSubject,
+  loadIslamicCurriculumIds,isIslamicSubject} from "../supabase-client.js?v=20261224-2";
 import {gradeLockError} from "./grade-lock.js?v=9";
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -80,7 +81,7 @@ function changeScope(){
 async function loadYear(){
   const token=++loadSeq,year=el("year").value;loading=true;lock(true);el("retry").hidden=true;el("load-status").textContent="กำลังโหลดช่วงคะแนนและผล…";
   try{
-    const [s,p,r,c,e,t,tr,a,ac]=await Promise.all([
+    const [s,p,r,c,e,t,tr,a,ac,islamicIds]=await Promise.all([
       fetchAllRows(()=>sb.from("subjects").select("*").eq("year",year)),getStudentPlacements(year),
       fetchAllRows(()=>sb.from("special_result_ranges").select("id,student_type,kind,subject_id,min_pct,max_pct").eq("year",year)),
       sb.from("core_competencies").select("id,name,seq").order("seq"),
@@ -88,9 +89,10 @@ async function loadYear(){
       sb.from("core_traits").select("id,name,seq").eq("active",true).order("seq"),
       fetchAllRows(()=>sb.from("student_trait_results").select("id,student_id,term,trait_id,level,source").eq("year",year)),
       fetchAllRows(()=>sb.from("external_activity_results").select("id,student_id,term,category_code,passed,source").eq("year",year)),
-      sb.from("activity_categories").select("code,sort_order,active").eq("active",true).order("sort_order")]);
+      sb.from("activity_categories").select("code,sort_order,active").eq("active",true).order("sort_order"),
+      loadIslamicCurriculumIds()]);
     for(const result of [s,p,r,c,e,t,tr,a,ac])if(result.error)throw result.error;
-    const gradeSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject));
+    const gradeSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject)&&!isIslamicSubject(subject,islamicIds));
     const integrated=gradeSubjects.filter(s=>s.subject_type==="บูรณาการ").map(s=>s.id);
     const links=integrated.length?await sb.from("integration_members").select("integrated_subject_id,member_subject_id").in("integrated_subject_id",integrated):{data:[]};if(links.error)throw links.error;
     const countable=pickOnePerCode(pickCountableSubjects(gradeSubjects,links.data||[]));

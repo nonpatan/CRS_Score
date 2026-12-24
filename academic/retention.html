@@ -350,7 +350,7 @@
 <script type="module">
 import {
   sb, requireAuth, signOut,
-  computeStudentSubjectResults, computeGpa,
+  computeStudentSubjectResults, computeGpa, loadIslamicCurriculumIds, isIslamicSubject,
   pickCountableSubjects, retentionCoverage, isSubjectResultDecided,
   isPrimaryGrade, fetchAllRows, fetchAllRowsByIds, loadPrimaryDailyAttendance, computePrimaryDailyAttendance,
   computePrimaryPromotion, PRIMARY_SCHOOL_DAYS, PRIMARY_MAX_MISSED_DAYS,
@@ -359,7 +359,7 @@ import {
   bangkokNow, toDateStr, addDaysStr, thaiLetterDateText, thaiShortDateText,
   loadLetterSigners, listHomeroomTeachers, issueStudentLetter, loadIssuedLetters,
   bindDatePickOnly, DATE_PICK_ONLY_NOTE, TIME_PICK_ONLY_NOTE
-} from "../supabase-client.js?v=20261224-1";
+} from "../supabase-client.js?v=20261224-2";
 
 document.head.insertAdjacentHTML("beforeend", `<style>${SCHOOL_LETTER_CSS}</style>`);
 
@@ -773,19 +773,21 @@ async function loadReport() {
 
   // สารบบวิชาทั้งปีของชั้นนี้ — ใช้ดูว่านักเรียนลงทะเบียนครบหรือยัง
   // วิชาบูรณาการไม่มี enrollments ของตัวเอง จึงต้องกรองด้วยสูตรเดียวกับผลรายคน
-  const { data: catalogRows, error: catalogErr } = await sb
-    .from("subjects").select("id,name,code,term,subject_type").eq("grade_level", grade).eq("year", year);
-  const integratedIds = (catalogRows || []).filter(s => s.subject_type === "บูรณาการ").map(s => s.id);
-  const { data: linkRows } = integratedIds.length
-    ? await sb.from("integration_members").select("member_subject_id").in("integrated_subject_id", integratedIds)
-    : { data: [] };
-  const catalog = catalogErr ? [] : pickCountableSubjects(catalogRows || [], linkRows || []);
-
   // รวมผลทุกวิชาของนักเรียนทุกคนในชั้น+ปี (ตรรกะกลาง ใช้ร่วมกับ summary.html แท็บผลการเรียนรายคน)
   // ไม่ส่ง term = เกณฑ์เรียนซ้ำชั้นคิดรวมทั้งปีเสมอ (พฤติกรรมเดิม)
+  let catalog;
   let studentResults;
   let issuedLetters;
   try {
+    const islamicIds = await loadIslamicCurriculumIds();
+    const { data: allCatalogRows, error: catalogErr } = await sb
+      .from("subjects").select("id,name,code,term,subject_type,curriculum_id").eq("grade_level", grade).eq("year", year);
+    const catalogRows = (allCatalogRows || []).filter(subject => !isIslamicSubject(subject, islamicIds));
+    const integratedIds = catalogRows.filter(s => s.subject_type === "บูรณาการ").map(s => s.id);
+    const { data: linkRows } = integratedIds.length
+      ? await sb.from("integration_members").select("member_subject_id").in("integrated_subject_id", integratedIds)
+      : { data: [] };
+    catalog = catalogErr ? [] : pickCountableSubjects(catalogRows, linkRows || []);
     [studentResults, issuedLetters] = await Promise.all([
       computeStudentSubjectResults({ grade, year }),
       loadIssuedLetters(year, "เรียนซ้ำชั้น", grade)

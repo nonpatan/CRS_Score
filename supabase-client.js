@@ -2436,21 +2436,58 @@ export function renderPrimaryHalfBar(container, half, summary, onChange) {
   }));
 }
 
+let islamicCurriculaRequest;
+let islamicIdsRequest;
+
+export function loadIslamicCurricula() {
+  islamicCurriculaRequest ??= fetchAllRows(() => sb.from("curricula")
+    .select("id,name,edition,active,seq").eq("kind", "อิสลามศึกษา"))
+    .then(({ data, error }) => {
+      if (error) throw new Error("โหลดหลักสูตรอิสลามศึกษาไม่สำเร็จ: " + error.message);
+      return data;
+    })
+    .catch(error => {
+      islamicCurriculaRequest = undefined;
+      throw error;
+    });
+  return islamicCurriculaRequest;
+}
+
+export function loadIslamicCurriculumIds() {
+  islamicIdsRequest ??= loadIslamicCurricula()
+    .then(rows => new Set(rows.map(row => row.id)))
+    .catch(error => {
+      islamicIdsRequest = undefined;
+      throw error;
+    });
+  return islamicIdsRequest;
+}
+
+export function isIslamicSubject(subject, islamicIds) {
+  return islamicIds.has(subject?.curriculum_id);
+}
+
+export function subjectNameWithCurriculum(subject, islamicIds) {
+  return isIslamicSubject(subject, islamicIds) ? subject.name + " · อิสลามศึกษา" : subject.name;
+}
+
 // ---------- รวมผลทุกวิชาของนักเรียนทุกคน ในชั้น + ปีการศึกษา (+ เทอม ถ้าส่งมา) ----------
 // ใช้ร่วมกันระหว่าง retention.html (เกณฑ์เรียนซ้ำชั้น — ไม่ส่ง term = รวมทั้งปี) และ
 // summary.html แท็บ "ผลการเรียนรายคน" (มัธยมส่ง term = คิดรายเทอม, ประถมไม่ส่ง = คิดรายปี)
 // กติกาวิชาบูรณาการ: นับวิชาบูรณาการเป็น 1 รายวิชา ไม่นับวิชาพื้นฐานสมาชิกซ้ำอีกที (ยืนยันแล้ว)
 // คืน Map<studentId, { student, subjects: [{ subject, result }] }>  (result รูปทรงเดียวกับ
 // computeSubjectResult().result / computeIntegratedResult().overall) — โยน Error ถ้าโหลดไม่สำเร็จ
-export async function computeStudentSubjectResults({ grade, year, term } = {}) {
+export async function computeStudentSubjectResults({ grade, year, term, curriculumScope = "สามัญ" } = {}) {
   const out = new Map();
   if (!grade || !year || isKindergartenGrade(grade)) return out;
 
+  const islamicIds = await loadIslamicCurriculumIds();
+  const inScope = subject => isIslamicSubject(subject, islamicIds) === (curriculumScope === "อิสลามศึกษา");
   const { data: allSubj, error: subjErr } = await sb
     .from("subjects").select("*").eq("grade_level", grade).eq("year", year);
   if (subjErr) throw new Error("โหลดวิชาไม่สำเร็จ: " + subjErr.message);
   // มัธยมส่ง term มา = คิดเฉพาะเทอมนั้น; ประถมไม่ส่ง term จึงรวมทั้งปี
-  const scopedSubj = (allSubj || []).filter(s => !isKindergartenSubject(s) && (!term || s.term === term));
+  const scopedSubj = (allSubj || []).filter(s => !isKindergartenSubject(s) && inScope(s) && (!term || s.term === term));
   if (scopedSubj.length === 0) return out;
 
   // วิชาบูรณาการในชุดนี้ + วิชาพื้นฐานสมาชิกของมัน (นับที่วิชาบูรณาการตัวเดียว กันนับซ้ำ)
@@ -2458,8 +2495,8 @@ export async function computeStudentSubjectResults({ grade, year, term } = {}) {
   let memberLinks = [];
   if (integratedIds.length > 0) {
     const { data } = await sb.from("integration_members")
-      .select("*,member:member_subject_id(level)").in("integrated_subject_id", integratedIds);
-    memberLinks = (data || []).filter(link => !isKindergartenSubject(link.member));
+      .select("*,member:member_subject_id(level,curriculum_id)").in("integrated_subject_id", integratedIds);
+    memberLinks = (data || []).filter(link => !isKindergartenSubject(link.member) && inScope(link.member));
   }
   const memberSubjectIds = new Set(memberLinks.map(m => m.member_subject_id));
   const countableSubjects = pickCountableSubjects(scopedSubj, memberLinks);
@@ -2685,11 +2722,13 @@ export async function loadAcademicOverviewData(year) {
   };
   if (!year) return empty;
 
+  const islamicIds = await loadIslamicCurriculumIds();
+  const isGeneral = subject => !isKindergartenSubject(subject) && !isIslamicSubject(subject, islamicIds);
   const { data: yearSubjects, error: subjErr } = await sb.from("subjects")
-    .select("id,name,code,level,grade_level,subject_type,total_periods,owner_id,term")
+    .select("id,name,code,level,grade_level,subject_type,total_periods,owner_id,term,curriculum_id")
     .eq("year", year);
   if (subjErr) throw new Error("โหลดรายวิชาไม่สำเร็จ: " + subjErr.message);
-  const subjects = (yearSubjects || []).filter(s => !isKindergartenSubject(s));
+  const subjects = (yearSubjects || []).filter(isGeneral);
   if (subjects.length === 0) return empty;
 
   const subjectIds = subjects.map(s => s.id);
@@ -2703,7 +2742,7 @@ export async function loadAcademicOverviewData(year) {
       fetchAllRows(() => sb.from("remarks").select("id,student_id,subject_id,code,reason,created_at").in("subject_id", subjectIds)),
       getStudentPlacements(year),
       // วิชาที่ยังไม่กรอกปีการศึกษา — หาไม่เจอด้วย query ที่กรองด้วยปี จึงต้องถามแยก
-      sb.from("subjects").select("id,name,code,grade_level,level").is("year", null),
+      sb.from("subjects").select("id,name,code,grade_level,level,curriculum_id").is("year", null),
       getActiveStudents()
     ]);
 
@@ -2719,7 +2758,7 @@ export async function loadAcademicOverviewData(year) {
     makeupRows: makeupRes.data || [],
     remarks: remarkRes.data || [],
     placements: placementRes.data || [],
-    yearlessSubjects: (yearlessRes.data || []).filter(s => !isKindergartenSubject(s)),
+    yearlessSubjects: (yearlessRes.data || []).filter(isGeneral),
     activeStudents: activeStudents || []
   };
 }

@@ -80,6 +80,8 @@
   .field { margin-bottom: 14px; }
   .field:last-child { margin-bottom: 0; }
   .hint { color: var(--muted); font-size: 14px; }
+  #rollover-curriculum, #rollover-curriculum-retry { min-height: 44px; }
+  #rollover-curriculum-error { color: var(--danger); }
 
   .row {
     display: flex; align-items: center; gap: 10px;
@@ -282,6 +284,16 @@
     <div class="card">
       <div class="step-title"><span class="num">3</span>ยกวิชาไปปีใหม่</div>
       <div id="subject-summary" class="hint">เลือกปีต้นทางก่อน แล้ววิชาจะขึ้นให้เลือก</div>
+      <div class="field" id="rollover-curriculum-field" hidden>
+        <label for="rollover-curriculum">หลักสูตรอิสลามศึกษาของปีใหม่</label>
+        <select id="rollover-curriculum" aria-describedby="rollover-curriculum-hint rollover-curriculum-error"></select>
+        <div class="hint" id="rollover-curriculum-hint">ใช้ฉบับนี้กับวิชาอิสลามศึกษาทุกวิชาที่เลือกยกไปปีใหม่</div>
+      </div>
+      <div id="rollover-curriculum-feedback" hidden>
+        <div id="rollover-curriculum-status" class="hint" role="status"></div>
+        <div id="rollover-curriculum-error" class="hint" role="alert"></div>
+        <button type="button" class="ghost" id="rollover-curriculum-retry" hidden>ลองโหลดอีกครั้ง</button>
+      </div>
       <div id="subject-list"></div>
     </div>
 
@@ -333,8 +345,9 @@
 import { isRegularStudent,
   sb, requireAuth, signOut, getProfile, isAcademicHead, checkDepartment,
   getActiveYear, setActiveYear, distinctYears, listSelectableYears, saveAcademicYear,
-  getSetting, setSetting, GRADE_ORDER, PRE_SCHOOL_GRADE, nextGrade, promoteClassroom, getActiveStudents, getStudentPlacements, fetchAllRowsByIds
-} from "../supabase-client.js?v=20261224-1";
+  getSetting, setSetting, GRADE_ORDER, PRE_SCHOOL_GRADE, nextGrade, promoteClassroom, getActiveStudents, getStudentPlacements, fetchAllRowsByIds,
+  loadIslamicCurricula, isIslamicSubject
+} from "../supabase-client.js?v=20261224-2";
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
 const session = await requireAuth();
@@ -362,6 +375,9 @@ let sourceSubjects = [];    // วิชาของปีต้นทางท�
 let allActivities = [];     // กิจกรรมพัฒนาผู้เรียนทุกปี (ไม่รวมกิจวัตรประจำวัน)
 let sourceActivities = [];  // กิจกรรมของปีต้นทางที่เลือก
 let selectableYears = [];   // ปีที่ลงทะเบียน + ปีที่ยังมีอยู่จริงในวิชา
+let islamicCurricula = null;
+let islamicIds = new Set();
+let activeIslamicCurricula = [];
 
 const elHighest = document.getElementById("sel-highest");
 const elSourceYear = document.getElementById("sel-source-year");
@@ -371,11 +387,59 @@ const elPromoteSummary = document.getElementById("promote-summary");
 const elPromoteList = document.getElementById("promote-list");
 const elSubjectSummary = document.getElementById("subject-summary");
 const elSubjectList = document.getElementById("subject-list");
+const elCurriculumField = document.getElementById("rollover-curriculum-field");
+const elCurriculum = document.getElementById("rollover-curriculum");
+const elCurriculumFeedback = document.getElementById("rollover-curriculum-feedback");
+const elCurriculumStatus = document.getElementById("rollover-curriculum-status");
+const elCurriculumError = document.getElementById("rollover-curriculum-error");
+const elCurriculumRetry = document.getElementById("rollover-curriculum-retry");
 const elActivitySummary = document.getElementById("activity-summary");
 const elActivityList = document.getElementById("activity-list");
 const elRunWarn = document.getElementById("run-warn");
 const elRunLog = document.getElementById("run-log");
 const btnRun = document.getElementById("btn-run");
+
+function renderRolloverCurriculum(resetChoice = false) {
+  const hasIslamicSubjects = sourceSubjects.some(subject => isIslamicSubject(subject, islamicIds));
+  elCurriculumField.hidden = !hasIslamicSubjects;
+  elCurriculumFeedback.hidden = !sourceSubjects.length || (islamicCurricula !== null && !hasIslamicSubjects);
+  const selected = resetChoice ? "" : elCurriculum.value;
+  elCurriculum.replaceChildren(...activeIslamicCurricula.map(row => {
+    const label = row.edition ? "อิสลามศึกษา ฉบับ " + row.edition : row.name;
+    return new Option(label, row.id);
+  }));
+  if (activeIslamicCurricula.some(row => row.id === selected)) elCurriculum.value = selected;
+  elCurriculum.disabled = !activeIslamicCurricula.length;
+  if (hasIslamicSubjects && !activeIslamicCurricula.length) {
+    elCurriculum.add(new Option("— ไม่มีฉบับเปิดใช้ —", ""));
+    elCurriculumError.textContent = "ไม่มีหลักสูตรอิสลามศึกษาที่เปิดใช้ กรุณาตรวจรายการหลักสูตรหรือไม่เลือกยกวิชาอิสลามศึกษา";
+  }
+}
+
+async function loadRolloverCurricula() {
+  if (islamicCurricula !== null || elCurriculumRetry.disabled) return;
+  const retrying = !elCurriculumRetry.hidden;
+  elCurriculumRetry.disabled = true;
+  elCurriculumStatus.textContent = "กำลังโหลดหลักสูตร…";
+  elCurriculumError.textContent = "";
+  elCurriculumFeedback.hidden = false;
+  try {
+    islamicCurricula = await loadIslamicCurricula();
+    islamicIds = new Set(islamicCurricula.map(row => row.id));
+    activeIslamicCurricula = islamicCurricula.filter(row => row.active)
+      .sort((a, b) => Number(b.edition) - Number(a.edition) || a.seq - b.seq);
+    elCurriculumRetry.hidden = true;
+  } catch (error) {
+    elCurriculumError.textContent = error.message;
+    elCurriculumRetry.hidden = false;
+  } finally {
+    elCurriculumStatus.textContent = "";
+    elCurriculumRetry.disabled = false;
+    renderRolloverCurriculum();
+    if (retrying && !elCurriculumField.hidden && !elCurriculum.disabled) elCurriculum.focus();
+  }
+}
+elCurriculumRetry.addEventListener("click", loadRolloverCurricula);
 
 function selectableYearLabel(row) {
   return "ปีการศึกษา " + row.year + (row.registered ? "" : " (ยังไม่ลงทะเบียนในระบบ)");
@@ -515,6 +579,8 @@ async function onSourceYearChange() {
   }
   sourceSubjects = allSubjects.filter(s => s.year === src);
   sourceActivities = allActivities.filter(activity => activity.year === src);
+  renderRolloverCurriculum(true);
+  if (sourceSubjects.length) void loadRolloverCurricula();
 
   // ใช้ชั้น/ห้องของปีต้นทางจริง ไม่อ่านค่าปัจจุบันจาก students ซึ่งอาจถูกเลื่อนชั้นทับแล้ว
   activeStudents = [];
@@ -855,12 +921,13 @@ function checkedIds(containerClass) {
 }
 
 // ---------- ก๊อปโครงสร้างวิชา 1 ตัวไปปีใหม่ คืน id วิชาใหม่ ----------
-async function cloneSubject(src, newYear) {
+async function cloneSubject(src, newYear, islamicCurriculumId) {
   const payload = {
     subject_type: src.subject_type, name: src.name, code: src.code, level: src.level,
     grade_level: src.grade_level, max_score: src.max_score, credits: src.credits,
     year: newYear, term: src.term, total_periods: src.total_periods,
-    owner_id: src.owner_id
+    owner_id: src.owner_id,
+    curriculum_id: isIslamicSubject(src, islamicIds) ? islamicCurriculumId : src.curriculum_id
   };
   const { data: newSub, error } = await sb.from("subjects").insert(payload).select().single();
   if (error) throw new Error("สร้างวิชา " + src.name + " ไม่สำเร็จ: " + error.message);
@@ -1025,6 +1092,16 @@ btnRun.addEventListener("click", async () => {
 
   const subjectIds = checkedIds("subject-cb");
   const subjectsToClone = sourceSubjects.filter(s => subjectIds.indexOf(s.id) !== -1);
+  if (subjectsToClone.length && islamicCurricula === null) {
+    showToast("โหลดหลักสูตรของปีต้นทางให้สำเร็จก่อนยกวิชา", false);
+    return;
+  }
+  const islamicCount = subjectsToClone.filter(subject => isIslamicSubject(subject, islamicIds)).length;
+  const targetIslamicCurriculum = activeIslamicCurricula.find(row => row.id === elCurriculum.value);
+  if (islamicCount && !targetIslamicCurriculum) {
+    showToast("เลือกหลักสูตรอิสลามศึกษาของปีใหม่ก่อนยกวิชา", false);
+    return;
+  }
   const activityIds = checkedIds("activity-cb");
   const activitiesToClone = sourceActivities.filter(activity => activityIds.indexOf(activity.id) !== -1);
 
@@ -1049,6 +1126,8 @@ btnRun.addEventListener("click", async () => {
     "• คงชั้นเดิม (ซ้ำชั้น) " + holdN + " คน\n" +
     "• ย้ายออก/ไม่เรียนต่อ " + leftN + " คน\n" +
     "• ยกวิชา " + subjectsToClone.length + " วิชา ไปปี " + newYear + "\n" +
+    (islamicCount ? "• วิชาอิสลามศึกษา " + islamicCount + " วิชา ใช้ " +
+      elCurriculum.selectedOptions[0].textContent + "\n" : "") +
     "• ยกกิจกรรม " + activitiesToClone.length + " กิจกรรม ไปปี " + newYear + "\n" +
     "• ยกน้ำหนัก 3 แหล่งและเกณฑ์แปลผลสมรรถนะไปปีใหม่\n" +
     "• ลงทะเบียนนักเรียนให้วิชาปีใหม่อัตโนมัติ\n\n" +
@@ -1155,11 +1234,11 @@ btnRun.addEventListener("click", async () => {
     const plains = subjectsToClone.filter(s => s.subject_type === "พื้นฐาน");
     const integrated = subjectsToClone.filter(s => s.subject_type === "บูรณาการ");
     for (const s of plains) {
-      idMap[s.id] = await cloneSubject(s, newYear);
+      idMap[s.id] = await cloneSubject(s, newYear, targetIslamicCurriculum?.id);
       addLog("  ✓ " + s.name);
     }
     for (const s of integrated) {
-      idMap[s.id] = await cloneSubject(s, newYear);
+      idMap[s.id] = await cloneSubject(s, newYear, targetIslamicCurriculum?.id);
       addLog("  ✓ " + s.name + " (บูรณาการ)");
     }
     const kindergartenCount = subjectsToClone.filter(s => s.level === "อนุบาล" && idMap[s.id]).length;
