@@ -830,38 +830,56 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
   }
 
   async function loadLeaveAlerts(userId) {
-    try {
-      const unread = sarabanValue(await fetchAllRows(() => sb.from("staff_notifications")
-        .select("id,ref_id,kind,title,body,link").eq("user_id", userId)
-        .in("kind", LEAVE_NOTICE_KINDS).is("read_at", null).order("created_at", { ascending:false })));
-      const stages = {
-        leave_wait_head: { status:"รอหัวหน้า", tab:"head", title:"ใบลารอตรวจ", label:"ไปตรวจ" },
-        leave_wait_director: { status:"รอ ผอ.", tab:"director", title:"ใบลารออนุญาต", label:"ไปพิจารณา" },
-        leave_sub_stuck: { status:"รอคนแทน", tab:"sub", title:"ใบลาใกล้ถึงวัน คนแทนยังไม่ครบ", label:"ดูใบที่ค้าง" }
-      };
-      const pendingIds = [...new Set(unread.filter(row => stages[row.kind]).map(row => row.ref_id))];
-      // คำขอที่ยกเลิกหรือเปลี่ยนขั้นแล้วไม่ควรเพิ่มยอดคิว แม้แจ้งเตือนเดิมยังไม่ถูกเปิด
-      const requests = pendingIds.length ? sarabanValue(await fetchAllRowsByIds(
-        ids => sb.from("staff_leave_requests").select("id,status").in("id", ids), pendingIds)) : [];
+    const stages = {
+      leave_wait_head: { status:"รอหัวหน้า", tab:"head", title:"ใบลารอตรวจ", label:"ไปตรวจ" },
+      leave_wait_director: { status:"รอ ผอ.", tab:"director", title:"ใบลารออนุญาต", label:"ไปพิจารณา" }
+    };
+    const loadApprovals = async () => {
+      const stageEntries = Object.entries(stages);
+      const requests = sarabanValue(await fetchAllRows(() => sb.from("staff_leave_requests").select("id,status")
+        .in("status", stageEntries.map(([, stage]) => stage.status))));
+      if (!requests.length) return [];
       const statusById = new Map(requests.map(row => [row.id, row.status]));
-      const pendingRows = Object.entries(stages).flatMap(([kind, stage]) => {
-        const count = unread.filter(row => row.kind === kind && statusById.get(row.ref_id) === stage.status).length;
+      // ใช้แจ้งเตือนระบุผู้พิจารณา แม้เปิดอ่านแล้ว และนับเฉพาะใบที่ยังอยู่ในขั้นของคนนั้น
+      const notices = sarabanValue(await fetchAllRowsByIds(ids => sb.from("staff_notifications").select("ref_id,kind")
+        .eq("user_id", userId).in("kind", Object.keys(stages)).in("ref_id", ids), [...statusById.keys()]));
+      return stageEntries.flatMap(([kind, stage]) => {
+        const count = notices.filter(row => row.kind === kind && statusById.get(row.ref_id) === stage.status).length;
         return count ? [{ text:`${stage.title} ${count} ใบ`, href:`personnel/leave-approve.html?tab=${stage.tab}`, linkLabel:stage.label }] : [];
       });
-      const subIds = new Set(unread.filter(row => row.kind === "leave_sub_request").map(row => row.ref_id));
-      if (subIds.size) {
-        // คนแทนอ่านสถานะหัวใบผ่านกล่องคำขอ ซึ่งมีเฉพาะรายการของตัวเอง
-        const inbox = await sb.rpc("leave_substitute_inbox").then(sarabanValue).catch(() => []);
-        const subCount = (inbox || []).filter(row => subIds.has(row.request_id) && row.status === "รอคนแทน"
-          && row.items.some(item => item.sub_status === "รอตอบ")).length;
-        if (subCount) pendingRows.push({ text:`มีคนขอให้คุณแทน ${subCount} ใบ`,
-          href:"personnel/leave-request.html?tab=sub", linkLabel:"ดูคำขอให้แทน" });
-      }
-      const outcomes = unread.filter(row => !stages[row.kind] && row.kind !== "leave_sub_request"
+    };
+    const loadSubstitutes = async () => {
+      // กล่องคำขอคืนเฉพาะรายการของผู้ใช้ จึงดูได้ว่ายังมีงานที่เจ้าตัวต้องตอบหรือไม่
+      const inbox = sarabanValue(await sb.rpc("leave_substitute_inbox")) || [];
+      const count = inbox.filter(row => row.status === "รอคนแทน"
+        && row.items.some(item => item.sub_status === "รอตอบ")).length;
+      return count ? [{ text:`มีคนขอให้คุณแทน ${count} ใบ`,
+        href:"personnel/leave-request.html?tab=sub", linkLabel:"ดูคำขอให้แทน" }] : [];
+    };
+    const loadNews = async () => {
+      const newsKinds = LEAVE_NOTICE_KINDS.filter(kind => !stages[kind] && kind !== "leave_sub_request");
+      const unread = sarabanValue(await fetchAllRows(() => sb.from("staff_notifications")
+        .select("id,ref_id,kind,title,body,link").eq("user_id", userId)
+        .in("kind", newsKinds).is("read_at", null).order("created_at", { ascending:false })));
+      const stuckIds = unread.filter(row => row.kind === "leave_sub_stuck").map(row => row.ref_id);
+      const requests = stuckIds.length ? await fetchAllRowsByIds(
+        ids => sb.from("staff_leave_requests").select("id,status").in("id", ids), stuckIds)
+        .then(sarabanValue).catch(() => []) : [];
+      const waiting = new Set(requests.filter(row => row.status === "รอคนแทน").map(row => row.id));
+      const count = stuckIds.filter(id => waiting.has(id)).length;
+      const stuck = count ? [{ text:`ใบลาใกล้ถึงวัน คนแทนยังไม่ครบ ${count} ใบ`,
+        href:"personnel/leave-approve.html?tab=sub", linkLabel:"ดูใบที่ค้าง" }] : [];
+      const outcomes = unread.filter(row => row.kind !== "leave_sub_stuck"
         && /^personnel\/leave-request\.html\?id=[\da-f-]+$/i.test(row.link))
         .map(row => ({ text:`${row.title} · ${row.body}`, href:row.link, linkLabel:"เปิดใบลา" }));
-      return [...pendingRows, ...outcomes].map(row => ({ kind:"ใบลา", ...row }));
-    } catch { return []; }
+      return { stuck, outcomes };
+    };
+    const [approvals, substitutes, { stuck, outcomes }] = await Promise.all([
+      loadApprovals().catch(() => []),
+      loadSubstitutes().catch(() => []),
+      loadNews().catch(() => ({ stuck:[], outcomes:[] }))
+    ]);
+    return [...approvals, ...stuck, ...substitutes, ...outcomes].map(row => ({ kind:"ใบลา", ...row }));
   }
 
   async function loadFinanceHeadAlerts(userId) {
