@@ -186,9 +186,17 @@
   .stock-table [aria-invalid="true"] { border-color:var(--danger); }
   .check-line { display:flex; align-items:center; gap:8px; min-height:44px; }
   .check-line input { width:18px; height:18px; flex:none; accent-color:var(--teal); }
-  #replace-picks { min-width:0; margin:0 0 14px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; }
-  #replace-picks legend { font-weight:700; }
-  #replace-picks .check-line + .check-line { margin-top:8px; }
+  #replace-form fieldset { min-width:0; margin:0 0 14px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; }
+  #replace-form legend { font-weight:700; }
+  #replace-form .check-line { cursor:pointer; overflow-wrap:anywhere; }
+  #replace-form .check-line + .check-line { margin-top:8px; }
+  #replace-action .check-line { padding:8px; align-items:flex-start; border:1px solid var(--line); border-radius:8px; }
+  #replace-action input { margin:4px 0 0; }
+  #replace-action .check-line:has(input:checked) { border-color:var(--teal); background:var(--teal-soft); }
+  #replace-action .hint { display:block; font-weight:400; }
+  #replace-summary { margin-bottom:0; background:var(--bg); }
+  #replace-summary p { margin:0; }
+  #replace-outcome { white-space:pre-line; }
   .document-types { overflow-wrap:anywhere; }
   .document-types .line-error, #replace-form .line-error { color:var(--danger); }
   .document-types select[aria-invalid="true"], #replace-form [aria-invalid="true"] { border-color:var(--danger); }
@@ -280,15 +288,34 @@
       </div>
     </form>
   </dialog>
-  <dialog id="replace-dialog" aria-labelledby="replace-title" aria-describedby="replace-label replace-help">
+  <dialog id="replace-dialog" aria-labelledby="replace-title" aria-describedby="replace-label">
     <form id="replace-form" data-fin-write novalidate>
       <h2 id="replace-title"></h2>
       <p id="replace-label" class="meta"></p>
-      <p id="replace-help" class="hint">เปลี่ยนเฉพาะไฟล์แนบ ยอดเงินไม่เปลี่ยน</p>
-      <fieldset id="replace-picks" aria-describedby="replace-picks-hint" hidden>
-        <legend>ให้ไฟล์ใหม่แทนใบไหน</legend>
-        <p id="replace-picks-hint" class="hint">ไม่ติ๊ก = แนบเพิ่ม ใบเดิมยังอยู่</p>
+      <fieldset id="replace-action" hidden>
+        <legend>ไฟล์ใหม่ที่จะแนบ ใช้ทำอะไร <span aria-hidden="true">*</span></legend>
+        <label class="check-line">
+          <input id="replace-use-instead" type="radio" name="replace-action" required
+            aria-labelledby="replace-use-instead-label" aria-describedby="replace-use-instead-hint replace-action-error">
+          <span>
+            <span id="replace-use-instead-label">ใช้แทนไฟล์เดิม</span>
+            <span id="replace-use-instead-hint" class="hint">เช่น ใบเดิมถ่ายไม่ชัด หรือแนบผิดใบ ไฟล์เดิมจะเลิกใช้ แต่ยังเปิดดูย้อนหลังได้</span>
+          </span>
+        </label>
+        <label class="check-line">
+          <input id="replace-keep-both" type="radio" name="replace-action" required
+            aria-labelledby="replace-keep-both-label" aria-describedby="replace-keep-both-hint replace-action-error">
+          <span>
+            <span id="replace-keep-both-label">เก็บไว้คู่กับไฟล์เดิม</span>
+            <span id="replace-keep-both-hint" class="hint">เช่น มีใบวางบิลแล้ว เพิ่งได้ใบเสร็จมาเพิ่ม ใช้ทุกไฟล์</span>
+          </span>
+        </label>
+        <p id="replace-action-error" class="meta line-error" role="alert" hidden></p>
+      </fieldset>
+      <fieldset id="replace-picks" hidden>
+        <legend>แทนไฟล์ไหน <span aria-hidden="true">*</span></legend>
         <div id="replace-current"></div>
+        <p id="replace-picks-error" class="meta line-error" role="alert" hidden></p>
       </fieldset>
       <div class="field">
         <label for="replace-files">ใบเสร็จ ใบวางบิล หรือภาพของ <span aria-hidden="true">*</span></label>
@@ -304,6 +331,11 @@
       </div>
       <p id="replace-progress" class="status-line" role="status" aria-atomic="true"></p>
       <p id="replace-error" class="notice" role="alert" hidden></p>
+      <div id="replace-summary" class="card" aria-live="polite" aria-atomic="true">
+        <h3>เมื่อบันทึกแล้ว</h3>
+        <p id="replace-outcome"></p>
+        <p class="hint">ยอดเงินไม่เปลี่ยน</p>
+      </div>
       <div class="actions">
         <button id="close-replace" type="button" class="ghost">ปิด</button>
         <button id="save-replace" type="submit" class="primary">บันทึกไฟล์แนบ</button>
@@ -906,11 +938,13 @@ if (session) {
         select.onchange = () => {
           pair.type = select.value;
           if (pair.type) fieldError(select, el(`${id}-error`));
+          onChange?.();
         };
       });
       onChange?.();
     });
     return {
+      get pairs() { return pairs; },
       reset() { pairs = []; fields.replaceChildren(); },
       read() {
         let invalid;
@@ -1110,13 +1144,52 @@ if (session) {
 
   const replaceDialog = el("replace-dialog"), replaceForm = el("replace-form");
   const replaceFiles = el("replace-files"), replaceReason = el("replace-reason");
+  const replaceAction = el("replace-action"), replacePicks = el("replace-picks"), replaceCurrent = el("replace-current");
+  const replaceUseInstead = el("replace-use-instead"), replaceKeepBoth = el("replace-keep-both");
+  const replaceActionError = el("replace-action-error"), replacePicksError = el("replace-picks-error");
+  const replaceOutcome = el("replace-outcome");
   const replaceSave = el("save-replace"), replaceProgress = el("replace-progress"), replaceError = el("replace-error");
+  const chooseReplaceAction = "เลือกก่อนว่าจะใช้แทนไฟล์เดิม หรือเก็บไว้คู่กัน";
+  const chooseReplaceFiles = "เลือกไฟล์เดิมที่จะแทนอย่างน้อย 1 ไฟล์";
   const uncertainReplacements = new Map();
   let replaceContext, replacing = false;
-  const replaceTypes = documentTypeFields("replace", () => validateReplaceFiles());
+  const replaceTypes = documentTypeFields("replace", () => {
+    validateReplaceFiles();
+    renderReplaceSummary();
+  });
 
   function selectedReplacementIds() {
-    return Array.from(el("replace-current").querySelectorAll("input:checked"), input => input.value);
+    const { current } = replaceContext;
+    if (!current.length || !replaceUseInstead.checked) return [];
+    if (current.length === 1) return [current[0].id];
+    return Array.from(replaceCurrent.querySelectorAll("input:checked"), input => input.value);
+  }
+
+  function replacementLabels(ids) {
+    const { current, labels } = replaceContext;
+    return labels.filter((_, index) => ids.includes(current[index].id));
+  }
+
+  function renderReplaceSummary(ids = selectedReplacementIds()) {
+    const { current, labels } = replaceContext;
+    let outcome;
+    if (current.length && !replaceUseInstead.checked && !replaceKeepBoth.checked) {
+      outcome = chooseReplaceAction;
+    } else if (replaceUseInstead.checked && !ids.length) {
+      outcome = chooseReplaceFiles;
+    } else {
+      const pairs = replaceTypes.pairs;
+      const used = labels.filter((_, index) => !ids.includes(current[index].id));
+      used.push(...pairs.filter(({ type }) => type).map(({ type }) => `${type} (ไฟล์ใหม่)`));
+      const lines = [];
+      if (used.length) lines.push(`ไฟล์ที่ใช้: ${used.join(" · ")}`);
+      if (ids.length) lines.push(`เลิกใช้ แต่ยังเปิดดูได้: ${replacementLabels(ids).join(" · ")}`);
+      if (!pairs.length) lines.push("เลือกไฟล์ใหม่อย่างน้อย 1 ไฟล์");
+      else if (pairs.some(({ type }) => !type)) lines.push("เลือกชนิดเอกสารให้ครบทุกไฟล์");
+      else if (ids.length && !replaceReason.value.trim()) lines.push("กรอกเหตุผลที่เปลี่ยน");
+      outcome = lines.join("\n");
+    }
+    if (replaceOutcome.textContent !== outcome) replaceOutcome.textContent = outcome;
   }
 
   function validateReplaceFiles(ids = selectedReplacementIds(), requireFile = false) {
@@ -1124,32 +1197,39 @@ if (session) {
     let message = "";
     if (requireFile && !count) message = "เลือกไฟล์ใหม่อย่างน้อย 1 ไฟล์";
     else if (replaceContext.current.length - ids.length + count > 10) {
-      message = "แนบไฟล์ได้ไม่เกิน 10 ไฟล์ต่อใบ เลือกไฟล์ให้น้อยลงหรือเลือกใบเดิมที่จะให้ไฟล์ใหม่แทน";
+      message = "แนบไฟล์ได้ไม่เกิน 10 ไฟล์ต่อใบ เลือกไฟล์ให้น้อยลง";
+      if (replaceContext.current.length) message += " หรือเลือกใช้แทนไฟล์เดิม";
     }
     fieldError(replaceFiles, el("replace-files-error"), message);
     return !message;
   }
 
-  function syncReplaceReason(ids) {
-    el("replace-reason-field").hidden = !ids.length;
-    replaceReason.required = Boolean(ids.length);
-    if (!ids.length) fieldError(replaceReason, el("replace-reason-error"));
+  function syncReplaceChoice() {
+    const useInstead = replaceUseInstead.checked;
+    const ids = selectedReplacementIds();
+    replacePicks.hidden = !useInstead;
+    el("replace-reason-field").hidden = !useInstead;
+    replaceReason.required = useInstead;
+    if (!useInstead || ids.length) fieldError(replacePicks, replacePicksError);
+    if (!useInstead) fieldError(replaceReason, el("replace-reason-error"));
+    validateReplaceFiles(ids);
+    renderReplaceSummary(ids);
   }
 
   function openReplaceDialog(row, current, posted, opener, ticket) {
     if (!manager || busy || revision !== ticket || !opener.isConnected) return;
-    replaceContext = { row, current, posted, opener, ticket };
+    const labels = receiptLabels(current);
+    replaceContext = { row, current, labels, posted, opener, ticket };
     replaceForm.reset();
     replaceTypes.reset();
     el("replace-title").textContent = opener.textContent;
     el("replace-label").textContent = reqLabel(row);
-    el("replace-picks").hidden = !current.length;
-    el("replace-current").innerHTML = receiptLabels(current).map((label, index) =>
-      `<label class="check-line"><input type="checkbox" value="${esc(current[index].id)}"${current.length === 1 ? " checked" : ""}> ${esc(label)}</label>`
+    replaceAction.hidden = !current.length;
+    replaceCurrent.innerHTML = current.length === 1 ? esc(labels[0]) : labels.map((label, index) =>
+      `<label class="check-line"><input type="checkbox" value="${esc(current[index].id)}" aria-describedby="replace-picks-error"> ${esc(label)}</label>`
     ).join("");
-    fieldError(replaceReason, el("replace-reason-error"));
-    syncReplaceReason(selectedReplacementIds());
-    validateReplaceFiles();
+    fieldError(replaceAction, replaceActionError);
+    syncReplaceChoice();
     replaceError.hidden = true;
     replaceError.textContent = "";
     replaceProgress.textContent = "";
@@ -1167,13 +1247,14 @@ if (session) {
     event.preventDefault();
     cancelReplace();
   });
-  el("replace-current").addEventListener("change", () => {
-    const ids = selectedReplacementIds();
-    syncReplaceReason(ids);
-    validateReplaceFiles(ids);
+  replaceAction.addEventListener("change", () => {
+    fieldError(replaceAction, replaceActionError);
+    syncReplaceChoice();
   });
+  replaceCurrent.addEventListener("change", syncReplaceChoice);
   replaceReason.addEventListener("input", () => {
     if (replaceReason.value.trim()) fieldError(replaceReason, el("replace-reason-error"));
+    renderReplaceSummary();
   });
 
   async function replacementWasSaved(id, paths) {
@@ -1219,6 +1300,16 @@ if (session) {
     const ids = selectedReplacementIds();
     const reason = ids.length ? replaceReason.value.trim() : "";
     replaceError.hidden = true;
+    if (replaceContext.current.length && !replaceUseInstead.checked && !replaceKeepBoth.checked) {
+      fieldError(replaceAction, replaceActionError, chooseReplaceAction);
+      replaceUseInstead.focus();
+      return;
+    }
+    if (replaceUseInstead.checked && !ids.length) {
+      fieldError(replacePicks, replacePicksError, chooseReplaceFiles);
+      replaceCurrent.querySelectorAll("input")[0].focus();
+      return;
+    }
     if (!validateReplaceFiles(ids, true)) { replaceFiles.focus(); return; }
     const { pairs, invalid } = replaceTypes.read();
     if (invalid) { invalid.focus(); return; }
@@ -1234,7 +1325,8 @@ if (session) {
     try {
       const confirmed = await confirmStockDialog(replaceDialog, replaceSave, {
         title:`ยืนยัน${el("replace-title").textContent}`,
-        message:[reqLabel(row), ids.length ? `แทนใบเดิม ${ids.length} ไฟล์` : "แนบเพิ่ม",
+        message:[reqLabel(row), ids.length ? `เลิกใช้: ${replacementLabels(ids).join(" · ")}`
+          : replaceKeepBoth.checked ? "เก็บไว้คู่กับไฟล์เดิม" : "",
           `ไฟล์ใหม่ ${pairs.length} ไฟล์`, `แนบ: ${receiptTypeSummary(types)}`,
           posted ? "ใบนี้ลงบัญชีแล้ว กรุณาแจ้งฝ่ายการเงินด้วย" : ""].filter(Boolean).join("\n"),
         okLabel:"บันทึกไฟล์แนบ"
