@@ -240,7 +240,7 @@ import {
   importMethodBlock, inputCents, isImportChanged, isPurchasePosted, lineTotals, loadAccounts, loadAccSettings, payLines, postImportBatch,
   canVoidAccEntry, postVoucher, purchaseLines, receiveLines, startAccPage, toCents, transferLines, valueOf
 } from "./acc-core.js?v=20261215-1";
-import { UUID, bindReceipts, itemText, reqLabel } from "./purchase-core.js?v=20261219-1";
+import { UUID, bindReceipts, itemText, receiptLabels, reqLabel } from "./purchase-core.js?v=20261224-2";
 
 const modes = {
   receive:{ kind:"รับ", title:"รับเงิน", partner:"รับจาก", money:"รับเข้าบัญชี", mainType:"รายได้" },
@@ -627,7 +627,7 @@ await startAccPage("acc-entry.html", async ({ write }, session, roles) => {
   }
 
   async function loadPurchaseSource(request, target, assetWarning) {
-    target.innerHTML = '<p class="hint" role="status">กำลังโหลดรายการของและใบเสร็จ…</p>';
+    target.innerHTML = '<p class="hint" role="status">กำลังโหลดรายการของและใบเสร็จ/ใบวางบิล…</p>';
     const byRequest = (table, columns, order) => fetchAllRows(() => sb.from(table).select(columns)
       .eq("request_id", request.id), order).then(valueOf);
     try {
@@ -639,19 +639,24 @@ await startAccPage("acc-entry.html", async ({ write }, session, roles) => {
           assetWarning.hidden = assetCount === 0;
           return items;
         }),
-        byRequest("purchase_files", "id,file_path")
+        fetchAllRows(() => sb.from("purchase_files").select("id,file_path,doc_type,uploaded_at")
+          .eq("request_id", request.id).is("replaced_at", null), ["uploaded_at","id"]).then(valueOf)
       ]);
+      const needsReceipt = files.some(file => file.doc_type === "ใบวางบิล")
+        && !files.some(file => file.doc_type === "ใบเสร็จ");
+      const warning = needsReceipt ? `<p class="notice">มีแต่ใบวางบิล ยังไม่มีใบเสร็จ ตรวจก่อนว่าจ่ายร้านแล้วหรือยัง${
+        files.some(file => file.doc_type == null) ? " · มีไฟล์ที่ไม่ระบุชนิด เปิดดูประกอบ" : ""}</p>` : "";
       target.innerHTML = `<h4>รายการของ</h4>${items.length
         ? `<ul class="detail-lines">${items.map(item => `<li>${esc(itemText(item))}</li>`).join("")}</ul>`
         : '<p class="hint">ไม่มีรายการของ</p>'}
-        <h4>ใบเสร็จร้าน</h4>${files.length
-          ? `<div class="actions">${files.map((file, index) =>
-              `<button type="button" class="ghost" data-receipt="${index}">${file.file_path.endsWith(".pdf") ? "เปิด PDF" : "ดูภาพใบเสร็จ"} ${index + 1}</button>`
+        <h4>ใบเสร็จ/ใบวางบิล</h4>${warning}${files.length
+          ? `<div class="actions">${receiptLabels(files).map((label, index) =>
+              `<button type="button" class="ghost" data-receipt="${index}">${esc(label)}</button>`
             ).join("")}</div><p class="notice" data-file-error role="alert" hidden></p>`
           : '<p class="hint">ไม่มีไฟล์แนบจากการจัดซื้อ</p>'}`;
       bindReceipts(target, files, el("receipt-dialog"));
     } catch (error) {
-      target.innerHTML = `<p class="notice" role="alert">${esc(accError(error, "โหลดรายการของและใบเสร็จไม่สำเร็จ"))}</p>
+      target.innerHTML = `<p class="notice" role="alert">${esc(accError(error, "โหลดรายการของและใบเสร็จ/ใบวางบิลไม่สำเร็จ"))}</p>
         <button type="button" class="ghost">ลองโหลดใบขอซื้อใหม่</button>`;
       target.querySelector("button").onclick = () => loadPurchaseSource(request, target, assetWarning);
     }

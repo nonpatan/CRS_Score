@@ -7,6 +7,7 @@ export const STATUS_TEXT = Object.freeze({
   rejected:"ไม่อนุมัติ", issued:"จ่ายจากคลังแล้ว", bought:"ซื้อแล้ว", received:"ได้รับของแล้ว", cancelled:"ยกเลิก"
 });
 export const PURCHASE_BUCKET = "purchase-files";
+export const PURCHASE_DOC_TYPES = Object.freeze(["ใบเสร็จ", "ใบวางบิล", "อื่น ๆ"]);
 export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const FILE_LIMIT = 10 * 1024 * 1024;
 const extensions = new Map([["image/jpeg","jpg"], ["image/png","png"], ["application/pdf","pdf"]]);
@@ -48,12 +49,46 @@ export function purchaseFilePath(requestId, file) {
   return `${id}/${crypto.randomUUID()}.${ext}`;
 }
 
+export function receiptGroups(files) {
+  const ordered = [...files].sort((a, b) =>
+    (Date.parse(a.uploaded_at) || 0) - (Date.parse(b.uploaded_at) || 0) || a.id.localeCompare(b.id));
+  return {
+    current:ordered.filter(file => file.replaced_at == null),
+    replaced:ordered.filter(file => file.replaced_at != null)
+  };
+}
+
+export function receiptLabels(files) {
+  const counts = new Map();
+  return files.map(file => {
+    const type = file.doc_type ?? null;
+    const count = (counts.get(type) || 0) + 1;
+    counts.set(type, count);
+    const name = type === null ? `ไฟล์แนบ ${count} (ไม่ระบุชนิด)`
+      : `${type === "อื่น ๆ" ? "ภาพของ/อื่น ๆ" : type} ${count}`;
+    return name + (isPdf(file) ? " · PDF" : "");
+  });
+}
+
+function isPdf(file) {
+  return file.file_path.toLowerCase().endsWith(".pdf");
+}
+
+export function receiptTypeSummary(types = []) {
+  return PURCHASE_DOC_TYPES.map(type => {
+    const count = types.filter(value => value === type).length;
+    return count ? `${type} ${count}` : "";
+  }).filter(Boolean).join(" · ");
+}
+
 export function eventText(event) {
   const detail = event.detail || {};
   const text = {
     submit:"ส่งขอ", approve:"ผู้จัดการอนุมัติ", return:`ส่งกลับให้แก้: ${detail.note || ""}`,
     reject:`ไม่อนุมัติ: ${detail.note || ""}`, bought:`ซื้อแล้ว ${formatMoney(detail.total)}`,
     received:"ได้รับของแล้ว", cancel:`ยกเลิก: ${detail.reason || ""}`,
+    files:Number(detail.replaced) > 0 ? `เปลี่ยนไฟล์แนบ: ${detail.reason || ""}`
+      : `แนบเพิ่ม: ${receiptTypeSummary(detail.types ?? [])}`,
     issue:`จ่ายจากคลัง ${Number(detail.lines) || 0} รายการ${detail.complete ? " · ครบทั้งใบ" : ""}`
   }[event.action];
   return [text && text + (detail.restock ? " (ใบเติมคลัง)" : ""), event.actor_name,
@@ -163,7 +198,7 @@ export async function loadDetails(request) {
   const [items, events, files] = await Promise.all([
     byRequest("purchase_items", ["sort_no","id"]),
     byRequest("purchase_events"),
-    request.bought_at ? byRequest("purchase_files") : []
+    request.bought_at ? byRequest("purchase_files", ["uploaded_at","id"]) : []
   ]);
   return { request, items, events, files };
 }
@@ -173,17 +208,25 @@ export function timelineMarkup(events) {
     <ol class="purchase-items">${events.map(event => `<li>${esc(eventText(event))}</li>`).join("")}</ol></details>` : "";
 }
 
-export function detailsMarkup({ request, items, events, files, received = [] }, today) {
+export function detailsMarkup({ request, items, events, files, received = [] }, today, canReplaceFiles = false) {
   const cancelled = request.status === "cancelled" && request.cancel_reason;
   const decision = request.status === "rejected" && request.decision_note;
   const note = cancelled || decision;
+  const { current, replaced } = receiptGroups(files);
+  const receiptList = (rows, offset, old = false) => `<ul class="receipt-list">${receiptLabels(rows).map((label, index) => {
+    const file = rows[index];
+    return `<li><button type="button" class="ghost" data-receipt="${offset + index}">${esc(label)}</button>
+      ${old ? `<p class="meta multiline">${esc([file.replace_reason, file.replaced_by_name,
+        timeFormat.format(new Date(file.replaced_at))].filter(Boolean).join(" · "))}</p>` : ""}</li>`;
+  }).join("")}</ul>`;
   const bought = request.bought_total == null ? "" : `
     <h3>การจัดซื้อ</h3>
     <p>ยอดซื้อจริง <strong>${formatMoney(request.bought_total)}</strong></p>
     ${request.bought_note ? `<p class="multiline">${esc(request.bought_note)}</p>` : ""}
-    ${files.length ? `<ul class="receipt-list">${files.map((file, index) =>
-      `<li><button type="button" class="ghost" data-receipt="${index}">${file.file_path.endsWith(".pdf") ? "เปิด PDF" : "ดูภาพ"} ${index + 1}</button></li>`
-    ).join("")}</ul><p class="notice" data-file-error role="alert" hidden></p>` : ""}`;
+    ${current.length ? receiptList(current, 0) : ""}
+    ${canReplaceFiles ? `<div class="actions"><button type="button" class="ghost" id="replace-receipts">${current.length ? "เปลี่ยน" : "แนบ"}ใบเสร็จ/ใบวางบิล</button></div>` : ""}
+    ${replaced.length ? `<details><summary>ไฟล์เดิมที่ถูกแทน (${replaced.length})</summary>${receiptList(replaced, current.length, true)}</details>` : ""}
+    ${files.length ? '<p class="notice" data-file-error role="alert" hidden></p>' : ""}`;
   const keptInStock = received.length ? `
     <h3>เก็บเข้าคลังโรงเรียน</h3>
     <ul class="purchase-items">${received.map(move => `<li class="multiline">${esc(
@@ -223,12 +266,12 @@ export function bindReceipts(container, files, preview) {
         link.target = "_blank";
         link.rel = "noopener noreferrer";
         link.className = "ghost";
-        link.textContent = file.file_path.endsWith(".pdf") ? "เปิด PDF ในแท็บใหม่" : "เปิดภาพขนาดเต็ม";
+        link.textContent = isPdf(file) ? "เปิด PDF ในแท็บใหม่" : "เปิดภาพขนาดเต็ม";
         body.replaceChildren(link);
-        if (!file.file_path.endsWith(".pdf")) {
+        if (!isPdf(file)) {
           const image = document.createElement("img");
           image.src = signedUrl;
-          image.alt = `ภาพประกอบการจัดซื้อ ${Number(button.dataset.receipt) + 1}`;
+          image.alt = label;
           image.onerror = () => { image.replaceWith(document.createTextNode("โหลดภาพตัวอย่างไม่สำเร็จ")); };
           body.prepend(image);
         }

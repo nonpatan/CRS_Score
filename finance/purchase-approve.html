@@ -186,6 +186,12 @@
   .stock-table [aria-invalid="true"] { border-color:var(--danger); }
   .check-line { display:flex; align-items:center; gap:8px; min-height:44px; }
   .check-line input { width:18px; height:18px; flex:none; accent-color:var(--teal); }
+  #replace-picks { min-width:0; margin:0 0 14px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; }
+  #replace-picks legend { font-weight:700; }
+  #replace-picks .check-line + .check-line { margin-top:8px; }
+  .document-types { overflow-wrap:anywhere; }
+  .document-types .line-error, #replace-form .line-error { color:var(--danger); }
+  .document-types select[aria-invalid="true"], #replace-form [aria-invalid="true"] { border-color:var(--danger); }
   #history-status { width:100%; }
   @media (max-width:767px) {
     .stock-table, .stock-table tbody, .stock-table tr, .stock-table :is(th,td) { display:block; }
@@ -261,15 +267,46 @@
         <textarea id="buy-note" maxlength="500"></textarea>
       </div>
       <div class="field">
-        <label for="buy-files">ใบเสร็จหรือภาพของ</label>
+        <label for="buy-files">ใบเสร็จ ใบวางบิล หรือภาพของ</label>
         <input id="buy-files" type="file" accept="image/*,application/pdf" multiple aria-describedby="files-hint">
         <p id="files-hint" class="hint">แนบได้สูงสุด 10 ไฟล์ · JPG, PNG หรือ PDF · ไฟล์ละไม่เกิน 10 MB หลังย่อรูป</p>
       </div>
+      <div id="buy-file-types" class="document-types"></div>
       <p id="buy-progress" class="status-line" role="status" aria-atomic="true"></p>
       <p id="buy-error" class="notice" role="alert" hidden></p>
       <div class="actions">
         <button id="close-buy" type="button" class="ghost">ปิด</button>
         <button id="save-buy" type="submit" class="primary">บันทึกว่าซื้อแล้ว</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="replace-dialog" aria-labelledby="replace-title" aria-describedby="replace-label replace-help">
+    <form id="replace-form" data-fin-write novalidate>
+      <h2 id="replace-title"></h2>
+      <p id="replace-label" class="meta"></p>
+      <p id="replace-help" class="hint">เปลี่ยนเฉพาะไฟล์แนบ ยอดเงินไม่เปลี่ยน</p>
+      <fieldset id="replace-picks" aria-describedby="replace-picks-hint" hidden>
+        <legend>ให้ไฟล์ใหม่แทนใบไหน</legend>
+        <p id="replace-picks-hint" class="hint">ไม่ติ๊ก = แนบเพิ่ม ใบเดิมยังอยู่</p>
+        <div id="replace-current"></div>
+      </fieldset>
+      <div class="field">
+        <label for="replace-files">ใบเสร็จ ใบวางบิล หรือภาพของ <span aria-hidden="true">*</span></label>
+        <input id="replace-files" type="file" accept="image/*,application/pdf" multiple required aria-describedby="replace-files-hint replace-files-error">
+        <p id="replace-files-hint" class="hint">แนบได้สูงสุด 10 ไฟล์ · JPG, PNG หรือ PDF · ไฟล์ละไม่เกิน 10 MB หลังย่อรูป</p>
+        <p id="replace-files-error" class="meta line-error" role="alert" hidden></p>
+      </div>
+      <div id="replace-file-types" class="document-types"></div>
+      <div id="replace-reason-field" class="field" hidden>
+        <label for="replace-reason">เหตุผลที่เปลี่ยน <span aria-hidden="true">*</span></label>
+        <textarea id="replace-reason" maxlength="500" aria-describedby="replace-reason-error"></textarea>
+        <p id="replace-reason-error" class="meta line-error" role="alert" hidden></p>
+      </div>
+      <p id="replace-progress" class="status-line" role="status" aria-atomic="true"></p>
+      <p id="replace-error" class="notice" role="alert" hidden></p>
+      <div class="actions">
+        <button id="close-replace" type="button" class="ghost">ปิด</button>
+        <button id="save-replace" type="submit" class="primary">บันทึกไฟล์แนบ</button>
       </div>
     </form>
   </dialog>
@@ -301,10 +338,10 @@ import {
   getAcademicYears, academicYearOf, academicYearRange, addDaysStr, bangkokNow, toDateStr, formatMoney, thaiShortDateText
 } from "../supabase-client.js?v=20261224-5";
 import {
-  PURCHASE_BUCKET, STATUS_TEXT, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemsEstimate,
+  PURCHASE_BUCKET, PURCHASE_DOC_TYPES, STATUS_TEXT, UUID, bindReceipts, detailsMarkup, esc, getPurchaseAccess, itemsEstimate,
   loadDetails, loadStockCatalog, neededState, preparePurchaseFile, purchaseError, purchaseFilePath, reqLabel,
-  sameStockUnit, statusChip, stockAvailability, stockFlow, unitLabel, valueOf
-} from "./purchase-core.js?v=20261224-1";
+  receiptGroups, receiptLabels, receiptTypeSummary, sameStockUnit, statusChip, stockAvailability, stockFlow, unitLabel, valueOf
+} from "./purchase-core.js?v=20261224-2";
 import { entryLabel } from "./acc-core.js?v=20261215-1";
 
 const session = await requireAuth();
@@ -570,7 +607,7 @@ if (session) {
     }
   }
 
-  async function openHistory(id, ticket) {
+  async function openHistory(id, ticket, message = "") {
     const title = el("detail-title"), body = el("detail-body");
     queue.hidden = true;
     historyDetail.hidden = false;
@@ -591,14 +628,19 @@ if (session) {
       if (revision !== ticket) return;
       title.innerHTML = reqLabel(row, true);
       const chip = accountingChip(row, accounting);
+      const canReplaceFiles = manager && wasBought(row);
+      const { current, replaced } = receiptGroups(data.files);
       body.innerHTML = `<p class="meta">ผู้ขอ · ${esc(row.requester_name)}</p>${chip ? `<p class="chips">${chip}</p>` : ""}`
-        + detailsMarkup({ ...data, received }, today);
-      bindReceipts(body, data.files, el("receipt-dialog"));
+        + detailsMarkup({ ...data, received }, today, canReplaceFiles);
+      bindReceipts(body, [...current, ...replaced], el("receipt-dialog"));
+      const replace = canReplaceFiles && body.querySelector("#replace-receipts");
+      if (replace) replace.onclick = () => openReplaceDialog(row, current, accounting?.has(row.id), replace, ticket);
     } catch (error) {
       if (revision !== ticket) return;
       body.innerHTML = `<p class="notice" role="alert">${esc(purchaseError(error, "โหลดใบขอซื้อไม่สำเร็จ"))}</p><button type="button" class="ghost" id="retry-detail">โหลดใบขอซื้อใหม่</button>`;
       el("retry-detail").onclick = () => followRoute();
     }
+    if (message) body.insertAdjacentHTML("afterbegin", `<p class="notice" role="alert">${esc(message)}</p>`);
     title.focus();
   }
 
@@ -835,10 +877,84 @@ if (session) {
     }
   }
 
+  function fieldError(control, problem, message = "") {
+    if (message) control.setAttribute("aria-invalid", "true");
+    else control.removeAttribute("aria-invalid");
+    problem.textContent = message;
+    problem.hidden = !message;
+  }
+
+  function documentTypeFields(mode, onChange) {
+    const input = el(`${mode}-files`), fields = el(`${mode}-file-types`);
+    let pairs = [];
+    input.addEventListener("change", () => {
+      pairs = Array.from(input.files, file => ({ file, type:"" }));
+      fields.innerHTML = pairs.map(({ file }, index) => {
+        const id = `${mode}-file-type-${index}`;
+        const options = PURCHASE_DOC_TYPES.map(type => `<option value="${esc(type)}">${type === "อื่น ๆ" ? "ภาพของหรืออื่น ๆ" : esc(type)}</option>`);
+        return `<div class="field">
+          <p id="${id}-name" class="meta">${esc(file.name)}</p>
+          <label id="${id}-label" for="${id}">ชนิดเอกสาร <span aria-hidden="true">*</span></label>
+          <select id="${id}" aria-required="true" aria-labelledby="${id}-label ${id}-name" aria-describedby="${id}-error">
+            <option value="">เลือกชนิด…</option>${options.join("")}
+          </select>
+          <p id="${id}-error" class="meta line-error" role="alert" hidden></p>
+        </div>`;
+      }).join("");
+      pairs.forEach((pair, index) => {
+        const id = `${mode}-file-type-${index}`, select = el(id);
+        select.onchange = () => {
+          pair.type = select.value;
+          if (pair.type) fieldError(select, el(`${id}-error`));
+        };
+      });
+      onChange?.();
+    });
+    return {
+      reset() { pairs = []; fields.replaceChildren(); },
+      read() {
+        let invalid;
+        pairs.forEach((pair, index) => {
+          const id = `${mode}-file-type-${index}`, select = el(id);
+          pair.type = select.value;
+          const valid = PURCHASE_DOC_TYPES.includes(pair.type);
+          fieldError(select, el(`${id}-error`), valid ? "" : "เลือกชนิดเอกสารของไฟล์นี้");
+          if (!valid) invalid ??= select;
+        });
+        return { pairs, invalid };
+      }
+    };
+  }
+
+  async function uploadReceiptFiles(rid, pairs, progress, bucket, attempted) {
+    for (const [index, { file }] of pairs.entries()) {
+      progress.textContent = `กำลังเตรียมไฟล์ ${index + 1} / ${pairs.length}`;
+      const path = purchaseFilePath(rid, file);
+      const prepared = await preparePurchaseFile(file);
+      progress.textContent = `กำลังอัปโหลดไฟล์ ${index + 1} / ${pairs.length}`;
+      attempted.push(path);
+      valueOf(await bucket.upload(path, prepared, { contentType:prepared.type }));
+    }
+  }
+
+  async function cleanupReceiptFiles(bucket, attempted) {
+    if (!attempted.length) return "";
+    try {
+      // Storage ลบได้เฉพาะไฟล์ที่ยังไม่ผูกกับใบ แม้ RPC สำเร็จแต่การตอบกลับขาดหาย
+      valueOf(await bucket.remove(attempted));
+      return "";
+    } catch {
+      return " · เก็บกวาดไฟล์อัปโหลดไม่สำเร็จ";
+    }
+  }
+
+  const buyTypes = documentTypeFields("buy");
+
   function openStockDialog(mode, row) {
     if (!manager || busy) return;
     activeRequest = row;
     dialogForms[mode].reset();
+    if (mode === "buy") buyTypes.reset();
     el(mode + "-label").innerHTML = `${reqLabel(row, true)} · ${esc(row.requester_name)}`;
     el(mode + "-progress").textContent = "";
     el(mode + "-error").hidden = true;
@@ -849,15 +965,17 @@ if (session) {
     void loadDialogStock(mode);
   }
 
-  async function confirmStockDialog(dialog, submit, options) {
+  async function confirmStockDialog(dialog, submit, options, isCurrent = () => true) {
     busy = true;
     // กล่องยืนยันกลางอยู่ใน body จึงพัก dialog เพื่อให้โฟกัสไปที่กล่องยืนยันได้
     dialog.close();
     try {
       return await window.crsAskConfirm({ ...options, danger:false, enterConfirms:false });
     } finally {
-      dialog.showModal();
-      submit.focus();
+      if (isCurrent()) {
+        dialog.showModal();
+        submit.focus();
+      }
       busy = false;
     }
   }
@@ -931,7 +1049,7 @@ if (session) {
     if (!manager || busy || !activeRequest || el("save-buy").disabled) return;
     const request = activeRequest, rid = request.id;
     const total = el("buy-total").valueAsNumber, note = el("buy-note").value.trim();
-    const files = [...el("buy-files").files];
+    const files = el("buy-files").files;
     const progress = el("buy-progress"), problem = el("buy-error"), save = el("save-buy");
     const controls = [...buyForm.querySelectorAll("input,textarea,select,button")];
     const { payload, invalid, effects } = previewLines("buy");
@@ -943,9 +1061,13 @@ if (session) {
       el("buy-files").focus();
       return;
     }
+    const { pairs, invalid:missingType } = buyTypes.read();
+    if (missingType) { missingType.focus(); return; }
+    const types = pairs.map(({ type }) => type);
     if (!await confirmStockDialog(buyDialog, save, {
       title:"ยืนยันบันทึกว่าซื้อแล้ว",
-      message:[`${reqLabel(request)} · ยอดที่จ่ายจริง ${formatMoney(total)}`, ...effects].join("\n"),
+      message:[`${reqLabel(request)} · ยอดที่จ่ายจริง ${formatMoney(total)}`, ...effects,
+        `แนบ: ${receiptTypeSummary(types) || "ไม่มีไฟล์"}`].join("\n"),
       okLabel:"บันทึกว่าซื้อแล้ว"
     })) return;
     busy = true;
@@ -954,29 +1076,15 @@ if (session) {
     const bucket = sb.storage.from(PURCHASE_BUCKET), attempted = [];
     let failed = false;
     try {
-      for (const [index, file] of files.entries()) {
-        progress.textContent = `กำลังเตรียมไฟล์ ${index + 1} / ${files.length}`;
-        const path = purchaseFilePath(rid, file);
-        const prepared = await preparePurchaseFile(file);
-        progress.textContent = `กำลังอัปโหลดไฟล์ ${index + 1} / ${files.length}`;
-        attempted.push(path);
-        valueOf(await bucket.upload(path, prepared, { contentType:prepared.type }));
-      }
+      await uploadReceiptFiles(rid, pairs, progress, bucket, attempted);
       progress.textContent = "กำลังบันทึกยอดซื้อจริง…";
-      valueOf(await sb.rpc("purchase_mark_bought_lines", {
-        p_request:rid, p_total:total, p_note:note || null, p_files:attempted, p_lines:payload
+      valueOf(await sb.rpc("purchase_mark_bought_typed", {
+        p_request:rid, p_total:total, p_note:note || null, p_files:attempted, p_types:types, p_lines:payload
       }));
     } catch (error) {
       failed = true;
-      let cleanupFailed = false;
-      if (attempted.length) {
-        try {
-          // Storage ลบได้เฉพาะไฟล์ที่ยังไม่ผูกกับใบ แม้ RPC สำเร็จแต่การตอบกลับขาดหาย
-          valueOf(await bucket.remove(attempted));
-        } catch { cleanupFailed = true; }
-      }
       problem.textContent = purchaseError(error, "อัปโหลดหรือบันทึกการซื้อไม่สำเร็จ กรุณาลองอีกครั้ง")
-        + (cleanupFailed ? " · เก็บกวาดไฟล์อัปโหลดไม่สำเร็จ" : "");
+        + await cleanupReceiptFiles(bucket, attempted);
       problem.hidden = false;
       save.textContent = "ลองบันทึกอีกครั้ง";
       if (error.code === "55000") {
@@ -998,6 +1106,167 @@ if (session) {
     try { await refreshQueues(); } finally { lockQueue(false); }
     notify(request.for_stock ? "บันทึกว่าซื้อแล้วและรับของเข้าคลังแล้ว" : "บันทึกว่าซื้อแล้ว");
     el("queue-title").focus();
+  });
+
+  const replaceDialog = el("replace-dialog"), replaceForm = el("replace-form");
+  const replaceFiles = el("replace-files"), replaceReason = el("replace-reason");
+  const replaceSave = el("save-replace"), replaceProgress = el("replace-progress"), replaceError = el("replace-error");
+  const uncertainReplacements = new Map();
+  let replaceContext, replacing = false;
+  const replaceTypes = documentTypeFields("replace", () => validateReplaceFiles());
+
+  function selectedReplacementIds() {
+    return Array.from(el("replace-current").querySelectorAll("input:checked"), input => input.value);
+  }
+
+  function validateReplaceFiles(ids = selectedReplacementIds(), requireFile = false) {
+    const count = replaceFiles.files.length;
+    let message = "";
+    if (requireFile && !count) message = "เลือกไฟล์ใหม่อย่างน้อย 1 ไฟล์";
+    else if (replaceContext.current.length - ids.length + count > 10) {
+      message = "แนบไฟล์ได้ไม่เกิน 10 ไฟล์ต่อใบ เลือกไฟล์ให้น้อยลงหรือเลือกใบเดิมที่จะให้ไฟล์ใหม่แทน";
+    }
+    fieldError(replaceFiles, el("replace-files-error"), message);
+    return !message;
+  }
+
+  function syncReplaceReason(ids) {
+    el("replace-reason-field").hidden = !ids.length;
+    replaceReason.required = Boolean(ids.length);
+    if (!ids.length) fieldError(replaceReason, el("replace-reason-error"));
+  }
+
+  function openReplaceDialog(row, current, posted, opener, ticket) {
+    if (!manager || busy || revision !== ticket || !opener.isConnected) return;
+    replaceContext = { row, current, posted, opener, ticket };
+    replaceForm.reset();
+    replaceTypes.reset();
+    el("replace-title").textContent = opener.textContent;
+    el("replace-label").textContent = reqLabel(row);
+    el("replace-picks").hidden = !current.length;
+    el("replace-current").innerHTML = receiptLabels(current).map((label, index) =>
+      `<label class="check-line"><input type="checkbox" value="${esc(current[index].id)}"${current.length === 1 ? " checked" : ""}> ${esc(label)}</label>`
+    ).join("");
+    fieldError(replaceReason, el("replace-reason-error"));
+    syncReplaceReason(selectedReplacementIds());
+    validateReplaceFiles();
+    replaceError.hidden = true;
+    replaceError.textContent = "";
+    replaceProgress.textContent = "";
+    replaceDialog.showModal();
+  }
+
+  function cancelReplace() {
+    if (busy) return;
+    replaceDialog.close();
+    if (replaceContext.opener.isConnected) replaceContext.opener.focus();
+  }
+
+  el("close-replace").onclick = cancelReplace;
+  replaceDialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    cancelReplace();
+  });
+  el("replace-current").addEventListener("change", () => {
+    const ids = selectedReplacementIds();
+    syncReplaceReason(ids);
+    validateReplaceFiles(ids);
+  });
+  replaceReason.addEventListener("input", () => {
+    if (replaceReason.value.trim()) fieldError(replaceReason, el("replace-reason-error"));
+  });
+
+  async function replacementWasSaved(id, paths) {
+    try {
+      const files = valueOf(await sb.from("purchase_files").select("file_path")
+        .eq("request_id", id).in("file_path", paths));
+      const saved = new Set(files.map(file => file.file_path));
+      return paths.every(path => saved.has(path));
+    } catch {
+      throw new Error("ตรวจผลการบันทึกไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้งเพื่อตรวจผลก่อนอัปโหลดใหม่");
+    }
+  }
+
+  async function saveReplacement(row, pairs, types, ids, reason, bucket, attempted) {
+    const pending = uncertainReplacements.get(row.id);
+    if (pending) {
+      replaceProgress.textContent = "กำลังตรวจผลการบันทึกครั้งก่อน…";
+      const saved = await replacementWasSaved(row.id, pending);
+      uncertainReplacements.delete(row.id);
+      if (saved) return;
+      await cleanupReceiptFiles(bucket, pending);
+    }
+    await uploadReceiptFiles(row.id, pairs, replaceProgress, bucket, attempted);
+    replaceProgress.textContent = "กำลังบันทึกไฟล์แนบ…";
+    try {
+      valueOf(await sb.rpc("purchase_replace_files", {
+        p_request:row.id, p_files:attempted, p_types:types, p_replace:ids, p_reason:reason || null
+      }));
+    } catch (error) {
+      if (error?.code) throw error;
+      // ตรวจพาธของงานนี้ก่อนลองซ้ำ กรณี RPC สำเร็จแต่คำตอบมาไม่ถึง
+      uncertainReplacements.set(row.id, attempted);
+      const saved = await replacementWasSaved(row.id, attempted);
+      uncertainReplacements.delete(row.id);
+      if (!saved) throw error;
+    }
+  }
+
+  replaceForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (!manager || busy || !replaceDialog.open || replaceContext.ticket !== revision) return;
+    const { row, posted, ticket } = replaceContext;
+    const ids = selectedReplacementIds();
+    const reason = ids.length ? replaceReason.value.trim() : "";
+    replaceError.hidden = true;
+    if (!validateReplaceFiles(ids, true)) { replaceFiles.focus(); return; }
+    const { pairs, invalid } = replaceTypes.read();
+    if (invalid) { invalid.focus(); return; }
+    const reasonError = ids.length && !reason ? "กรอกเหตุผลที่เปลี่ยน"
+      : reason.length > 500 ? "เหตุผลยาวเกิน 500 ตัวอักษร" : "";
+    fieldError(replaceReason, el("replace-reason-error"), reasonError);
+    if (reasonError) { replaceReason.focus(); return; }
+    const types = pairs.map(({ type }) => type);
+    const isCurrent = () => ticket === revision;
+    const controls = [...replaceForm.querySelectorAll("input,select,textarea,button")];
+    let saved = false, conflict = "";
+    replacing = true;
+    try {
+      const confirmed = await confirmStockDialog(replaceDialog, replaceSave, {
+        title:`ยืนยัน${el("replace-title").textContent}`,
+        message:[reqLabel(row), ids.length ? `แทนใบเดิม ${ids.length} ไฟล์` : "แนบเพิ่ม",
+          `ไฟล์ใหม่ ${pairs.length} ไฟล์`, `แนบ: ${receiptTypeSummary(types)}`,
+          posted ? "ใบนี้ลงบัญชีแล้ว กรุณาแจ้งฝ่ายการเงินด้วย" : ""].filter(Boolean).join("\n"),
+        okLabel:"บันทึกไฟล์แนบ"
+      }, isCurrent);
+      if (!confirmed || !isCurrent()) return;
+      busy = true;
+      controls.forEach(control => { control.disabled = true; });
+      replaceSave.textContent = "กำลังบันทึก…";
+      const bucket = sb.storage.from(PURCHASE_BUCKET), attempted = [];
+      try {
+        await saveReplacement(row, pairs, types, ids, reason, bucket, attempted);
+        saved = true;
+      } catch (error) {
+        const cleanup = uncertainReplacements.has(row.id) ? "" : await cleanupReceiptFiles(bucket, attempted);
+        if (error?.code === "55000") {
+          conflict = purchaseError(error, "สถานะหรือไฟล์แนบเปลี่ยนไปแล้ว กรุณาตรวจใบขอซื้ออีกครั้ง") + cleanup;
+        } else {
+          replaceError.textContent = purchaseError(error, "อัปโหลดหรือบันทึกไฟล์แนบไม่สำเร็จ กรุณาลองอีกครั้ง") + cleanup;
+          replaceError.hidden = false;
+        }
+      }
+    } finally {
+      replacing = false;
+      busy = false;
+      controls.forEach(control => { control.disabled = false; });
+      replaceSave.textContent = "บันทึกไฟล์แนบ";
+      replaceProgress.textContent = "";
+      if (replaceDialog.open && (saved || conflict || !isCurrent())) replaceDialog.close();
+    }
+    if (!isCurrent()) return;
+    if (saved || conflict) await openHistory(row.id, ticket, conflict);
+    if (saved && isCurrent()) notify("บันทึกไฟล์แนบแล้ว");
   });
 
   document.querySelectorAll("[data-tab]").forEach(button => button.onclick = () => {
@@ -1040,7 +1309,12 @@ if (session) {
     ([...queueList.querySelectorAll("[data-open]")].find(button => button.dataset.open === id) || el("queue-title")).focus();
   };
   el("reload-queue").onclick = () => refreshQueues();
-  window.addEventListener("popstate", () => { if (!busy && gate.hidden) void followRoute(); });
+  window.addEventListener("popstate", () => {
+    if ((!busy || replacing) && gate.hidden) {
+      if (replaceDialog.open && !replacing) replaceDialog.close();
+      void followRoute();
+    }
+  });
 
   applyRestrictedMenuAccess(false, await financeVisibleHrefs(roles, session.user.id));
   if (!view) {
