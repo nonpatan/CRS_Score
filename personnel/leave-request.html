@@ -228,8 +228,8 @@ import {
   createLeaveRequestStatsLoader, leaveRequestNumber, leaveRequestDates, leaveOverlaps,
   LEAVE_PORTIONS, LEAVE_OPEN_STATUSES, markLeaveNotices, listStaffPicker, loadLeaveRequestDuties,
   groupLeaveDuties, leaveDutyLabel, leaveDutyTime, leaveNoTimetableMessage, mergeLeaveDutyParts,
-  summarizeSubstitutes, substituteOptionsFor, defaultLeaveChecks, leaveCheckText
-} from "../supabase-client.js?v=20261224-2";
+  summarizeSubstitutes, leaveWaitingText, substituteOptionsFor, defaultLeaveChecks, leaveCheckText
+} from "../supabase-client.js?v=20261224-3";
 import { html, valueOf, userError, fieldError, makeToast, uploadAndSave } from "../general-affairs/saraban-core.js?v=20261215-2";
 import { busyStaffIds, loadTimetableForDate } from "../academic/timetable-fet.js?v=20261224-1";
 
@@ -767,12 +767,15 @@ async function renderPreview(version, row) {
 }
 
 function renderList() {
-  setMessage("list-status", rows.length ? "" : (el("request-card").hidden
-    ? "ยังไม่มีใบลาออนไลน์ของคุณ" : "ยังไม่มีใบลาออนไลน์ กรอกฟอร์มด้านบนเพื่อยื่นใบแรก"));
+  const statusMessage = rows.length
+    ? (rows.some(row => row.duties === null) ? "โหลดรายการคนแทนไม่สำเร็จ กรุณาโหลดหน้าใหม่" : "")
+    : (el("request-card").hidden ? "ยังไม่มีใบลาออนไลน์ของคุณ" : "ยังไม่มีใบลาออนไลน์ กรอกฟอร์มด้านบนเพื่อยื่นใบแรก");
+  setMessage("list-status", statusMessage);
   list.innerHTML = rows.map(row => {
     const tone = row.status === "อนุญาต" ? "ok" : row.status === "ไม่อนุญาต" ? "err"
       : LEAVE_OPEN_STATUSES.includes(row.status) ? "wait" : "";
     const people = row.duties?.length ? summarizeSubstitutes(mergeLeaveDutyParts(row.duties)) : [];
+    const waiting = row.status === "รอคนแทน" ? leaveWaitingText(people, row.head_skipped, staffName) : null;
     const acceptedAt = people.length && people.every(person => person.accepted === person.items.length)
       ? row.duties.map(item => item.responded_at).filter(Boolean).sort().at(-1) : null;
     const timeline = [
@@ -787,6 +790,7 @@ function renderList() {
       <div class="row-head"><h3 id="label-${html(row.id)}">${html(leaveRequestNumber(row))} · ${html(row.leave_type)}</h3>
         <span class="chip ${tone}">${html(row.status)}</span></div>
       <p class="date-line">${html(leaveRequestDates(row))} · ${LEAVE_PORTIONS[row.day_portion] || ""} · ${html(row.leave_days)} วัน</p>
+      ${waiting ? `<p class="warn"><strong>${html(waiting.heading)}</strong> · ${html(waiting.reason)}</p>` : ""}
       <p class="hint">${html(timeline)}</p>
       ${row.status === "ยกเลิก" ? `<p><strong>ยกเลิก${cancelledDate ? `เมื่อ ${html(cancelledDate)}` : ""}</strong> · ${html(row.cancel_reason?.trim() || "ไม่ได้ระบุเหตุผล")}</p>` : ""}
       ${row.status === "ส่งกลับแก้" ? `<p class="warn"><strong>สิ่งที่ต้องแก้</strong> ${html(row.return_note)}</p>` : ""}
@@ -849,12 +853,12 @@ async function loadRows() {
   const fresh = valueOf(await fetchAllRows(() => sb.from("staff_leave_requests").select(
     "id,req_no,req_year,leave_type,day_portion,start_date,end_date,leave_days,reason,contact,attachment_path,status,submitted_at,return_note,returned_at,head_at,head_skipped,director_at,cancelled_at,cancel_reason,no_timetable_dates,needs_substitute"
   ).eq("staff_id", staffId).order("submitted_at", { ascending:false }))) || [];
-  const duties = await loadLeaveRequestDuties(fresh.map(row => row.id));
-  if (duties.length) await getPicker().catch(() => []);
+  const duties = await loadLeaveRequestDuties(fresh.map(row => row.id)).catch(() => null);
+  if (duties?.length) await getPicker().catch(() => []);
   if (version !== refreshVersion || replacing) return;
   const byRequest = new Map(fresh.map(row => [row.id, []]));
-  for (const item of duties) byRequest.get(item.request_id)?.push(item);
-  for (const row of fresh) row.duties = byRequest.get(row.id);
+  for (const item of duties || []) byRequest.get(item.request_id)?.push(item);
+  for (const row of fresh) row.duties = duties ? byRequest.get(row.id) : null;
   if (JSON.stringify(fresh) === JSON.stringify(rows) && list.childElementCount) return;
   rows = fresh;
   renderList();
@@ -1352,7 +1356,9 @@ async function init() {
     highlight = deepId;
     renderList();
     selectView("own", deepId);
-    void markLeaveNotices(session.user.id, [deepId], ["leave_returned", "leave_decided", "leave_sub_declined"]).catch(() => {});
+    void markLeaveNotices(session.user.id, [deepId], [
+      "leave_returned", "leave_decided", "leave_sub_declined", "leave_sub_ready", "leave_sub_waiting"
+    ]).catch(() => {});
   } else if (deepId && inbox.some(row => row.request_id === deepId)) {
     selectView("sub", deepId);
   } else if (deepId && /^[\da-f-]{36}$/i.test(deepId)) {

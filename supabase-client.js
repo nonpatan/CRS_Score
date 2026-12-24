@@ -6753,7 +6753,8 @@ export const LEAVE_PORTIONS = { full: "เต็มวัน", morning: "คร�
 export const LEAVE_OPEN_STATUSES = ["รอคนแทน", "รอหัวหน้า", "รอ ผอ.", "ส่งกลับแก้"];
 export const LEAVE_NOTICE_KINDS = [
   "leave_wait_head", "leave_wait_director", "leave_returned", "leave_decided",
-  "leave_sub_request", "leave_sub_declined", "leave_sub_final"
+  "leave_sub_request", "leave_sub_declined", "leave_sub_final",
+  "leave_sub_ready", "leave_sub_waiting", "leave_sub_stuck"
 ];
 export const LEAVE_HEAD_SKIPPED = "ผู้ลาเป็นหัวหน้าฝ่ายบุคคล · เสนอ ผอ. โดยตรง";
 
@@ -6907,6 +6908,22 @@ export function summarizeSubstitutes(duties) {
     }
   }
   return [...people.values()];
+}
+
+export function leaveWaitingText(people, headSkipped, nameOf) {
+  const heading = headSkipped ? "ยังไม่ถึง ผอ." : "ยังไม่ถึงหัวหน้าฝ่ายบุคคล";
+  const pending = people.filter(person => person.pending);
+  const declined = people.filter(person => person.declined);
+  const reasons = [];
+  if (declined.length) {
+    const who = declined.length === 1 ? `${nameOf(declined[0].staff_id)} ไม่สะดวก` : `ไม่สะดวก ${declined.length} คน`;
+    reasons.push(`${who} กดเปลี่ยนคนแทนด้านล่าง`);
+  }
+  if (pending.length) {
+    reasons.push(pending.length <= 2 ? `รอ ${pending.map(person => nameOf(person.staff_id)).join(" และ ")} กดรับ`
+      : `รอคนแทน ${pending.length} คนกดรับ`);
+  }
+  return { heading, reason: reasons.join(" · ") || "รอคนแทนกดรับ" };
 }
 
 export async function loadLeaveRequestDuties(ids) {
