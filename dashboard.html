@@ -218,6 +218,8 @@
   .item-title { font-weight: 700; overflow-wrap: anywhere; }
   #my-alerts .item-title { display: flex; align-items: center; gap: 12px; }
   #my-alerts .item-title > span:last-child { min-width: 0; font-weight: 600; }
+  #my-alerts .panel-link[href^="academic/manage.html?"] { max-width: 14rem; white-space: normal; overflow-wrap: anywhere; }
+  #my-alerts .panel-link[href^="academic/manage.html?"]:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
   .alert-kind { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 72px; min-height: 26px; padding: 1px 5px; border-radius: 8px; font-size: 13px; font-weight: 700; white-space: nowrap; background: var(--teal-soft); color: var(--teal); }
   [data-kind="วันนี้"] .alert-kind { background: var(--danger-soft); color: var(--danger); }
   [data-kind="ค้าง"] .alert-kind { background: var(--amber-soft); color: var(--amber); }
@@ -254,6 +256,8 @@
     #staff-today-card .metric-total, #rooms-checked-card .metric-total { font-size: 14px; }
     #my-alerts .dashboard-item { padding: 12px; gap: 8px; }
     #my-alerts .item-title { gap: 8px; }
+    #my-alerts .dashboard-item:has(> a[href^="academic/manage.html?"]) { grid-template-columns: minmax(0, 1fr); }
+    #my-alerts .panel-link[href^="academic/manage.html?"] { justify-self: end; }
     .alert-kind { min-width: 62px; }
   }
   @media (min-width: 520px) {
@@ -612,9 +616,10 @@
 </script>
 <script type="module">
 import { lessonPlanAlertRows } from "./academic/lesson-plans.js?v=13";
+import { loadMyUnenrolledGroups, unenrolledAlertRows } from "./academic/unenrolled-alerts.js?v=20261225-1";
   import {
     sb, requireAuth, signOut, getProfile, getFinanceRoles,
-    getAcademicYears, academicYearOf,
+    getAcademicYears, academicYearOf, academicTermOf,
     getSetting, getMyProfilePresentation,
     loadDailyAttendanceToday, summarizeDailyAttendance, loadAttendanceTrend, loadNextSchoolDay,
     loadTodayStaffSummary,
@@ -623,6 +628,7 @@ import { lessonPlanAlertRows } from "./academic/lesson-plans.js?v=13";
     loadMyDashboardAlerts, pickMyDashboardAlerts, loadDutyMonthReminders,
     isProjectApprover, isMakeupApprover, listPendingMakeupRequests,
     bangkokNow, toDateStr, formatMoney, evalThaiDateStr, thaiShortDateText, fetchAllRows, fetchAllRowsByIds,
+    getStudentPlacements, findUnenrolledStudents, enrollmentSiblingKey, isKindergartenSubject, attendanceRoomLabel, GRADE_ORDER,
     LEAVE_NOTICE_KINDS, leaveAnswerBy
   } from "./supabase-client.js?v=20261224-5";
 import { gradeQueueCounts, watchGradeRequests } from "./academic/grade-lock.js?v=9";
@@ -983,7 +989,7 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
 
   function renderMyAlerts(alertsResult, dailyResult, today, pendingApprovals, approver,
     pendingMakeups = 0, makeupApproverFlag = false, dutyMonths = [], swapAlertsResult = null, lessonPlanAlertsResult = null,
-    evalRows = [], gradeCounts = null, sarabanRows = [], sarabanStatus = null, purchaseRows = [], leaveRows = []) {
+    evalRows = [], gradeCounts = null, sarabanRows = [], sarabanStatus = null, purchaseRows = [], leaveRows = [], unenrolledRows = []) {
     try {
       const loaded = resultValue(alertsResult) || {};
       let daily = null;
@@ -992,6 +998,8 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
         ...loaded, daily, today, pendingApprovals, isApprover:approver,
         pendingMakeups, isMakeupApprover:makeupApproverFlag, dutyMonths
       });
+      const lastUrgent = rows.findLastIndex(row => row.kind === "วันนี้" || row.kind === "ค้าง");
+      rows.splice(lastUrgent + 1, 0, ...unenrolledRows);
       const swapData=swapAlertsResult?.value?.data;
       if(swapData && !swapAlertsResult.value.error) {
         const pending=(swapData.rows||[]).filter(row=>row.status==='รออนุมัติ').length;
@@ -1431,6 +1439,15 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
     ]);
     // หน้าแรกเป็นข้อมูล “วันนี้” จึงต้องยึดวันเริ่มจริงจาก academic_years ไม่ใช้ปีที่เลือกค้างไว้
     const year = academicYearOf(today, years) || "";
+    const unenrolledAlerts = async () => {
+      const date = toDateStr(bangkokNow());
+      const groups = await loadMyUnenrolledGroups({
+        userId: session.user.id, year: academicYearOf(date, years), term: academicTermOf(date, years), today: date,
+        deps: { sb, fetchAllRows, fetchAllRowsByIds, getStudentPlacements, findUnenrolledStudents,
+          enrollmentSiblingKey, isKindergartenSubject }
+      });
+      return unenrolledAlertRows(groups, { attendanceRoomLabel, GRADE_ORDER });
+    };
     const staffQuery = staffResult?.value;
     const me = !staffResult?.error && !staffQuery?.error ? staffQuery?.data : null;
     const sarabanRoles = getSarabanRoles(sb);
@@ -1483,7 +1500,8 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
     // การ์ดที่อ่านฐานข้อมูลยิงพร้อมกันทั้งหมด; daily attendance โหลดครั้งเดียว
     // แล้วนำผลสรุปชุดเดียวกันไปใช้ทั้ง "นักเรียนมาวันนี้" และ "ห้องที่ยังไม่เช็คชื่อ"
     const [dailyResult, calendarResult, projectResult, approverResult, makeupApproverResult,
-      myAlertsResult, dutyMonths, swapAlertsResult, lessonPlanAlertsResult, evalAckResult, evalCommentResult, initialGradeCounts] = await Promise.all([
+      myAlertsResult, dutyMonths, swapAlertsResult, lessonPlanAlertsResult, evalAckResult, evalCommentResult, initialGradeCounts,
+      initialUnenrolledRows] = await Promise.all([
       capture(loadDailyAttendanceToday(year, today, years)),
       capture(Promise.all([
         loadAcademicCalendar(year),
@@ -1498,12 +1516,14 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
       me ? capture(sb.rpc('my_lesson_plan_alerts')) : Promise.resolve(null),
       me ? loadEvalAckAlerts(me.id).catch(() => []) : Promise.resolve([]),
       me ? loadEvalCommentAlerts(me.id, session.user.id).catch(() => []) : [],
-      gradeQueueCounts().catch(() => null)
+      gradeQueueCounts().catch(() => null),
+      unenrolledAlerts().catch(() => [])
     ]);
     let currentGradeCounts = initialGradeCounts;
     let currentSarabanRows = await initialSarabanAlerts;
     let currentPurchaseRows = await initialPurchaseAlerts;
     let currentLeaveRows = await initialLeaveAlerts;
+    let currentUnenrolledRows = initialUnenrolledRows;
     evalAckRows = [...(evalAckResult || []), ...evalCommentResult];
     // 🔑 พังแล้วถือว่าไม่ใช่ผู้อนุมัติ ไม่ใช่โยน error ให้หน้าแรกล่มทั้งหน้า
     isApprover = approverResult?.value === true;
@@ -1543,7 +1563,8 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
       pendingApprovals = 0;
     }
     let renderCurrentMyAlerts = () => renderMyAlerts(myAlertsResult, dailyResult, today, pendingApprovals, isApprover,
-      pendingMakeups, makeupApprover, dutyMonths, swapAlertsResult, lessonPlanAlertsResult, evalAckRows, currentGradeCounts, currentSarabanRows, sarabanStatus, currentPurchaseRows, currentLeaveRows);
+      pendingMakeups, makeupApprover, dutyMonths, swapAlertsResult, lessonPlanAlertsResult, evalAckRows, currentGradeCounts,
+      currentSarabanRows, sarabanStatus, currentPurchaseRows, currentLeaveRows, currentUnenrolledRows);
     renderCurrentMyAlerts();
     watchGradeRequests("dashboard-grade-edit-requests", async () => {
       try {
@@ -1592,12 +1613,13 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
     // 🪤 จงใจ "ไม่" ใส่ filter approval_status=eq.รออนุมัติ — เพราะการอนุมัติคือการ "ออก"
     //    จากสถานะนั้น ถ้ากรองไว้ เลขจะขึ้นตอนมีของเข้าคิว แต่ไม่ยอมลดตอน ผอ. อนุมัติเสร็จ
     // ⛔ ไม่ subscribe daily_attendance — ตารางใหญ่และมี event พร้อมกันหลายร้อยแถว
-    // ต่อเมื่อมีแถว staff หรือเป็นผู้อนุมัติเท่านั้น คนอื่นไม่มีแถวในการ์ดที่ต้องอัปเดต
+    // เตือนลงวิชาต้องรีเฟรชได้แม้ไม่มีแถว staff ส่วน Realtime ยังใช้สิทธิ์เดิม
     const isSarabanDirector = await sarabanRoles.then(roles => roles.isDirector, () => false);
-    if (me || isApprover || makeupApprover || swapHead || isSarabanDirector) {
+    const hasRealtimeAlerts = Boolean(me || isApprover || makeupApprover || swapHead || isSarabanDirector);
+    {
       // ดึงใหม่เฉพาะส่วนที่ event นั้นเปลี่ยน (ลด request) — ส่วนที่ไม่ได้ดึงใช้ผลล่าสุดตอน render
       // กลับมาที่แท็บ = ดึงครบทุกส่วน แต่ไม่เกิน 1 ครั้งต่อ 5 นาที (ผู้ใช้เคาะ 2026-10-27)
-      const ALL_PARTS = ["projects", "alerts", "duty", "makeups", "tswaps", "lplans", "saraban", "purchase", "leave"];
+      const ALL_PARTS = ["projects", "alerts", "duty", "makeups", "tswaps", "lplans", "saraban", "purchase", "leave", "unenrolled"];
       const TAB_RETURN_MIN_MS = 5 * 60 * 1000;
       let lastFullSyncAt = Date.now();
       let lastAlertsResult = me ? myAlertsResult : { value:{} };
@@ -1607,19 +1629,23 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
       let syncPending = false;
       let sarabanResync = false;
       let leaveResync = false;
+      let unenrolledResync = false;
       renderCurrentMyAlerts = () => renderMyAlerts(
         lastAlertsResult, dailyResult, today, pendingApprovals, isApprover,
-        pendingMakeups, makeupApprover, lastDutyMonths, lastSwapResult, lastLessonPlanResult, evalAckRows, currentGradeCounts, currentSarabanRows, sarabanStatus, currentPurchaseRows, currentLeaveRows
+        pendingMakeups, makeupApprover, lastDutyMonths, lastSwapResult, lastLessonPlanResult, evalAckRows, currentGradeCounts,
+        currentSarabanRows, sarabanStatus, currentPurchaseRows, currentLeaveRows, currentUnenrolledRows
       );
       async function syncDashboardAlerts(parts) {
         if (syncPending) {
           if (isSarabanDirector && parts.has("saraban")) sarabanResync = true;
           if (parts.has("leave")) leaveResync = true;
+          if (parts.has("unenrolled")) unenrolledResync = true;
           return;
         }
         syncPending = true;
         try {
-          const [freshProjectsResult, freshAlertsResult, freshDutyMonths, freshSwapResult, freshLessonPlanResult, freshSarabanRows, freshPurchaseRows, freshLeaveRows] = await Promise.all([
+          const [freshProjectsResult, freshAlertsResult, freshDutyMonths, freshSwapResult, freshLessonPlanResult,
+            freshSarabanRows, freshPurchaseRows, freshLeaveRows, freshUnenrolledRows] = await Promise.all([
             isApprover && parts.has("projects") ? capture(loadAcademicProjects(year, { details:false })) : Promise.resolve(null),
             me && parts.has("alerts")
               ? capture(loadMyDashboardAlerts({ staffId:me.id, userId:session.user.id, year, today }))
@@ -1629,11 +1655,13 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
             me && parts.has("lplans") ? capture(sb.rpc('my_lesson_plan_alerts')) : Promise.resolve(null),
             parts.has("saraban") ? sarabanAlerts() : Promise.resolve(null),
             parts.has("purchase") ? purchaseAlerts() : Promise.resolve(null),
-            parts.has("leave") ? leaveAlerts() : Promise.resolve(null)
+            parts.has("leave") ? leaveAlerts() : Promise.resolve(null),
+            parts.has("unenrolled") ? unenrolledAlerts().catch(() => null) : null
           ]);
           if (freshSarabanRows) currentSarabanRows = freshSarabanRows;
           if (freshPurchaseRows) currentPurchaseRows = freshPurchaseRows;
           if (freshLeaveRows) currentLeaveRows = freshLeaveRows;
+          if (freshUnenrolledRows) currentUnenrolledRows = freshUnenrolledRows;
           if (freshAlertsResult) lastAlertsResult = freshAlertsResult;
           if (freshDutyMonths) lastDutyMonths = freshDutyMonths;
           if (freshSwapResult?.value && !freshSwapResult.value.error) lastSwapResult = freshSwapResult;
@@ -1664,6 +1692,10 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
             leaveResync = false;
             scheduleSync(["leave"]);
           }
+          if (unenrolledResync) {
+            unenrolledResync = false;
+            scheduleSync(["unenrolled"]);
+          }
         }
       }
 
@@ -1680,40 +1712,43 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
         }, 400);
       };
 
-      const alertsChannel = sb.channel("dashboard-alerts");
-      // คนที่ไม่ใช่ผู้อนุมัติไม่ได้ดึงโครงการใหม่ตอน sync — event นี้จึงไม่มีอะไรให้อัปเดต
-      if (isApprover) {
-        alertsChannel.on("postgres_changes", {
-          event: "*", schema: "public", table: "academic_projects"
-        }, () => scheduleSync(["projects"]));
+      if (hasRealtimeAlerts) {
+        const alertsChannel = sb.channel("dashboard-alerts");
+        // คนที่ไม่ใช่ผู้อนุมัติไม่ได้ดึงโครงการใหม่ตอน sync — event นี้จึงไม่มีอะไรให้อัปเดต
+        if (isApprover) {
+          alertsChannel.on("postgres_changes", {
+            event: "*", schema: "public", table: "academic_projects"
+          }, () => scheduleSync(["projects"]));
+        }
+        if (me) {
+          alertsChannel.on("postgres_changes", {
+            event: "*", schema: "public", table: "duty_swaps"
+          }, () => scheduleSync(["alerts"]));
+          alertsChannel.on("postgres_changes", {
+            event: "*", schema: "public", table: "coverage_assignments"
+          }, () => scheduleSync(["alerts"]));
+        }
+        // 🔑 ผู้อนุมัติต้องได้ event ของ teacher_makeups แม้ไม่มีแถว staff ของตัวเอง
+        //    (ของเดิมอยู่ใน if (me) จึงไม่ครอบคนที่เข้ามาในฐานะผู้อนุมัติอย่างเดียว)
+        if (me || makeupApprover) {
+          alertsChannel.on("postgres_changes", {
+            event: "*", schema: "public", table: "teacher_makeups"
+          }, () => scheduleSync(["makeups", "alerts"]));
+        }
+        if (swapHead) alertsChannel.on("postgres_changes", {
+          event:"*", schema:"public", table:"timetable_swaps"
+        }, () => scheduleSync(["tswaps"]));
+        if (isSarabanDirector) alertsChannel.on("postgres_changes", {
+          event:"*", schema:"public", table:"saraban_receipts"
+        }, () => scheduleSync(["saraban"]));
+        if (me) alertsChannel.on("postgres_changes", {
+          event:"*", schema:"public", table:"staff_leave_requests"
+        }, () => scheduleSync(["leave"])).on("postgres_changes", {
+          event:"*", schema:"public", table:"staff_leave_request_duties"
+        }, () => scheduleSync(["leave"]));
+        alertsChannel.subscribe();
+        window.addEventListener("pagehide", () => { sb.removeChannel(alertsChannel); });
       }
-      if (me) {
-        alertsChannel.on("postgres_changes", {
-          event: "*", schema: "public", table: "duty_swaps"
-        }, () => scheduleSync(["alerts"]));
-        alertsChannel.on("postgres_changes", {
-          event: "*", schema: "public", table: "coverage_assignments"
-        }, () => scheduleSync(["alerts"]));
-      }
-      // 🔑 ผู้อนุมัติต้องได้ event ของ teacher_makeups แม้ไม่มีแถว staff ของตัวเอง
-      //    (ของเดิมอยู่ใน if (me) จึงไม่ครอบคนที่เข้ามาในฐานะผู้อนุมัติอย่างเดียว)
-      if (me || makeupApprover) {
-        alertsChannel.on("postgres_changes", {
-          event: "*", schema: "public", table: "teacher_makeups"
-        }, () => scheduleSync(["makeups", "alerts"]));
-      }
-      if (swapHead) alertsChannel.on("postgres_changes", {
-        event:"*", schema:"public", table:"timetable_swaps"
-      }, () => scheduleSync(["tswaps"]));
-      if (isSarabanDirector) alertsChannel.on("postgres_changes", {
-        event:"*", schema:"public", table:"saraban_receipts"
-      }, () => scheduleSync(["saraban"]));
-      if (me) alertsChannel.on("postgres_changes", {
-        event:"*", schema:"public", table:"staff_leave_requests"
-      }, () => scheduleSync(["leave"])).on("postgres_changes", {
-        event:"*", schema:"public", table:"staff_leave_request_duties"
-      }, () => scheduleSync(["leave"]));
-      alertsChannel.subscribe();
 
       // 🛟 กันเหนียวเมื่อ Realtime ต่อไม่ติด (เน็ตโรงเรียน/พร็อกซีบล็อก WebSocket)
       //    หรือเครื่องหลับแล้วตื่น — กลับมาที่แท็บเมื่อไหร่ก็ได้ของล่าสุดอยู่ดี
@@ -1723,7 +1758,7 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
         if (document.visibilityState !== "visible") return;
         if (Date.now() - lastFullSyncAt < TAB_RETURN_MIN_MS) return;
         lastFullSyncAt = Date.now();
-        scheduleSync(ALL_PARTS);
+        scheduleSync(hasRealtimeAlerts ? ALL_PARTS : ["unenrolled"]);
       });
       // ย้อนกลับมาเจอหน้าเดิมจากแคช: นับคำชี้แจงที่ยังไม่อ่านใหม่จากข้อมูลที่โหลดไว้
       window.addEventListener("pageshow", event => {
@@ -1732,9 +1767,9 @@ import { initStaffPushCard } from "./staff-push.js?v=20261222-1";
           evalAckRows = [...(evalAckResult || []), ...buildEvalCommentAlerts(evalCommentEntries, session.user.id)];
           renderCurrentMyAlerts();
         }
-        void syncDashboardAlerts(new Set(["alerts","saraban","purchase","leave"]));
+        void syncDashboardAlerts(new Set(hasRealtimeAlerts
+          ? ["alerts", "saraban", "purchase", "leave", "unenrolled"] : ["unenrolled"]));
       });
-      window.addEventListener("pagehide", () => { sb.removeChannel(alertsChannel); });
     }
   }
 
