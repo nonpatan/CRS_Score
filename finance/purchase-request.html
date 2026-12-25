@@ -93,23 +93,42 @@
   @media (min-width:481px) {
     .request-entry > .primary, .receive-panel > .primary { width:auto; justify-self:start; }
   }
-  .item-editor { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:end; margin:0 0 10px; padding:10px; border:1px solid var(--line); border-radius:8px; }
-  .item-editor label { margin:0; }
-  .item-editor input { display:block; margin-top:4px; }
-  .item-editor:has(.item-unit-error:not([hidden])) > label { align-self:start; }
+  #item-editor { container-type:inline-size; }
+  .item-editor {
+    position:relative; display:grid; grid-template-columns:minmax(72px,90px) minmax(0,1fr);
+    gap:12px; align-items:start; margin:0 0 10px; padding:12px; border:1px solid var(--line); border-radius:12px;
+  }
+  .item-editor > div { min-width:0; }
+  .item-editor > label, .item-description label, .item-unit label { margin:0; }
+  .item-editor :is(input,select) { display:block; }
+  .item-editor > label input, .item-unit :is(input,select), .item-description input { min-height:48px; margin-top:4px; }
+  .item-description, .item-price, .item-remove, .item-warning, .item-preview { grid-column:1/-1; }
+  .item-description .hint { margin:4px 0 0; }
+  .item-remove { justify-self:end; }
+  .item-editor :is(input,select):focus-visible { outline:2px solid var(--teal) !important; }
   .item-unit input[aria-invalid="true"] { border-color:var(--danger) !important; }
-  .item-unit-error { display:block; margin-top:4px; color:var(--danger); font-size:13px; font-weight:400; }
-  .item-description { grid-column:1/-1; }
+  .item-warning, .item-preview { margin:0; padding:10px 14px; border-radius:10px; }
+  .item-warning {
+    display:flex; flex-direction:column; gap:8px; color:var(--danger); background:var(--danger-soft);
+  }
+  .item-unit-value label:not(:has(+ input[readonly])), .item-warning:has(.item-unit-error:empty) {
+    position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%);
+  }
+  .item-warning button { border:1px solid currentColor; color:var(--danger); background:var(--white); }
+  .item-preview { background:var(--teal-soft); }
+  .item-preview strong { color:var(--teal); }
   .stock-picker { grid-column:1/-1; }
   .stock-picker .field { margin-bottom:8px; }
-  .stock-picker .hint, .stock-picker .item-unit-error { margin-bottom:4px; }
-  .item-editor input[readonly] { background:var(--bg); }
+  .stock-picker .hint { margin-bottom:4px; }
+  .item-editor input[readonly] { background:var(--bg) !important; }
   .edit-actions { border-top:1px solid var(--line); padding-top:14px; }
   .delete-area { margin-top:24px; }
-  @media (min-width:768px) {
-    .item-editor { grid-template-columns:minmax(0,2fr) minmax(0,.75fr) minmax(0,1fr) minmax(0,1.4fr) auto; }
-    .item-description { grid-column:auto; }
-    .item-editor:has(.item-unit-error:not([hidden])) > button { align-self:start; margin-top:calc(1lh + 6px); }
+  @container (min-width:640px) {
+    .item-editor { grid-template-columns:minmax(0,2.2fr) 90px minmax(0,1.2fr) minmax(0,1fr) auto; }
+    .item-description, .item-price, .item-remove { grid-column:auto; }
+    .item-remove { min-height:48px; margin-top:calc(1lh + 4px); }
+    .item-warning { flex-direction:row; align-items:center; justify-content:space-between; gap:12px; }
+    .item-warning button { flex:none; }
   }
   @media (min-width:1600px) { .request-grid { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; } }
 </style>
@@ -142,7 +161,7 @@
     <button id="reload-detail" type="button" class="ghost" hidden>โหลดใบขอซื้อใหม่</button>
     <div id="detail-receive" class="receive-panel"></div>
     <div id="detail-body"></div>
-    <form id="request-form" hidden>
+    <form id="request-form" novalidate hidden>
       <div class="field">
         <label for="purpose">ซื้อไปใช้ทำอะไร <span aria-hidden="true">*</span></label>
         <textarea id="purpose" maxlength="500" required></textarea>
@@ -155,7 +174,6 @@
       <p class="hint" id="price-hint">ราคาต่อหน่วยโดยประมาณ · ไม่ทราบราคาเว้นว่างได้</p>
       <p id="items-error" class="notice" role="alert" hidden>เพิ่มรายการของอย่างน้อย 1 รายการก่อนส่ง</p>
       <div id="item-editor"></div>
-      <datalist id="purchase-units"><option>ชิ้น</option><option>อัน</option><option>ด้าม</option><option>รีม</option><option>กล่อง</option><option>แพ็ค</option><option>ชุด</option><option>ขวด</option><option>ม้วน</option></datalist>
       <button id="add-item" type="button" class="ghost">เพิ่มรายการ</button>
       <div class="actions edit-actions">
         <button type="submit" class="ghost" id="save-draft">บันทึกร่าง</button>
@@ -189,6 +207,9 @@ if (session) {
   const problem = el("detail-error"), reload = el("reload-detail");
   const today = toDateStr(bangkokNow());
   const requestQuery = () => sb.from("purchase_requests");
+  const purchaseUnits = ["ชิ้น", "อัน", "แผ่น", "แพ็ค", "กล่อง", "ถุง", "ขวด", "กระป๋อง", "ม้วน",
+    "เส้น", "ด้าม", "เล่ม", "รีม", "ผืน", "ตัว", "ชุด", "เมตร", "กิโลกรัม"];
+  const otherUnit = "__other__";
   let staffId, current, savedItems = [], revision = 0, busy = false, toastTimer = 0, rowCounter = 0, dirty = false;
   let catalog, listReceiptPending = false;
 
@@ -214,6 +235,7 @@ if (session) {
     form.inert = active;
     detail.setAttribute("aria-busy", String(active));
     detail.querySelectorAll("button").forEach(button => { button.disabled = active; });
+    editor.querySelectorAll("[data-unit-choice]").forEach(select => { select.disabled = active; });
     el("operation-status").textContent = message;
   }
 
@@ -324,14 +346,33 @@ if (session) {
     row.dataset.id = item.id || "";
     row.dataset.stockId = item.stock_item_id || "";
     row.innerHTML = `
-      <label class="item-description" for="${id}-description">ชื่อของ <span aria-hidden="true">*</span><input id="${id}-description" type="text" name="description" value="${esc(item.description)}" maxlength="300" required></label>
+      <div class="item-description">
+        <label for="${id}-description">ชื่อของ ขนาด สี <span aria-hidden="true">*</span></label>
+        <input id="${id}-description" type="text" name="description" value="${esc(item.description)}" maxlength="300" aria-describedby="${id}-description-hint" required>
+        <p id="${id}-description-hint" class="hint">เช่น โฟม 60×120 ซม. หรือ สีโปสเตอร์ สีแดง 400 มล.</p>
+      </div>
       <label for="${id}-qty">จำนวน <span aria-hidden="true">*</span><input id="${id}-qty" type="number" name="qty" value="${item.qty ?? 1}" min="0.01" max="99999999.99" step="0.01" required></label>
       <div class="item-unit">
-        <label for="${id}-unit">หน่วย <span aria-hidden="true">*</span><input id="${id}-unit" type="text" list="purchase-units" name="unit" value="${esc(item.unit)}" maxlength="30" required></label>
-        <span id="${id}-unit-error" class="item-unit-error" hidden>ใส่หน่วยเป็นคำ เช่น ชิ้น ขวด กล่อง</span>
+        <div>
+          <label for="${id}-unit-choice">หน่วยนับ <span aria-hidden="true">*</span></label>
+          <select id="${id}-unit-choice" data-unit-choice required>
+            <option value="">เลือกหน่วย</option>
+            ${purchaseUnits.map(unit => `<option>${unit}</option>`).join("")}
+            <option value="${otherUnit}">อื่น ๆ (พิมพ์เอง)</option>
+          </select>
+        </div>
+        <div class="item-unit-value" hidden>
+          <label for="${id}-unit">หน่วยนับอื่น ๆ</label>
+          <input id="${id}-unit" type="text" name="unit" value="${esc(item.unit)}" maxlength="30">
+        </div>
       </div>
-      <label for="${id}-price">ราคาต่อหน่วย<input id="${id}-price" type="number" name="est_price" value="${item.est_price ?? ""}" min="0" max="9999999999.99" step="0.01" aria-describedby="price-hint"></label>
-      <button type="button" class="danger" data-remove>ลบแถว</button>
+      <label class="item-price" for="${id}-price">ราคาต่อหน่วย<input id="${id}-price" type="number" name="est_price" value="${item.est_price ?? ""}" min="0" max="9999999999.99" step="0.01" aria-describedby="price-hint"></label>
+      <button type="button" class="danger item-remove" data-remove>ลบแถว</button>
+      <div class="item-warning">
+        <span id="${id}-unit-error" class="item-unit-error" role="alert"></span>
+        <button type="button" data-move-unit hidden>ย้ายไปที่ชื่อของ</button>
+      </div>
+      <p class="item-preview" hidden><span class="hint">ผู้ซื้อจะเห็น</span> <strong></strong> · <span data-preview-description></span></p>
       <div class="stock-picker">
         <details data-stock-picker>
           <summary>ค้นและเลือกจากคลังวัสดุ</summary>
@@ -352,6 +393,16 @@ if (session) {
       dirty = true;
     };
     editor.append(row);
+    const unit = el(id + "-unit"), choice = el(id + "-unit-choice");
+    choice.onchange = () => {
+      unit.value = choice.value === otherUnit ? "" : choice.value;
+      showUnit(row);
+      updateItemPreview(row);
+      if (choice.value === otherUnit) unit.focus();
+      dirty = true;
+    };
+    row.querySelector("[data-move-unit]").onclick = () => moveUnitToDescription(row);
+    restoreUnit(row);
     setupStockPicker(row, id);
     if (focus) row.querySelector("input").focus();
     el("items-error").hidden = true;
@@ -372,7 +423,7 @@ if (session) {
       const linked = Boolean(row.dataset.stockId);
       picker.hidden = linked;
       unlink.hidden = balance.hidden = !linked;
-      description.readOnly = unit.readOnly = linked;
+      description.readOnly = linked;
       const stock = rows.find(material => material.item_id === row.dataset.stockId);
       balance.textContent = !stock ? "ผูกกับรายการในคลัง" : Number(stock.balance) > 0
         ? stockAvailability(stock) : "คลังหมด ผู้จัดการจะไปซื้อ";
@@ -413,9 +464,9 @@ if (session) {
       description.value = stock.name;
       unit.value = stock.unit;
       description.setCustomValidity("");
-      validateUnit(unit);
       picker.open = false;
       showLink();
+      restoreUnit(row);
       unlink.focus();
       dirty = true;
     };
@@ -423,7 +474,7 @@ if (session) {
       row.dataset.stockId = "";
       select.value = "";
       showLink();
-      validateUnit(unit);
+      restoreUnit(row);
       description.focus();
       dirty = true;
     };
@@ -525,15 +576,19 @@ if (session) {
   }
 
   function readForm() {
-    return [...editor.children].map((row, index) => ({
-      id:row.dataset.id,
-      sort_no:index + 1,
-      description:row.querySelector('[name="description"]').value.trim(),
-      qty:Number(row.querySelector('[name="qty"]').value),
-      unit:row.querySelector('[name="unit"]').value.trim(),
-      stock_item_id:row.dataset.stockId || null,
-      est_price:row.querySelector('[name="est_price"]').valueAsNumber
-    })).map(item => ({ ...item, est_price:Number.isNaN(item.est_price) ? null : item.est_price }));
+    return [...editor.children].map((row, index) => {
+      const unit = row.querySelector('[name="unit"]');
+      const price = row.querySelector('[name="est_price"]').valueAsNumber;
+      return {
+        id:row.dataset.id,
+        sort_no:index + 1,
+        description:row.querySelector('[name="description"]').value.trim(),
+        qty:Number(row.querySelector('[name="qty"]').value),
+        unit:unit.readOnly ? unit.value : unit.value.trim(),
+        stock_item_id:row.dataset.stockId || null,
+        est_price:Number.isNaN(price) ? null : price
+      };
+    });
   }
 
   function checkedRow(result) {
@@ -570,28 +625,115 @@ if (session) {
     }
   }
 
-  function validateUnit(input, message = "") {
-    const valid = !message && (input.readOnly || hasUnitLetters(input.value));
-    const error = el(input.id + "-error");
-    error.textContent = message || "ใส่หน่วยเป็นคำ เช่น ชิ้น ขวด กล่อง";
-    error.hidden = valid;
-    input.setCustomValidity(valid ? "" : error.textContent);
-    if (valid) {
-      input.removeAttribute("aria-invalid");
-      input.removeAttribute("aria-describedby");
-    } else {
+  function unitIssue(unit) {
+    if (!hasUnitLetters(unit)) return "word";
+    return /\p{Nd}|^(?:ขนาด\s*)?(?:ใหญ่|กลาง|เล็ก)$/u.test(unit.trim()) ? "size" : "";
+  }
+
+  function itemQuantity(row) {
+    const qty = row.querySelector('[name="qty"]');
+    return qty.validity.valid && qty.valueAsNumber > 0 ? qty.valueAsNumber : null;
+  }
+
+  function setUnitError(input, message = "", canMove = false) {
+    const row = input.closest(".item-editor");
+    const error = row.querySelector(".item-unit-error");
+    if (error.textContent !== message) error.textContent = message;
+    row.querySelector("[data-move-unit]").hidden = !canMove;
+    input.setCustomValidity(message);
+    if (message) {
       input.setAttribute("aria-invalid", "true");
       input.setAttribute("aria-describedby", error.id);
+    } else {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    }
+  }
+
+  function validateUnit(input, message = "") {
+    const row = input.closest(".item-editor");
+    const issue = input.required ? unitIssue(input.value) : "";
+    if (issue === "word") {
+      message = "ใส่หน่วยเป็นคำ เช่น ชิ้น ขวด กล่อง";
+    } else if (issue === "size") {
+      const qty = itemQuantity(row);
+      const next = qty === null ? "แล้วเลือกหน่วยนับ" : `แล้วเลือกว่า ${qty} อะไร`;
+      message = `“${input.value.trim()}” เป็นขนาด ไม่ใช่หน่วยนับ ย้ายไปไว้ที่ชื่อของ ${next} เช่น ถุง ขวด`;
+    }
+    setUnitError(input, message, issue === "size");
+    updateItemPreview(row);
+  }
+
+  function showUnit(row) {
+    const choice = row.querySelector("[data-unit-choice]");
+    const unit = row.querySelector('[name="unit"]');
+    const linked = Boolean(row.dataset.stockId);
+    const custom = !linked && choice.value === otherUnit;
+    choice.parentElement.hidden = linked;
+    choice.required = !linked;
+    unit.parentElement.hidden = !linked && !custom;
+    unit.parentElement.querySelector("label").textContent = linked ? "หน่วยนับ" : "หน่วยนับอื่น ๆ";
+    unit.readOnly = linked;
+    unit.required = custom;
+    unit.disabled = !linked && !custom;
+    setUnitError(unit);
+  }
+
+  function restoreUnit(row) {
+    const choice = row.querySelector("[data-unit-choice]");
+    const unit = row.querySelector('[name="unit"]');
+    const trimmed = unit.value.trim();
+    choice.value = purchaseUnits.includes(trimmed) ? trimmed : unit.value ? otherUnit : "";
+    showUnit(row);
+    validateUnit(unit);
+  }
+
+  function moveUnitToDescription(row) {
+    const choice = row.querySelector("[data-unit-choice]");
+    const unit = row.querySelector('[name="unit"]');
+    const description = row.querySelector('[name="description"]');
+    const size = unit.value.trim();
+    const name = description.value.trim();
+    const escapedSize = size.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const wordCharacter = String.raw`\p{L}\p{M}\p{N}`;
+    // จุดหรือจุลภาคหลังตัวเลขยังเป็นส่วนของขนาดเดิม
+    const beforeSize = String.raw`(?:^|[^${wordCharacter}.,]|(?:^|[^\p{N}])[.,])`;
+    const sizeInName = new RegExp(String.raw`${beforeSize}${escapedSize}(?![${wordCharacter}])`, "u");
+    const combined = sizeInName.test(name) ? description.value : [name, size].filter(Boolean).join(" ");
+    if (combined.length > description.maxLength) {
+      notify("ชื่อของยาวเกิน 300 ตัวอักษร ย่อชื่อก่อนแล้วลองอีกครั้ง");
+      return;
+    }
+    description.value = combined;
+    description.setCustomValidity("");
+    unit.value = choice.value = "";
+    showUnit(row);
+    updateItemPreview(row);
+    dirty = true;
+    choice.focus();
+    notify(`ย้าย ${size} ไปที่ชื่อของแล้ว เลือกหน่วยนับ`);
+  }
+
+  function updateItemPreview(row) {
+    const preview = row.querySelector(".item-preview");
+    const description = row.querySelector('[name="description"]').value.trim();
+    const unit = row.querySelector('[name="unit"]');
+    const qty = itemQuantity(row);
+    preview.hidden = !description || qty === null || !unit.value.trim() ||
+      unit.hasAttribute("aria-invalid") || (unit.required && Boolean(unitIssue(unit.value)));
+    if (!preview.hidden) {
+      preview.querySelector("strong").textContent = `${qty} ${unit.value.trim()}`;
+      preview.querySelector("[data-preview-description]").textContent = description;
     }
   }
 
   async function save(event) {
     event.preventDefault();
     if (busy) return;
-    for (const input of form.querySelectorAll('textarea[required], input[type="text"][required]:not([readonly])')) {
-      if (input.name === "unit") validateUnit(input);
-      else input.setCustomValidity(input.value.trim() ? "" : "กรุณากรอกข้อมูลในช่องนี้");
+    for (const input of form.querySelectorAll('textarea[required], input[name="description"]:not([readonly])')) {
+      input.setCustomValidity(input.value.trim() ? "" : "กรุณากรอกข้อมูลในช่องนี้");
     }
+    for (const input of editor.querySelectorAll('[name="unit"][required]')) validateUnit(input);
     if (!form.reportValidity()) return;
     const invalidLink = editor.querySelector('[name="unit"][readonly][aria-invalid="true"]');
     if (invalidLink) {
@@ -788,11 +930,16 @@ if (session) {
   el("add-item").onclick = () => { addItem({}, true); dirty = true; };
   form.addEventListener("input", ({ target }) => {
     target.setCustomValidity?.("");
-    if (target.name === "unit" && target.hasAttribute("aria-invalid") && hasUnitLetters(target.value)) validateUnit(target);
+    if (["description", "qty", "unit"].includes(target.name)) {
+      const row = target.closest(".item-editor");
+      const unit = row.querySelector('[name="unit"]');
+      if (target === unit && unit.hasAttribute("aria-invalid") && !unitIssue(unit.value)) setUnitError(unit);
+      if (target.name === "qty" && unit.required && unit.hasAttribute("aria-invalid")) validateUnit(unit);
+      else updateItemPreview(row);
+    }
     dirty = true;
   });
-  form.addEventListener("focusout", ({ target }) => { if (target.name === "unit" && !target.readOnly) validateUnit(target); });
-  form.addEventListener("invalid", ({ target }) => { if (target.name === "unit" && !target.readOnly) validateUnit(target); }, true);
+  form.addEventListener("focusout", ({ target }) => { if (target.name === "unit" && target.required) validateUnit(target); });
   form.addEventListener("submit", save);
   window.addEventListener("popstate", () => { if (staffId && (!busy || listReceiptPending)) void followRoute(false); });
   window.addEventListener("beforeunload", event => { if (dirty && !busy) event.preventDefault(); });
