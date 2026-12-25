@@ -37,12 +37,16 @@ export function assetUrl(id, base = location) {
   return url.href;
 }
 
+export function sourceText(source) {
+  return source === "สำรวจ" ? "ของเดิม (ไม่ทราบที่มา/ซื้อก่อนมีระบบ)" : source;
+}
+
 export function eventText({ kind, detail = {} }) {
   const info = detail ?? {};
   const note = value => value ? ` · ${value}` : "";
   switch (kind) {
     case "ลงทะเบียน":
-      return `ลงทะเบียน${note(info.source)}`;
+      return `ลงทะเบียน${note(sourceText(info.source))}`;
     case "ย้ายที่":
     case "เปลี่ยนผู้ดูแล":
     case "เปลี่ยนสถานะ":
