@@ -268,15 +268,47 @@
   .score-toggle { padding:4px 8px; }
   #subject-panel button.icon-btn, #subject-panel button.small { min-height:44px; min-width:44px; }
   .row2 > .field { min-width:0; }
+  #subject-picker select { min-height:44px; }
+  #subject-picker > .row2 { flex-direction:row; gap:8px; }
+  #subject-picker > .row2 > .field { margin-bottom:0; }
+  #subject-picker > .row2 > .field:last-child { flex:1.35; }
+  #picker-curricula { min-width:0; }
+  #picker-curricula-label { font-size:15px; font-weight:600; margin-bottom:6px; }
+  #picker-curricula-buttons { display:grid; grid-template-columns:repeat(var(--curriculum-columns),minmax(0,1fr)); gap:8px; }
+  #picker-curricula-buttons button {
+    min-width:0; min-height:44px; padding:3px 4px; line-height:1.15; overflow-wrap:anywhere;
+    border:1px solid var(--line); background:var(--white); color:var(--ink);
+  }
+  #picker-curricula-buttons button span { display:block; font-size:13px; font-weight:400; color:var(--muted); margin-top:2px; }
+  #picker-curricula-buttons button[aria-pressed="true"] { background:var(--teal); border-color:var(--teal); color:var(--white); }
+  #picker-curricula-buttons button[aria-pressed="true"] span { color:var(--white); }
+  #picker-curricula-buttons button:focus-visible, #retry-curricula:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  #btn-new-subject { width:100%; }
+  #curricula-retry-card p { margin:0 0 8px; }
   @media(min-width:768px) {
-    #subject-picker { position:sticky; top:0; z-index:5; box-shadow:0 4px 12px rgba(0,0,0,.08); display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:8px 14px; align-items:end; }
+    #subject-picker { position:sticky; top:0; z-index:5; box-shadow:0 4px 12px rgba(0,0,0,.08); display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:8px; align-items:end; }
     #subject-picker > .workspace-card-heading, #subject-picker > details { grid-column:1/-1; }
     #subject-picker > .field, #subject-picker > .row2 { margin-bottom:0; min-width:0; }
-    #subject-picker > .row2 > .field { margin-bottom:0; }
     #subject-picker.workspace-primary-card > .row2, #subject-picker.workspace-primary-card > button { grid-column:auto; }
-    #subject-picker #btn-new-subject { align-self:end; }
+    #subject-picker:has(#picker-curricula:not([hidden])) {
+      grid-template-columns:minmax(176px,.9fr) minmax(80px,.8fr) minmax(0,2.3fr) auto;
+    }
+    #subject-picker > #picker-year-field { grid-column:1; align-self:start; }
+    #subject-picker > #picker-curricula { grid-column:2/-1; align-self:start; }
+    #picker-curricula-buttons { grid-template-columns:repeat(var(--curriculum-columns),minmax(44px,auto)); }
+    #subject-picker:has(#picker-curricula:not([hidden])) > .row2 { grid-column:1/3; }
+    #subject-picker:has(#picker-curricula:not([hidden])) > #btn-new-subject,
+    #subject-picker:has(#picker-curricula:not([hidden])) > #picker-subject-field { grid-column:auto; }
+    #subject-picker:has(#picker-curricula:not([hidden])):has(#btn-new-subject[hidden]) > #picker-subject-field { grid-column:3/-1; }
+    #subject-picker > #btn-new-subject { align-self:end; }
   }
-  @media(max-width:767px) { #subject-picker { position:static; } }
+  @media(min-width:768px) and (max-width:1023px) {
+    #picker-curricula-buttons button { font-size:14px; padding:4px 5px; }
+  }
+  @media(max-width:767px) {
+    #subject-picker { position:static; }
+    #picker-curricula-buttons.many-curricula { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
   @media(max-width:520px) { .row2 { flex-direction:column; } #exam-control-card { flex-basis:100%; } }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
@@ -318,9 +350,13 @@
   <!-- เลือกวิชาที่จะจัดการ หรือสร้างวิชาใหม่ -->
   <div class="card" id="subject-picker">
     <div class="access-note" id="subject-link-error" role="status" hidden style="grid-column:1/-1"></div>
-    <div class="field">
+    <div class="field" id="picker-year-field">
       <label for="filter-year">ปีการศึกษา</label>
       <select id="filter-year"><option value="">— ทุกปี —</option></select>
+    </div>
+    <div class="field" id="picker-curricula" hidden>
+      <div id="picker-curricula-label">หลักสูตร</div>
+      <div id="picker-curricula-buttons" role="group" aria-labelledby="picker-curricula-label"></div>
     </div>
     <div class="row2">
       <div class="field">
@@ -337,10 +373,11 @@
         </select>
       </div>
     </div>
-    <div class="field">
+    <div class="field" id="picker-subject-field">
       <label for="sel-subject">วิชา</label>
       <select id="sel-subject"><option value="">— กำลังโหลด —</option></select>
     </div>
+    <button type="button" class="ghost" id="btn-new-subject" hidden>+ สร้างวิชาใหม่</button>
     <details id="missing-credits-card" class="credit-warning" hidden>
       <summary id="missing-credits-title">วิชามัธยมที่ยังไม่ตั้งหน่วยกิต (0)</summary>
       <div id="missing-credits-list" class="credit-warning-list"></div>
@@ -349,7 +386,10 @@
       <summary id="mismatched-credits-title">วิชาบูรณาการที่หน่วยกิตไม่ตรงหลักสูตร (0)</summary>
       <div id="mismatched-credits-list" class="credit-warning-list"></div>
     </details>
-    <button class="ghost" id="btn-new-subject" style="width:100%">+ สร้างวิชาใหม่</button>
+  </div>
+  <div class="card" id="curricula-retry-card" hidden>
+    <p id="curricula-retry-status" class="field-note" role="status">โหลดหลักสูตรไม่สำเร็จ · ยังเลือกวิชาได้</p>
+    <button type="button" class="ghost" id="retry-curricula">ลองโหลดหลักสูตรอีกครั้ง</button>
   </div>
 
   <div class="card hint" id="empty-hint">เลือกวิชาเพื่อจัดการโครงสร้าง หรือกด "สร้างวิชาใหม่"</div>
@@ -497,7 +537,6 @@
       </select>
       <div id="curriculum-hint" class="hint">วิชาอิสลามศึกษาไม่นำไปคิดเกรดเฉลี่ยและใบ ปพ. ของสายสามัญ</div>
       <div id="curriculum-error" class="field-note" role="alert"></div>
-      <button type="button" class="ghost" id="retry-curricula" hidden>ลองโหลดอีกครั้ง</button>
     </div>
     <div class="row2">
       <div class="field">
@@ -626,6 +665,8 @@ const myUserId = session.user.id;
 const elFilterYear   = document.getElementById("filter-year");
 const elFilterGrade  = document.getElementById("filter-grade");
 const elFilterTerm   = document.getElementById("filter-term");
+const pickerCurricula = document.getElementById("picker-curricula");
+const pickerCurriculaButtons = document.getElementById("picker-curricula-buttons");
 const elSubject      = document.getElementById("sel-subject");
 const elSubjectPanel = document.getElementById("subject-panel");
 const elSubjectTablist = document.getElementById("subject-tablist");
@@ -673,8 +714,12 @@ const fType = document.getElementById("f-type");
 const fCurriculum = document.getElementById("f-curriculum");
 const curriculumError = document.getElementById("curriculum-error");
 const retryCurricula = document.getElementById("retry-curricula");
+const curriculaRetryCard = document.getElementById("curricula-retry-card");
+const curriculaRetryStatus = document.getElementById("curricula-retry-status");
 const btnSaveSubject = document.getElementById("btn-save-subject");
 let subjectCurricula = null;
+let selectedCurriculumKey = null;
+let requestedNewCurriculum = null;
 let islamicIds = new Set();
 let savingSubject = false;
 const fName = document.getElementById("f-name");
@@ -702,9 +747,7 @@ const mismatchedCreditsList = document.getElementById("mismatched-credits-list")
 const fieldTerm = document.getElementById("field-term");
 const fieldOwner = document.getElementById("field-owner");
 // หัวหน้าวิชาการและ admin สร้างวิชาใหม่ได้
-if (!canEditAcademicSettings) {
-  document.getElementById("btn-new-subject").style.display = "none";
-}
+document.getElementById("btn-new-subject").hidden = !canEditAcademicSettings;
 
 // ทุกคนอ่านชื่อครูเพื่อแยกวิชารหัสเดียวกัน; ใช้ชุดเดียวกับฟอร์มเจ้าของวิชาของหัวหน้า
 let allProfiles = [];
@@ -901,44 +944,62 @@ function setSubjectInfoDisabled(disabled) {
     (!fCurriculum.value && (!currentSubject || !!currentSubject.curriculum_id));
 }
 
+function availableSubjectCurriculum(id) {
+  return subjectCurricula?.find(row => row.id === id && row.active !== false && row.kind !== "ปฐมวัย");
+}
+
+function defaultSubjectCurriculum() {
+  return availableSubjectCurriculum(requestedNewCurriculum) || availableSubjectCurriculum(selectedCurriculumKey) ||
+    subjectCurricula?.find(row => row.kind === "ฐานสมรรถนะ" && row.active !== false) ||
+    subjectCurricula?.find(row => row.kind === "สพฐ." && row.active !== false);
+}
+
 function renderCurriculumField(subject) {
   const loadingLabel = curriculumError.textContent ? "— โหลดหลักสูตรไม่สำเร็จ —" : "— กำลังโหลดหลักสูตร —";
   const unassigned = subject && subject.curriculum_id == null;
-  const selectedId = subject ? subject.curriculum_id : subjectCurricula?.find(row => row.kind === "ฐานสมรรถนะ")?.id;
+  const selectedId = subject ? subject.curriculum_id : defaultSubjectCurriculum()?.id;
   const placeholder = !subjectCurricula ? loadingLabel : unassigned ? "ยังไม่ระบุ" : "— เลือกหลักสูตร —";
   fCurriculum.replaceChildren(new Option(placeholder, ""));
   fCurriculum.options[0].disabled = !unassigned;
   for (const row of subjectCurricula || []) {
+    if (row.kind === "ปฐมวัย" || (row.active === false && row.id !== selectedId)) continue;
     const label = row.kind === "อิสลามศึกษา" && row.edition ? "อิสลามศึกษา ฉบับ " + row.edition : row.name;
-    fCurriculum.add(new Option(label, row.id));
+    fCurriculum.add(new Option(label + (row.active === false ? " (เลิกใช้แล้ว)" : ""), row.id));
+  }
+  if (subjectCurricula && subject?.curriculum_id && !subjectCurricula.some(row => row.id === selectedId)) {
+    fCurriculum.add(new Option("ยังไม่ระบุ", selectedId));
   }
   fCurriculum.value = selectedId || "";
   if (fCurriculum.selectedIndex === -1) fCurriculum.selectedIndex = 0;
 }
 
 async function loadSubjectCurricula() {
-  const retrying = !retryCurricula.hidden;
+  const retrying = !curriculaRetryCard.hidden;
   retryCurricula.disabled = true;
+  curriculaRetryStatus.textContent = "กำลังโหลดรายการหลักสูตร…";
   curriculumError.textContent = "";
   renderCurriculumField(currentSubject);
   try {
-    const { data, error } = await sb.from("curricula").select("id,name,kind,edition").neq("kind", "ปฐมวัย").order("seq");
+    const { data, error } = await fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,active,seq"), ["seq", "id"]);
     if (error) throw error;
     subjectCurricula = data || [];
     islamicIds = new Set(subjectCurricula.filter(row => row.kind === "อิสลามศึกษา").map(row => row.id));
-    const selected = elSubject.value;
-    applySubjectFilter();
-    elSubject.value = selected;
+    const selected = allSubjects.find(row => row.id === elSubject.value);
+    if (selected) selectListedSubject(selected, { alignFilters:false });
+    else if (subjectsLoaded) applySubjectFilter();
     if (currentSubject?.subject_type === "บูรณาการ") renderMembers();
-    retryCurricula.hidden = true;
-  } catch (error) {
-    curriculumError.textContent = "โหลดรายการหลักสูตรไม่สำเร็จ: " + error.message;
-    retryCurricula.hidden = false;
+    curriculaRetryCard.hidden = true;
+  } catch {
+    curriculaRetryStatus.textContent = "โหลดหลักสูตรไม่สำเร็จ · ยังเลือกวิชาได้";
+    curriculumError.textContent = "โหลดหลักสูตรไม่สำเร็จ กรุณากดลองโหลดหลักสูตรอีกครั้งด้านบน";
+    curriculaRetryCard.hidden = false;
   } finally {
     renderCurriculumField(currentSubject);
     setSubjectInfoDisabled(!canEditAcademicSettings || isKindergartenSubject(currentSubject));
     retryCurricula.disabled = false;
-    if (retrying && retryCurricula.hidden && !fCurriculum.disabled) fCurriculum.focus();
+    if (retrying && curriculaRetryCard.hidden) {
+      (fCurriculum.getClientRects().length && !fCurriculum.disabled ? fCurriculum : elSubject).focus();
+    }
   }
 }
 retryCurricula.addEventListener("click", loadSubjectCurricula);
@@ -1210,10 +1271,7 @@ function openCreditSubject(event) {
   if (!button) return;
   const subject = allSubjects.find(row => row.id === button.dataset.creditSubject);
   if (!subject) return;
-  elFilterGrade.value = subject.grade_level || "";
-  elFilterTerm.value = subject.term || "";
-  applySubjectFilter();
-  elSubject.value = subject.id;
+  selectListedSubject(subject);
   elSubject.dispatchEvent(new Event("change"));
   elSubject.scrollIntoView({ block:"center" });
 }
@@ -1556,14 +1614,15 @@ function fillYearOptions() {
 }
 
 // ---------- โหลดวิชาทั้งหมด ----------
+let subjectsLoaded = false;
 async function loadSubjects(selectId, stillSelected = () => true) {
   const { data, error } = await fetchAllRows(() => sb.from("subjects").select("*").order("created_at"));
   if (error) { showToast("โหลดวิชาไม่สำเร็จ: " + error.message, false); return; }
   if (!stillSelected()) return;
-  allSubjects = data || [];
   const memberResult = await fetchAllRows(() => sb.from("integration_members")
     .select("id,integrated_subject_id,member_subject_id"));
   if (!stillSelected()) return;
+  allSubjects = data || [];
   integrationMembersLoaded = !memberResult.error;
   integrationMembers = memberResult.error ? [] : memberResult.data;
   if (memberResult.error) showToast("โหลดรายการตรวจหน่วยกิตวิชาบูรณาการไม่สำเร็จ: " + memberResult.error.message, false);
@@ -1575,42 +1634,133 @@ async function loadSubjects(selectId, stillSelected = () => true) {
     return;
   }
   if (!stillSelected()) return;
-  if (selectId) {
-    // เพิ่ง สร้าง/แก้ไข วิชานี้มา — ตั้งตัวกรองให้ตรงกับวิชานี้ จะได้ไม่หายไปจากลิสต์
-    const target = allSubjects.find(s => s.id === selectId);
-    if (target) {
-      // ปีของวิชาที่เพิ่งบันทึก = ปีที่ทำงานอยู่ตอนนี้ (จำไว้ให้หน้าอื่นใช้ต่อ)
-      setSubjectFilters(target);
-      if (target.year) setActiveYear(target.year);
-    }
+  subjectsLoaded = true;
+  const target = allSubjects.find(s => s.id === selectId);
+  if (target) {
+    selectListedSubject(target);
+    if (target.year) setActiveYear(target.year);
+  } else {
+    applySubjectFilter();
   }
-  applySubjectFilter();
   renderMissingCredits();
   renderMismatchedCredits();
-  if (selectId) elSubject.value = selectId;
 }
 
-function setSubjectFilters(subject) {
-  elFilterYear.value = subject.year || "";
-  elFilterGrade.value = subject.grade_level || "";
-  elFilterTerm.value = subject.term || "";
+function curriculumGroups(subjects) {
+  const groups = new Map(subjectCurricula.map(row => [row.id, { ...row, subjects: [] }]));
+  const unassigned = { id:"", kind:"ยังไม่ระบุ", subjects:[] };
+  for (const subject of subjects) {
+    (groups.get(subject.curriculum_id) || unassigned).subjects.push(subject);
+  }
+  const listed = [...groups.values(), unassigned].filter(group => group.subjects.length);
+  // รายการจากฐานเรียง seq อยู่แล้ว ย้ายเฉพาะอนุบาลไปไว้ท้าย
+  return listed.sort((a, b) => Number(a.kind === "ปฐมวัย") - Number(b.kind === "ปฐมวัย"));
+}
+
+function renderCurriculumButtons(groups) {
+  const focusedKey = pickerCurriculaButtons.contains(document.activeElement)
+    ? document.activeElement.dataset.curriculum : null;
+  pickerCurricula.hidden = groups.length < 2;
+  pickerCurriculaButtons.classList.toggle("many-curricula", groups.length > 3);
+  pickerCurriculaButtons.style.setProperty("--curriculum-columns", Math.min(5, groups.length));
+  const kindCounts = new Map();
+  for (const { kind } of groups) kindCounts.set(kind, (kindCounts.get(kind) || 0) + 1);
+  const buttons = groups.map(group => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.curriculum = group.id;
+    button.setAttribute("aria-pressed", String(group.id === selectedCurriculumKey));
+    let label = group.kind === "ปฐมวัย" ? "อนุบาล" : group.kind;
+    if (group.kind === "สพฐ." || kindCounts.get(group.kind) > 1) label += " " + (group.edition || "ไม่ระบุปี");
+    const count = document.createElement("span");
+    count.textContent = group.subjects.length + " วิชา";
+    button.append(label, count);
+    return button;
+  });
+  pickerCurriculaButtons.replaceChildren(...buttons);
+  if (focusedKey !== null && !pickerCurricula.hidden) {
+    buttons.find(button => button.dataset.curriculum === focusedKey)?.focus({ preventScroll:true });
+  }
+}
+
+function pickerSubjectLabel(subject) {
+  const parts = [subject.code || "(ไม่มีรหัส)", subject.name];
+  if (!elFilterYear.value && subject.year) parts.push("ปี " + subject.year);
+  if (subject.term) parts.push("ภาคเรียน " + subject.term);
+  if (subject.subject_type === "บูรณาการ") parts.push("บูรณาการ");
+  if (isKindergartenSubject(subject)) parts.push("ครู " + subjectOwnerName(subject));
+  else if (sameCodeSiblings(subject).length) parts.push(subject.owner_id === myUserId ? "ของฉัน" : "ครู " + subjectOwnerName(subject));
+  return parts.join(" · ");
+}
+
+function renderPickerSubjects(subjects) {
+  const byGrade = new Map();
+  for (const subject of subjects) {
+    const grade = subject.grade_level || "ไม่ระบุชั้น";
+    if (!byGrade.has(grade)) byGrade.set(grade, []);
+    byGrade.get(grade).push(subject);
+  }
+  const groups = [...GRADE_ORDER, ...[...byGrade.keys()].filter(grade => !GRADE_ORDER.includes(grade))]
+    .filter(grade => byGrade.has(grade)).map(grade => {
+      const group = document.createElement("optgroup");
+      group.label = grade;
+      for (const subject of byGrade.get(grade)) group.append(new Option(pickerSubjectLabel(subject), subject.id));
+      return group;
+    });
+  const placeholder = subjects.length ? "— เลือกวิชา (" + subjects.length + " วิชา) —" : "— ไม่มีวิชาตามที่เลือก —";
+  elSubject.replaceChildren(new Option(placeholder, ""), ...groups);
 }
 
 // ---------- กรองรายชื่อวิชาตามปี/ชั้น/ภาคเรียนที่เลือก แล้วเติมลง dropdown ----------
-function applySubjectFilter() {
+function applySubjectFilter({ preferredSubject = null, resetMissingGrade = false } = {}) {
   const yearFilter = elFilterYear.value;
+  const yearSubjects = allSubjects.filter(subject => !yearFilter || String(subject.year) === yearFilter);
+  let candidates = yearSubjects;
+  if (subjectCurricula) {
+    const groups = curriculumGroups(yearSubjects);
+    if (preferredSubject) {
+      selectedCurriculumKey = groups.find(group => group.subjects.includes(preferredSubject))?.id ?? null;
+    }
+    const active = groups.find(group => group.id === selectedCurriculumKey) || groups[0];
+    selectedCurriculumKey = active?.id ?? null;
+    candidates = active?.subjects || [];
+    renderCurriculumButtons(groups);
+  }
+  if (resetMissingGrade && elFilterGrade.value && !candidates.some(subject => subject.grade_level === elFilterGrade.value)) {
+    elFilterGrade.value = "";
+  }
   const gradeFilter = elFilterGrade.value;
   const termFilter = elFilterTerm.value;
-  const filtered = allSubjects.filter(s => {
-    if (yearFilter && String(s.year) !== yearFilter) return false;
+  const filtered = candidates.filter(s => {
     if (gradeFilter && s.grade_level !== gradeFilter) return false;
     if (termFilter && String(s.term) !== termFilter && !(isKindergartenSubject(s) && s.term == null)) return false;
     return true;
   });
-  fillSelect(elSubject, filtered, subjectLabel, "— เลือกวิชา (" + filtered.length + " วิชา) —");
+  renderPickerSubjects(filtered);
 }
+
+function selectListedSubject(subject, { alignFilters = true } = {}) {
+  if (alignFilters) {
+    elFilterYear.value = subject.year || "";
+    elFilterGrade.value = subject.grade_level || "";
+    elFilterTerm.value = subject.term || "";
+    // ถ้าชั้น/ภาคของข้อมูลเก่าไม่มีในตัวเลือก ให้แสดงผ่านตัวกรองทุกชั้น/ภาค
+    if (elFilterGrade.selectedIndex === -1) elFilterGrade.value = "";
+    if (elFilterTerm.selectedIndex === -1) elFilterTerm.value = "";
+  }
+  applySubjectFilter({ preferredSubject:subject });
+  elSubject.value = subject.id;
+}
+
+pickerCurriculaButtons.addEventListener("click", event => {
+  const button = event.target.closest("button[data-curriculum]");
+  if (!button || button.dataset.curriculum === selectedCurriculumKey) return;
+  selectedCurriculumKey = button.dataset.curriculum;
+  applySubjectFilter({ resetMissingGrade:true });
+  hideAll();
+});
 // เปลี่ยนปี = จำไว้ให้ทุกหน้าใช้ปีเดียวกัน (localStorage) แล้วกรองใหม่
-elFilterYear.addEventListener("change", () => { setActiveYear(elFilterYear.value); applySubjectFilter(); renderMissingCredits(); renderMismatchedCredits(); hideAll(); });
+elFilterYear.addEventListener("change", () => { setActiveYear(elFilterYear.value); applySubjectFilter({ resetMissingGrade:!!subjectCurricula }); renderMissingCredits(); renderMismatchedCredits(); hideAll(); });
 elFilterGrade.addEventListener("change", () => { applySubjectFilter(); hideAll(); });
 elFilterTerm.addEventListener("change", () => { applySubjectFilter(); hideAll(); });
 
@@ -1660,17 +1810,17 @@ async function openEnrollmentLink(params) {
   if (params.get("tab") !== "enroll") return;
   const target = allSubjects.find(subject => subject.id === params.get("subject"));
   if (!target || target.subject_type === "บูรณาการ") { showSubjectLinkError(); return; }
-  setSubjectFilters(target);
-  applySubjectFilter();
+  selectListedSubject(target);
   renderMissingCredits();
   renderMismatchedCredits();
-  elSubject.value = target.id;
   await openSelectedSubject({ room: params.get("room"), focus: true });
 }
 
 // ---------- กดสร้างวิชาใหม่ ----------
-document.getElementById("btn-new-subject").addEventListener("click", () => {
+function openNewSubject(curriculumId = null) {
+  if (!canEditAcademicSettings) return;
   hideAll();
+  requestedNewCurriculum = availableSubjectCurriculum(curriculumId)?.id || null;
   elSubject.value = "";
   fillSubjectForm(null);
   // เติมชั้น/ภาคเรียนตามตัวกรองที่เลือกอยู่ให้อัตโนมัติ (สะดวกเวลาไล่เพิ่มวิชาทีละชั้น)
@@ -1695,7 +1845,12 @@ document.getElementById("btn-new-subject").addEventListener("click", () => {
   renderSubjectHead();
   applyEditPermissionUI();
   fName.focus();
-});
+  if (curriculumId !== null && !requestedNewCurriculum) {
+    elSubjectLinkError.textContent = "ใช้หลักสูตรจากลิงก์ไม่ได้ กรุณาเลือกหลักสูตรที่เปิดใช้ในฟอร์ม";
+    elSubjectLinkError.hidden = false;
+  }
+}
+document.getElementById("btn-new-subject").addEventListener("click", () => openNewSubject());
 
 function fillSubjectForm(subj) {
   elSubjectForm.style.display = "block";
@@ -1775,7 +1930,7 @@ btnSaveKgOwner.addEventListener("click", async () => {
     if (listed) {
       listed.owner_id = owner_id;
       const option = Array.from(elSubject.options).find(item => item.value === listed.id);
-      if (option) option.textContent = subjectLabel(listed);
+      if (option) option.textContent = pickerSubjectLabel(listed);
     }
     if (stillSelected()) {
       renderSubjectHead();
@@ -3102,6 +3257,7 @@ syncPickerScrollPadding();
 
 function hideAll() {
   subjectSelectionSequence++;
+  requestedNewCurriculum = null;
   linkedEnrollment = null;
   clearEnrollmentWarning();
   elSubjectLinkError.hidden = true;
@@ -3128,15 +3284,20 @@ const initialSubjectSelection = subjectSelectionSequence;
 await loadHighestGrade();
 populateFilterGradeOptions();
 updateGradeOptions();
-await loadSubjectCurricula();
+const curriculaLoading = loadSubjectCurricula();
 await loadSubjects();
 try {
   gradeWeightsByYearLevel = new Map((await loadGradeWeights()).map(row => [row.year + "|" + row.level, row]));
 } catch (error) {
   showToast("โหลดอัตราส่วนคะแนนไม่สำเร็จ: " + error.message, false);
 }
-if (subjectSelectionSequence === initialSubjectSelection) {
-  await openEnrollmentLink(new URLSearchParams(location.search));
+const subjectLink = new URLSearchParams(location.search);
+if (subjectSelectionSequence === initialSubjectSelection && subjectLink.get("new") !== "1") {
+  await openEnrollmentLink(subjectLink);
+}
+await curriculaLoading;
+if (subjectSelectionSequence === initialSubjectSelection && subjectLink.get("new") === "1") {
+  openNewSubject(subjectLink.get("curriculum"));
 }
 }
 </script>
