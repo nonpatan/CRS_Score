@@ -214,7 +214,8 @@ import {
   getActiveYear, academicYearRange, bangkokNow, toDateStr, thaiShortDateText, getSetting, loadLetterSigners,
   KG_HALF_LABEL, KG_LEVELS, kgCodeOf, kgIsGrowthState, kgStateTermResult, kgDomainYearResult,
   KG_GROWTH_FIELDS, KG_GROWTH_BANDS, kgAgeMonths, kgGrowthTermResult, kgGrowthTableColumns,
-  loadKgGrowthReference, loadKgGrowthData, kgMonthlyAttendance, isAutoPresentStudent
+  loadKgGrowthReference, loadKgGrowthData, kgMonthlyAttendance, isAutoPresentStudent,
+  loadUntrackedCurriculumIds, subjectUsesCompetency
 } from "../supabase-client.js?v=20261226-4";
 
 const session = await requireAuth();
@@ -378,6 +379,8 @@ if (session) {
         return;
       }
       current = model;
+      $("mode").querySelector('option[value="summary"]').textContent = model.usesCompetency
+        ? "สมรรถนะและสรุปปลายปี (2 หน้า)" : "สรุปปลายปี (1 หน้า)";
       $("load-status").textContent = "";
       $("roster").hidden = false;
       $("kids").innerHTML = model.kids.map((kid, i) => `<li class="kid" id="kid-${i}"></li>`).join("");
@@ -397,11 +400,12 @@ if (session) {
     const [curriculum] = rows(await query.limit(1));
     if (!curriculum) throw new Error("curriculum unavailable");
     const fields = "id,kind,code,parent_code,text,seq";
-    const [labels, states] = await Promise.all([
+    const [labels, states, offIds] = await Promise.all([
       fetchAllRows(() => sb.from("curriculum_items").select(fields).eq("curriculum_id", curriculum.id)
         .in("kind", ["ด้าน", "มาตรฐาน", "ตัวบ่งชี้"])).then(rows),
       fetchAllRows(() => sb.from("curriculum_items").select(fields).eq("curriculum_id", curriculum.id)
-        .eq("kind", "สภาพที่พึงประสงค์").eq("grade_level", grade)).then(rows)
+        .eq("kind", "สภาพที่พึงประสงค์").eq("grade_level", grade)).then(rows),
+      loadUntrackedCurriculumIds("uses_competency")
     ]);
     const byParent = groupBy([...labels, ...states].sort(bySeq), item => item.parent_code);
     const domains = labels.filter(item => item.kind === "ด้าน").sort(bySeq).map(domain => {
@@ -417,7 +421,8 @@ if (session) {
     if (domains.length !== 4 || domains.flatMap(domain => domain.standards).length !== 12 || !states.length) {
       throw new Error("curriculum structure unavailable");
     }
-    return { curriculum, subject, domains, states:domains.flatMap(domain => domain.states) };
+    return { curriculum, subject, usesCompetency:subjectUsesCompetency(subject, offIds),
+      domains, states:domains.flatMap(domain => domain.states) };
   }
 
   async function loadResults(curriculum, ids) {
@@ -478,17 +483,20 @@ if (session) {
     if (!roster.length) return null;
     const ids = roster.map(student => student.id);
     const curriculumPromise = loadCurriculum(year, room.grade_level);
-    const [curriculum, comments, growth, results, competencies, criteria, published] = await Promise.all([
-      curriculumPromise,
-      studentRows("kg_comments", "id,student_id,half,standard_no,body", ids, query => query.eq("year", year)),
-      loadKgGrowthData(year, ids),
-      curriculumPromise.then(data => loadResults(data, ids)),
+    const competencyPromise = curriculumPromise.then(({ usesCompetency }) => usesCompetency ? Promise.all([
       sb.from("core_competencies").select("id,name").order("seq").then(rows),
       sb.from("competency_interpretation_levels").select("label,min_score,max_score").eq("year", year).order("seq").then(rows),
       fetchAllRowsByIds(batch => sb.from("competency_published")
         .select("student_id,term,competency_id,score,level,complete,published_at")
         .eq("year", year).in("term", competencyTerms).in("student_id", batch), ids,
         ["student_id", "term", "competency_id"], 100).then(rows)
+    ]) : [[], [], []]);
+    const [curriculum, comments, growth, results, [competencies, criteria, published]] = await Promise.all([
+      curriculumPromise,
+      studentRows("kg_comments", "id,student_id,half,standard_no,body", ids, query => query.eq("year", year)),
+      loadKgGrowthData(year, ids),
+      curriculumPromise.then(data => loadResults(data, ids)),
+      competencyPromise
     ]);
     const scores = await scoresFor(results.collections, ids);
     const commentsByStudent = groupBy(comments, row => row.student_id);
@@ -549,7 +557,7 @@ if (session) {
       if (count < 13) issues.push([`ความเห็นครู${label}ยังไม่ครบ (${count}/13)`,
         link("kg-entry.html", { year:current.year, room, half, tab:"comments", student }), "ไปเขียน"]);
     }
-    for (const term of competencyTerms) {
+    for (const term of current.usesCompetency ? competencyTerms : []) {
       if (kid.publishedByTerm.has(term)) continue;
       const href = link("summary.html", { year:current.year, grade:current.room.grade_level,
         room:current.room.classroom, term }) + "#competency";
@@ -1078,7 +1086,8 @@ if (session) {
     const firstAssessment = 4;
     const firstComment = firstAssessment + model.domains.length;
     const competencyNumber = firstComment + halves.length;
-    const summary = competencyPage(competencyNumber, model, kid) + summaryPage(competencyNumber + 1, model, kid, signers);
+    const summary = (model.usesCompetency ? competencyPage(competencyNumber, model, kid) : "") +
+      summaryPage(competencyNumber + Number(model.usesCompetency), model, kid, signers);
     if (summaryOnly) return `<article class="student-book">${summary}</article>`;
     const id = kid.student.id;
     return `<article class="student-book" data-book-index="${index}">

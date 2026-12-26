@@ -164,7 +164,7 @@
   #release-report :is(input, select, button), #tab-release { min-height:44px; }
   #release-report input[type=date] { width:100%; min-width:0; border:1px solid var(--line); border-radius:8px; padding:8px; background:var(--white); color:var(--ink); font:inherit; font-size:16px; }
   #release-progress { display:block; width:100%; accent-color:var(--teal); }
-  #release-report [hidden], #tab-release[hidden] { display:none!important; }
+  #release-report [hidden], #tab-release[hidden], #tab-competency[hidden], #curriculum-load-retry[hidden] { display:none!important; }
   #release-report :is(button, a, summary, input):focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
   #release-report :is(a, summary, label) { scroll-margin-block:100px; }
   .release-warning { margin:8px 0; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
@@ -647,6 +647,10 @@
     <button type="button" class="report-tab" id="tab-competency">สมรรถนะรายนักเรียน</button>
     <button type="button" class="report-tab" id="tab-release" hidden>อนุมัติและประกาศผล</button>
   </div>
+  <div class="card" id="curriculum-load-retry" hidden>
+    <p class="hint" id="curriculum-load-status" role="status"></p>
+    <button type="button" class="ghost" id="retry-summary-curricula">ลองโหลดอีกครั้ง</button>
+  </div>
 
   <div id="subject-report">
   <div class="card subject-filters">
@@ -901,7 +905,7 @@ let selectedStudentId = "";
 let subjectResultsCache = new Map();
 let visibleSubjectStudents = [];
 let memberDataList = [];      // ใช้กับวิชาบูรณาการ: ข้อมูลเต็มของวิชาพื้นฐานสมาชิกแต่ละตัว (units/remarks/sessions)
-let kgCompetencyYears = [];
+let kindergartenSubjects = [];
 let allSubjects = [];         // วิชาทั้งหมด (กรองด้วยชั้น/ภาคเรียนก่อนเติมลง dropdown)
 let memberIdSet = new Set();  // id ของวิชาพื้นฐานที่เป็นสมาชิกวิชาบูรณาการ (ซ่อนจาก dropdown)
 let integratedParentIdSet = new Set(); // วิชาบูรณาการตัวแม่ไม่มีหน่วยสมรรถนะหลักของตัวเอง
@@ -957,6 +961,11 @@ function ensureTabInit(mode) {
   const promise = (async () => {
     try {
       await pageReady;
+      if (mode === "competency" && compCurriculumLoadError) {
+        result.innerHTML = tabInitialResult.get(mode);
+        tabInitPromise.delete(mode);
+        return;
+      }
       await tabInit[mode]();
       if (result.innerHTML === loadingHtml) result.innerHTML = tabInitialResult.get(mode);
     } catch (error) {
@@ -1021,20 +1030,21 @@ let islamicIds = new Set();
 let compOffIds = new Set();
 let compCurriculumLoadError = "";
 function summaryGradeUsesCompetency(year, grade) {
-  if (!year || !grade || grade.startsWith("อ.")) return true;
+  if (!year || !grade) return true;
   if (compCurriculumLoadError) return true;
-  const yearSubjects = allSubjects.filter(subject => String(subject.year) === String(year));
+  const subjects = grade.startsWith("อ.") ? kindergartenSubjects : allSubjects;
+  const yearSubjects = subjects.filter(subject => String(subject.year) === String(year));
   return gradeUsesCompetency(yearSubjects, grade, compOffIds, islamicIds);
 }
 function syncCompetencyTabVisibility() {
   const tab = document.getElementById("tab-competency");
   if (!tab) return;
-  if (compCurriculumLoadError || kgCompetencyYears.length > 0 || !allSubjects.length) {
+  if (compCurriculumLoadError) {
     tab.hidden = false;
     return;
   }
   const pairs = [...new Map(
-    allSubjects
+    allSubjects.concat(kindergartenSubjects)
       .filter(subject => subject.year && subject.grade_level)
       .map(subject => [String(subject.year) + "|" + subject.grade_level, [String(subject.year), subject.grade_level]])
   ).values()];
@@ -1055,9 +1065,12 @@ async function loadSubjects() {
   catch (error) {
     compCurriculumLoadError = error?.message || String(error);
     syncCompetencyTabVisibility();
-    showEmpty(compCurriculumLoadError);
+    document.getElementById("curriculum-load-status").textContent =
+      "โหลดการตั้งค่าหลักสูตรไม่สำเร็จ กรุณาลองอีกครั้ง · " + compCurriculumLoadError;
+    document.getElementById("curriculum-load-retry").hidden = false;
     return;
   }
+  document.getElementById("curriculum-load-retry").hidden = true;
   allSubjects = (res.data || []).filter(subject => !isKindergartenSubject(subject));
 
   loadClassroomsByGrade(elFilterGrade.value);
@@ -1068,8 +1081,7 @@ async function loadSubjects() {
     .from("integration_members")
     .select("member_subject_id,integrated_subject_id");
   if (memErr) { showEmpty("โหลดข้อมูลวิชาบูรณาการไม่สำเร็จ: " + memErr.message); return; }
-  const kindergartenSubjects = (res.data || []).filter(isKindergartenSubject);
-  kgCompetencyYears = distinctYears(kindergartenSubjects);
+  kindergartenSubjects = (res.data || []).filter(isKindergartenSubject);
   const kindergartenIds = new Set(kindergartenSubjects.map(subject => subject.id));
   const gradeLinks = (memberRows || []).filter(row =>
     !kindergartenIds.has(row.member_subject_id) && !kindergartenIds.has(row.integrated_subject_id));
@@ -2511,17 +2523,13 @@ elAttSubject.addEventListener("change", loadAttendanceSubjectContext);
 
 const canPublishGradeResults = () => checkDepartment("วิชาการ");
 async function initCompetencyReport() {
-  const [assessmentYears,competencies,canPublish] = await Promise.all([
-    sb.from("competency_assessments").select("year"),
-    sb.from("core_competencies").select("*, core_competency_elements(stage)").order("seq"),
+  const [assessmentYears, canPublish] = await Promise.all([
+    document.getElementById("tab-competency").hidden ? { data:[] } : sb.from("competency_assessments").select("year"),
     canPublishGradeResults()
   ]);
   canPublishCompRoom = canPublish;
-  coreCompetencies = competencies.data || [];
-  kgCoreCompetencies = coreCompetencies.filter(row => row.core_competency_elements?.some(element => element.stage === KG_COMPETENCY_STAGE));
-  competencyConfigError = (competencies.error && competencies.error.message) || "";
 
-  const years = distinctYears(allSubjects.concat(kgCompetencyYears.map(year => ({ year })), (assessmentYears.data || []).map(r => ({ year:r.year }))));
+  const years = distinctYears(allSubjects.concat(kindergartenSubjects, assessmentYears.data || []));
   elCompYear.innerHTML = "<option value=''>— เลือกปีการศึกษา —</option>";
   for (const year of years) {
     const option = document.createElement("option");
@@ -2530,7 +2538,6 @@ async function initCompetencyReport() {
   }
   const currentYear = academicYearOf(toDateStr(bangkokNow()), await getAcademicYears());
   elCompYear.value = pickDefaultCompetencyYear(years, getActiveYear(), currentYear);
-  await loadCompetencySettingsForReport(elCompYear.value);
   await loadCompetencyPlacements();
   await setDefaultCompHalf();
   refreshCompetencyStudentFilters();
@@ -2722,7 +2729,6 @@ elCompYear.addEventListener("change", async () => {
   cancelCompRoomRun();
   ++compRequestSeq;
   setActiveYear(elCompYear.value);
-  await loadCompetencySettingsForReport(elCompYear.value);
   await loadCompetencyPlacements();
   await setDefaultCompHalf();
   refreshCompetencyStudentFilters();
@@ -3133,12 +3139,12 @@ async function loadCompetencyScopeShared(year, grade, term) {
   const [subjectResult, assessmentResult, externalRows, islamicIds, compOffIds] = await Promise.all([
     subjectQuery, fetchAllRows(assessmentQuery, "id"), kindergarten ? [] : loadExternalCompetencyScope(year, grade),
     kindergarten ? new Set() : loadIslamicCurriculumIds(),
-    kindergarten ? new Set() : loadUntrackedCurriculumIds("uses_competency")
+    loadUntrackedCurriculumIds("uses_competency")
   ]);
   if (subjectResult.error) return { ok:false, message:"โหลดข้อมูลรายวิชาไม่สำเร็จ: " + subjectResult.error.message };
   if (assessmentResult.error) return { ok:false, message:"โหลดกิจกรรม/กิจวัตรไม่สำเร็จ: " + assessmentResult.error.message };
   const subjectRows = (subjectResult.data || []).filter(row =>
-    !isIslamicSubject(row, islamicIds) && (kindergarten || subjectUsesCompetency(row, compOffIds)));
+    !isIslamicSubject(row, islamicIds) && subjectUsesCompetency(row, compOffIds));
   const assessments = assessmentResult.data || [];
   const subjectIds = subjectRows.map(row => row.id);
   const assessmentIds = assessments.map(row => row.id);
@@ -3746,28 +3752,45 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
 }
 
 async function startCompRoomRun(focusStudentId = "") {
-  if (!competencyFiltersReady() || !compVisibleStudents.length) return;
+  if (!competencyFiltersReady() || !compVisibleStudents.length || elCompRoomStart.disabled) return;
   if (!summaryGradeUsesCompetency(elCompYear.value, elCompGrade.value)) return;
-  const issue = competencySettingsIssue();
-  if (issue) { writeCompResult(++compRequestSeq, issue); return; }
-  compRoomState = null;
-  externalCompetencyCache.delete(elCompYear.value + "|" + elCompGrade.value);
   const token = ++compRoomRunSeq;
   const roster = compVisibleStudents.slice();
+  const scope = { year:elCompYear.value, grade:elCompGrade.value, room:elCompRoom.value,
+    term:elCompTerm.value, half:compPrimaryHalf };
+  compRoomState = null;
+  externalCompetencyCache.delete(scope.year + "|" + scope.grade);
   elCompRoomStart.disabled = true;
   elCompStudentListCard.hidden = false;
   elCompRoomProgress.hidden = false;
   elCompRoomProgressBar.max = roster.length;
   elCompRoomProgressBar.value = 0;
-  elCompRoomProgressText.textContent = "กำลังคำนวณสมรรถนะทั้งห้อง 0 / " + roster.length + " คน";
-  elCompRoomProgressStatus.textContent = elCompGrade.value.startsWith("อ.") ? "กำลังโหลดคะแนนสมรรถนะ…" : "กำลังตรวจ ร./มส. ทั้งชั้น…";
-  let announcedQuarter = 0;
+  elCompRoomProgressText.textContent = "กำลังโหลดค่าตั้งสมรรถนะ…";
+  elCompRoomProgressStatus.textContent = "กำลังโหลดค่าตั้งสมรรถนะ…";
   elCompRoomPrint.hidden = true;
   elCompNav.hidden = true;
   elCompResult.hidden = false;
   writeCompResult(++compRequestSeq, "");
-  const scope = { year:elCompYear.value, grade:elCompGrade.value, room:elCompRoom.value,
-    term:elCompTerm.value, half:compPrimaryHalf };
+  const [competencies] = await Promise.all([
+    sb.from("core_competencies").select("*, core_competency_elements(stage)").order("seq")
+      .then(result => result, error => ({ error })),
+    loadCompetencySettingsForReport(scope.year)
+  ]);
+  if (token !== compRoomRunSeq) return;
+  coreCompetencies = competencies.data || [];
+  kgCoreCompetencies = coreCompetencies.filter(row => row.core_competency_elements?.some(element => element.stage === KG_COMPETENCY_STAGE));
+  competencyConfigError = competencies.error?.message || "";
+  const issue = competencySettingsIssue();
+  if (issue) {
+    elCompRoomStart.disabled = false;
+    elCompRoomProgress.hidden = true;
+    elCompRoomProgressStatus.textContent = "";
+    writeCompResult(++compRequestSeq, issue);
+    return;
+  }
+  elCompRoomProgressText.textContent = "กำลังคำนวณสมรรถนะทั้งห้อง 0 / " + roster.length + " คน";
+  elCompRoomProgressStatus.textContent = scope.grade.startsWith("อ.") ? "กำลังโหลดคะแนนสมรรถนะ…" : "กำลังตรวจ ร./มส. ทั้งชั้น…";
+  let announcedQuarter = 0;
   if (scope.grade.startsWith("อ.")) scope.competencies = kgCoreCompetencies;
   const result = await computeCompetencyRoom(scope, roster, {
     cancelled:() => token !== compRoomRunSeq,
@@ -4972,7 +4995,7 @@ if (subjectLink && (!location.hash || location.hash === "#subject")) {
   }
   await loadSummarySubject(subjectLink);
 }
-if (location.hash === "#competency") {
+async function openCompetencyLink() {
   setReportMode("competency");
   const link = new URLSearchParams(location.search);
   await ensureTabInit("competency");
@@ -4982,7 +5005,7 @@ if (location.hash === "#competency") {
         [...elCompGrade.options].some(option => option.value === grade) && ["1", "2"].includes(term)) {
       if (elCompYear.value !== year) {
         elCompYear.value = year;
-        await Promise.all([loadCompetencySettingsForReport(year), loadCompetencyPlacements()]);
+        await loadCompetencyPlacements();
       }
       elCompGrade.value = grade;
       elCompTerm.value = term;
@@ -4998,6 +5021,21 @@ if (location.hash === "#competency") {
     }
   }
 }
+const retrySummaryCurricula = document.getElementById("retry-summary-curricula");
+retrySummaryCurricula.addEventListener("click", async () => {
+  retrySummaryCurricula.disabled = true;
+  try {
+    await loadSubjects();
+    if (!compCurriculumLoadError && elCompetencyReport.style.display === "block") {
+      if (location.hash === "#competency") await openCompetencyLink();
+      else if (document.getElementById("tab-competency").hidden) setReportMode("subject");
+      else await ensureTabInit("competency");
+    }
+  } finally {
+    retrySummaryCurricula.disabled = false;
+  }
+});
+if (location.hash === "#competency") await openCompetencyLink();
 if (await canPublishGradeResults()) {
   const releaseTab = document.getElementById("tab-release");
   const host = document.getElementById("release-report");

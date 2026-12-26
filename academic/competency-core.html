@@ -218,11 +218,14 @@
   </div>
   <section class="card" aria-labelledby="kg-weight-title">
     <h2 id="kg-weight-title">น้ำหนัก 3 แหล่ง · อนุบาล (ช่วงชั้นอนุบาล)</h2>
-    <p class="settings-note">แต่ละด้านต้องรวม 100% · แหล่งที่ไม่ใช้ใส่ 0%</p>
-    <div id="kg-weight-settings" class="empty">กำลังโหลด...</div>
-    <p id="kg-weight-status" role="status" aria-atomic="true" class="hint"></p>
-    <button type="button" class="primary" id="btn-save-kg-weights" disabled hidden>บันทึกน้ำหนักอนุบาล</button>
-    <p id="kg-weight-readonly" class="readonly" hidden>น้ำหนักอนุบาลแก้ได้เฉพาะหัวหน้าฝ่ายวิชาการและผู้ดูแลระบบ</p>
+    <p id="kg-weight-off" class="settings-note" hidden>หลักสูตรปฐมวัยไม่ประเมินสมรรถนะ 6 ด้าน จึงไม่ต้องตั้งน้ำหนัก · เปิดได้ที่ <a href="academic-settings.html#curricula-card">ตั้งค่าวิชาการ</a></p>
+    <div id="kg-weight-form">
+      <p class="settings-note">แต่ละด้านต้องรวม 100% · แหล่งที่ไม่ใช้ใส่ 0%</p>
+      <div id="kg-weight-settings" class="empty">กำลังโหลด...</div>
+      <p id="kg-weight-status" role="status" aria-atomic="true" class="hint"></p>
+      <button type="button" class="primary" id="btn-save-kg-weights" disabled hidden>บันทึกน้ำหนักอนุบาล</button>
+      <p id="kg-weight-readonly" class="readonly" hidden>น้ำหนักอนุบาลแก้ได้เฉพาะหัวหน้าฝ่ายวิชาการและผู้ดูแลระบบ</p>
+    </div>
   </section>
   <div class="overlay" id="name-overlay">
     <div class="modal card" role="dialog" aria-modal="true" aria-labelledby="name-modal-title">
@@ -261,6 +264,7 @@ void hasActiveCompetencyCurriculum().then(usesComp => {
 
 let competencies = [], elements = [], sourceWeights = [], interpretationLevels = [];
 let kgSourceWeights = [], kgWeightError = "", settingsRequest = 0;
+let kgCompetencyOff = false;
 let settingsLoadError = "", catalogLoadError = "", highestGrade = null, allowedStages = [];
 let selectableSettingsYears = [], settingsByYear = new Map(), settingsYear = "", copySourceYear = "";
 let editingCatalog = null;
@@ -270,12 +274,26 @@ function toast(msg, ok=true) { const el=$("toast"); el.textContent=msg; el.class
 function isActive(row) { return row && row.active !== false; }
 function activeCompetencies() { return competencies.filter(isActive).sort((a,b)=>a.seq-b.seq); }
 
+async function kindergartenCompetencyIsOff() {
+  try {
+    const { data, error } = await sb.from("curricula").select("id,kind,active,uses_competency")
+      .eq("kind", "ปฐมวัย").eq("active", true);
+    return !error && Boolean(data?.length) && data.every(row => row.uses_competency === false);
+  } catch {
+    return false;
+  }
+}
+
 async function init() {
-  const [c,e,grade] = await Promise.all([
+  const [c,e,grade,kgOff] = await Promise.all([
     sb.from("core_competencies").select("*").order("seq"),
     sb.from("core_competency_elements").select("*").order("stage").order("seq"),
-    getSetting("highest_grade")
+    getSetting("highest_grade"),
+    kindergartenCompetencyIsOff()
   ]);
+  kgCompetencyOff = kgOff;
+  $("kg-weight-form").hidden = kgOff;
+  $("kg-weight-off").hidden = !kgOff;
   competencies=c.data||[]; elements=e.data||[];
   highestGrade=grade; allowedStages=availableCompetencyStages(highestGrade);
   catalogLoadError=(c.error&&c.error.message)||(e.error&&e.error.message)||"";
@@ -298,11 +316,23 @@ function settingsAreComplete(data){
   return Boolean(data&&data.levels.length===4&&competencies.every(competency=>data.weights.some(weight=>weight.competency_id===competency.id)));
 }
 
+async function loadCoreSettings(year) {
+  if (!kgCompetencyOff) return loadCompetencySettings(year);
+  // ตัวโหลดกลางอ่านน้ำหนักอนุบาลด้วย การ์ดที่ปิดต้องอ่านเฉพาะค่าที่ประถม/มัธยมใช้
+  const [weights, levels] = await Promise.all([
+    sb.from("competency_source_weights").select("*").eq("year", year),
+    sb.from("competency_interpretation_levels").select("*").eq("year", year).order("seq")
+  ]);
+  const error = weights.error || levels.error;
+  if (error) throw new Error("โหลดค่าตั้งสมรรถนะปีการศึกษา " + year + " ไม่สำเร็จ: " + error.message);
+  return { weights:weights.data || [], levels:levels.data || [], kgWeights:[], kgWeightError:"" };
+}
+
 async function findCopySourceYear(excludedYear){
   for(const row of selectableSettingsYears){
     if(row.year===excludedYear)continue;
     try{
-      const data=settingsByYear.get(row.year)||await loadCompetencySettings(row.year);
+      const data=settingsByYear.get(row.year)||await loadCoreSettings(row.year);
       settingsByYear.set(row.year,data);
       if(settingsAreComplete(data))return row.year;
     }catch(error){
@@ -322,7 +352,7 @@ async function loadSettingsYear(year){
   $("btn-save-kg-weights").disabled = true;
   if(!year){renderSettings();return;}
   try{
-    const data=await loadCompetencySettings(year);
+    const data=await loadCoreSettings(year);
     if(request!==settingsRequest)return;
     sourceWeights=data.weights;interpretationLevels=data.levels;settingsByYear.set(year,data);
     kgSourceWeights=data.kgWeights;kgWeightError=data.kgWeightError;
@@ -446,7 +476,7 @@ $("btn-add-competency").onclick=async()=>{
   const settingsYears=[];
   try{
     for(const row of selectableSettingsYears){
-      const data=settingsByYear.get(row.year)||await loadCompetencySettings(row.year);
+      const data=settingsByYear.get(row.year)||await loadCoreSettings(row.year);
       settingsByYear.set(row.year,data);
       if(data.weights.length||data.levels.length)settingsYears.push(row.year);
     }
@@ -545,7 +575,7 @@ async function copySettingsFromYear(){
   const sourceYear=copySourceYear,targetYear=settingsYear;
   const button=$("btn-copy-settings");if(button)button.disabled=true;
   try{
-    const source=settingsByYear.get(sourceYear)||await loadCompetencySettings(sourceYear);
+    const source=settingsByYear.get(sourceYear)||await loadCoreSettings(sourceYear);
     if(!settingsAreComplete(source))throw new Error("ค่าต้นทางปี "+sourceYear+" ไม่ครบ");
     const weights=source.weights.map(row=>({year:targetYear,competency_id:row.competency_id,subject_weight:row.subject_weight,activity_weight:row.activity_weight,routine_weight:row.routine_weight,updated_at:new Date().toISOString()}));
     const levels=source.levels.map(row=>({year:targetYear,code:row.code,label:row.label,min_score:row.min_score,max_score:row.max_score,seq:row.seq,updated_at:new Date().toISOString()}));
@@ -579,6 +609,7 @@ function renderKgWeights() {
   const problem = kgWeightError || settingsLoadError;
   $("kg-weight-title").textContent = "น้ำหนัก 3 แหล่ง · อนุบาล (ช่วงชั้นอนุบาล)" +
     (settingsYear ? " — ปีการศึกษา " + settingsYear : "");
+  if (kgCompetencyOff) return;
   $("kg-weight-readonly").hidden = canManageSettings;
   save.hidden = !canManageSettings || !settingsYear || Boolean(problem);
   save.disabled = true;

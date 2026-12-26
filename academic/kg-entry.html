@@ -257,7 +257,7 @@ import {
   sb, requireAuth, signOut, getActiveYear, bangkokNow, toDateStr,
   fetchAllRows, fetchAllRowsByIds, getKgEntryAccess,
   KG_HALF_LABEL, KG_LEVELS, kgCodeOf, kgIsGrowthState, kgStateTermResult,
-  KG_COMPETENCY_LEVELS, KG_COMPETENCY_STAGE, loadCompetencyRubrics,
+  KG_COMPETENCY_LEVELS, KG_COMPETENCY_STAGE, loadCompetencyRubrics, loadUntrackedCurriculumIds, subjectUsesCompetency,
   KG_GROWTH_FIELDS, kgGrowthTermResult, loadKgGrowthReference, loadKgGrowthData, thaiShortDateText
 } from "../supabase-client.js?v=20261226-4";
 import { createKgComments } from "./kg-comments-core.js?v=20261214-2";
@@ -277,7 +277,9 @@ if (session) {
   const tieColumns = "student_id,scope_key,level";
   const tieConflict = "subject_id,student_id,half,scope,scope_key";
   const models = new Map();
-  const supportsCompetency = subject => subject.name === "การจัดประสบการณ์";
+  const isExperienceSubject = subject => subject.name === "การจัดประสบการณ์";
+  let competencyOffIds;
+  const supportsCompetency = subject => isExperienceSubject(subject) && subjectUsesCompetency(subject, competencyOffIds);
   let development, competency;
   const growthData = new Map();
   let growthReference;
@@ -306,18 +308,20 @@ if (session) {
 
   async function loadSubjects() {
     access = await getKgEntryAccess(ownerId);
-    const [subjectResult, yearResult] = await Promise.all([
+    const [subjectResult, yearResult, offIds] = await Promise.all([
       fetchAllRows(() => {
         const query = sb.from("subjects").select("id,name,level,grade_level,year,owner_id,curriculum_id").eq("level", "อนุบาล");
         return access.canViewAll ? query : query.eq("owner_id", ownerId);
       }, ["id"]),
-      sb.from("academic_years").select("year,start_date,term2_start_date")
+      sb.from("academic_years").select("year,start_date,term2_start_date"),
+      loadUntrackedCurriculumIds("uses_competency")
     ]);
     const list = rows(subjectResult).sort((a, b) =>
       collator.compare(b.year, a.year) || collator.compare(a.grade_level, b.grade_level) || collator.compare(a.name, b.name));
     years = rows(yearResult);
     hasKgHomeroom = !access.canViewAll && !list.length
       && [...(await comments.getOwnRooms()).values()].some(rooms => [...rooms].some(room => room.startsWith("อ.")));
+    competencyOffIds = offIds;
     subjects = list;
     window.dispatchEvent(new CustomEvent("crs-kg-entry-access", { detail: access.canViewAll || Boolean(subjects.length) || hasKgHomeroom }));
   }
@@ -560,7 +564,7 @@ if (session) {
     const grade = room?.split("/")[0];
     const gradeSubjects = subjects.filter(item => item.year === year && item.grade_level === grade);
     const candidate = subject?.year === year && (!grade || subject.grade_level === grade) ? subject
-      : gradeSubjects.find(supportsCompetency) || gradeSubjects[0];
+      : gradeSubjects.find(isExperienceSubject) || gradeSubjects[0];
     let scoreSubject = null;
     if (next.studentId && candidate) {
       const loaded = development?.subject.id === candidate.id ? development : competency?.subject.id === candidate.id ? competency : null;
@@ -1758,7 +1762,7 @@ if (session) {
       closeRoundMenu(true);
       return;
     }
-    const tab = event.target.closest("#kg-table-tabs button");
+    const tab = event.target.closest("#kg-table-tabs:not([hidden]) button");
     if (tab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
       event.preventDefault();
       const kind = event.key === "Home" ? "development" : event.key === "End" ? "competency"
