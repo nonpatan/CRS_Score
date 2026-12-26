@@ -418,6 +418,15 @@
   .pp6-paper .pp6-sec { margin-top:6px; }
   .pp6-paper .pp6-sec h2 { margin-bottom:3px; }
   .pp6-paper .pp6-printed { margin-top:6px; }
+  #islamic-gpa-panel h3 { margin:0 0 8px; font-size:17px; }
+  #islamic-gpa-panel :is(.gpa-subject-name, .gpa-subject-reason, .pp6-msg, .warn-note) { overflow-wrap:anywhere; }
+  #islamic-gpa-panel .pp6-actions { margin-top:12px; }
+  #islamic-gpa-panel .ghost:focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  #islamic-gpa-panel .pp6-half-btn[aria-pressed="true"]:focus-visible { outline-color:var(--white); }
+  .pp6-islamic .pp6-head { grid-template-columns:80px minmax(0,1fr) 80px; }
+  .pp6-islamic .pp6-code { white-space:nowrap; }
+  .pp6-paper.pp6-islamic .pp6-table :is(th,td) { padding-block:3px; }
+  .pp6-islamic :is(.pp6-info, .pp6-note, .pp6-table td:nth-child(3)) { overflow-wrap:anywhere; }
   @media print {
     @page { size:A4 portrait; margin:12mm; }
     /* พิมพ์ ปพ.6: ซ่อนทุกอย่างใน main เหลือใบเดียว (ความเจาะจงสูงกว่ากฎใบตามงานด้านล่าง) */
@@ -927,6 +936,7 @@ let gpaStudents = [], gpaPlacementError = "", selectedGpaStudentId = "";
 let gpaResultsMap = null, gpaResultsKey = "", gpaResultsError = "";
 let gpaResultsPromise = null, gpaResultsPromiseKey = "", gpaOwnerNameById = new Map(), gpaRunSeq = 0, gpaVisibleStudents = [];
 let primaryDailyRows = [], gpaDailyRows = [];
+let islamicGpaState = null, islamicPrimaryHalf = "กลางปี";
 // แท็บ "รายละเอียดการเข้าเรียน"
 let attendancePlacements = [], attendancePlacementError = "";
 let attendanceSubject = null, attendanceMembers = [], attendanceRoster = [], attendanceSessions = [];
@@ -4246,6 +4256,11 @@ async function loadGpaPlacements() {
 
 // เปลี่ยนปี/ชั้น/เทอม = ผลที่แคชไว้ใช้ไม่ได้แล้ว ต้องคำนวณใหม่
 function invalidateGpaResults() {
+  invalidateGeneralGpaResults();
+  islamicGpaState = null;
+}
+
+function invalidateGeneralGpaResults() {
   ++gpaRunSeq;
   gpaResultsMap = null; gpaResultsKey = ""; gpaResultsError = "";
   gpaResultsPromise = null; gpaResultsPromiseKey = "";
@@ -4393,18 +4408,24 @@ function renderGpaStudentButtons() {
   if (focusedId) [...elGpaStudentList.querySelectorAll(".student-button")].find(button => button.dataset.studentId === focusedId)?.focus({ preventScroll:true });
 }
 
-async function loadGpaOwnerNames(map, key) {
+async function fetchGpaOwnerNames(map) {
   const ids = [...new Set([...map.values()]
     .flatMap(entry => (entry.subjects || []).flatMap(item =>
       [item.subject?.owner_id, ...(item.memberResults || []).map(member => member.subject?.owner_id)]))
     .filter(Boolean))];
-  if (!ids.length) return;
+  if (!ids.length) return null;
   try {
     const profiles = await sb.from("profiles").select("id,name").in("id", ids);
-    if (gpaResultsKey !== key || profiles.error) return;
-    gpaOwnerNameById = new Map((profiles.data || []).filter(row => row.name).map(row => [row.id, row.name]));
-    if (selectedGpaStudentId) renderGpaStudentDetail();
+    if (!profiles.error) return new Map((profiles.data || []).filter(row => row.name).map(row => [row.id, row.name]));
   } catch (error) { /* ชื่อครูเป็นข้อมูลเสริม — ถ้าอ่านไม่ได้ให้ตัดชื่อออก */ }
+  return null;
+}
+
+async function loadGpaOwnerNames(map, key) {
+  const names = await fetchGpaOwnerNames(map);
+  if (gpaResultsKey !== key || !names) return;
+  gpaOwnerNameById = names;
+  if (selectedGpaStudentId) renderGpaStudentDetail();
 }
 
 // คำนวณทั้งชั้นครั้งเดียว แคชตามปี|ชั้น|เทอม; โปรไฟล์ครูอ่านเพิ่มจุดเดียวและไม่ขวางผลเกรด
@@ -4431,9 +4452,9 @@ async function ensureGpaResults() {
   await request;
 }
 
-function gpaSubjectDisplay(item) {
+function gpaSubjectDisplay(item, ownerNames = gpaOwnerNameById) {
   const result = item.result, scoring = item.scoring;
-  const teacher = gpaOwnerNameById.get(item.subject?.owner_id);
+  const teacher = ownerNames.get(item.subject?.owner_id);
   const follow = teacher ? " · ตาม " + teacher : "";
   if (item.external && result.type === "grade" && scoring && !scoring.complete) return { group:"incomplete", chip:"รอผล", tone:"wait",
     reason:item.external.merged ? "ผลปลายปียังไม่ครบ" : "ยังไม่มีผลกลางปีและปลายปีครบทั้งสองช่วง" };
@@ -4445,7 +4466,7 @@ function gpaSubjectDisplay(item) {
   }
   if (result.type === "ร.") {
     const reason = result.rMembers?.length ? result.rMembers.map(member => {
-      const memberTeacher = gpaOwnerNameById.get(member.subject?.owner_id);
+      const memberTeacher = ownerNames.get(member.subject?.owner_id);
       return member.subject.name + ": " + (member.reason || "ยังไม่ระบุเหตุผล") +
         (memberTeacher ? " · ตาม " + memberTeacher : "");
     }).join(" / ") : (result.reason || "ยังไม่ระบุเหตุผล") + follow;
@@ -4468,7 +4489,36 @@ function gpaSubjectDisplay(item) {
       (result.uncappedGrade > 1 ? " (คะแนนจริงได้เกรด " + result.uncappedGrade + ")" : "") : "" };
 }
 
+function gpaVerdictHtml({ gpa, pending, pendingReason, provisionalGpa, countedSubjects, total }, counts, primary, label, separate = false) {
+  const failCount = counts.ms + counts.remark + counts.zero;
+  const separation = separate ? "<div class='gpa-verdict-note'>แยกจากสามัญ ไม่นำมารวมกัน</div>" : "";
+  return pending
+    ? "<div class='gpa-verdict pending'><div class='gpa-verdict-label'>" + label + "</div><div class='gpa-verdict-main'>ยังสรุปไม่ได้</div><div class='gpa-verdict-note'>" + escapeHtml(pendingReason || gpaPendingText(counts, primary)) + "</div>" +
+      (provisionalGpa !== null ? "<div class='gpa-verdict-note provisional'>เกรดเฉลี่ยชั่วคราวจาก " + countedSubjects + " วิชาที่มีผล: " + provisionalGpa.toFixed(2) + " — ไม่ใช่ผลจริง</div>" : "") + separation + "</div>"
+    : "<div class='gpa-verdict done'><div class='gpa-verdict-label'>" + label + "</div><div class='gpa-verdict-main'>" + gpa.toFixed(2) + "</div>" +
+      (failCount ? "<div class='gpa-verdict-note'>" + (primary ? "ไม่ผ่าน " : "ติด 0/ร./มส. ") + failCount + " จาก " + total + " วิชา</div>" : "") + separation + "</div>";
+}
+
+function gpaSubjectRowsHtml(subjects, ownerNames) {
+  const groups = [{ key:"blocked", title:"ติด — ต้องแก้ก่อนสรุป" }, { key:"incomplete", title:"ยังกรอกไม่ครบ" }, { key:"graded", title:"มีเกรดแล้ว" }];
+  const rows = subjects.map(item => ({ item, display:gpaSubjectDisplay(item, ownerNames) }));
+  return groups.map(group => {
+    const members = rows.filter(row => row.display.group === group.key);
+    if (!members.length) return "";
+    return "<div class='kind-group'><div class='section-title'>" + group.title + " (" + members.length + ")</div>" +
+      members.map(({ item, display }) => "<div class='gpa-subject-row'><span class='gpa-subject-name'>" + escapeHtml(item.subject.name) +
+        (item.external ? " <small class='external-result-label'>" + (item.external.merged ? "รวมผลโอนครึ่งปีแรก" : "ผลจากระบบ (" + escapeHtml(item.external.source) + ")") + "</small>" : "") +
+        "</span><span class='gpa-chip " + display.tone + "'>" + escapeHtml(display.chip) + "</span>" +
+        (display.reason ? "<div class='gpa-subject-reason'>" + escapeHtml(display.reason) + "</div>" : "") + "</div>").join("") + "</div>";
+  }).join("");
+}
+
 function renderGpaStudentDetail() {
+  renderGeneralGpaStudentDetail();
+  renderIslamicGpaSection();
+}
+
+function renderGeneralGpaStudentDetail() {
   const student = gpaVisibleStudents.find(row => row.id === selectedGpaStudentId);
   if (!student) { elGpaResult.innerHTML = "<div class='card hint'>เลือกนักเรียนเพื่อดูผลการเรียน</div>"; return; }
   if (!gpaResultsMap && !gpaResultsError) { elGpaResult.innerHTML = "<div class='card hint' role='status'>กำลังคำนวณผลการเรียน…</div>"; return; }
@@ -4493,26 +4543,13 @@ function renderGpaStudentDetail() {
       "</div></div><div class='hint'>" + hint + "</div></div>";
     return;
   }
-  const { gpa, pending, pendingReason, provisionalGpa, countedSubjects, total } = computeGpa(subjList);
+  const summary = computeGpa(subjList);
+  const { total } = summary;
   const counts = gpaStatusCounts(subjList), failCount = counts.ms + counts.remark + counts.zero;
-  const verdict = pending
-    ? "<div class='gpa-verdict pending'><div class='gpa-verdict-label'>เกรดเฉลี่ย" + scopeText + "</div><div class='gpa-verdict-main'>ยังสรุปไม่ได้</div><div class='gpa-verdict-note'>" + escapeHtml(pendingReason || gpaPendingText(counts, isPrimaryGrade(grade))) + "</div>" +
-      (provisionalGpa !== null ? "<div class='gpa-verdict-note provisional'>เกรดเฉลี่ยชั่วคราวจาก " + countedSubjects + " วิชาที่มีผล: " + provisionalGpa.toFixed(2) + " — ไม่ใช่ผลจริง</div>" : "") + "</div>"
-    : "<div class='gpa-verdict done'><div class='gpa-verdict-label'>เกรดเฉลี่ย" + scopeText + "</div><div class='gpa-verdict-main'>" + gpa.toFixed(2) + "</div>" +
-      (failCount ? "<div class='gpa-verdict-note'>" + (isPrimaryGrade(grade) ? "ไม่ผ่าน " : "ติด 0/ร./มส. ") + failCount + " จาก " + total + " วิชา</div>" : "") + "</div>";
+  const verdict = gpaVerdictHtml(summary, counts, isPrimaryGrade(grade), "เกรดเฉลี่ย" + scopeText);
   const kpis = "<div class='kpis'><div class='kpi bad'><b>" + failCount + "</b><span>" + (isPrimaryGrade(grade) ? "ไม่ผ่าน/ร./มส." : "ติด ร./มส./0") +
     "</span></div><div class='kpi wait'><b>" + counts.incomplete + "</b><span>ยังไม่ครบ</span></div><div class='kpi good'><b>" + counts.graded + "</b><span>มีเกรดแล้ว</span></div></div>";
-  const groups = [{ key:"blocked", title:"ติด — ต้องแก้ก่อนสรุป" }, { key:"incomplete", title:"ยังกรอกไม่ครบ" }, { key:"graded", title:"มีเกรดแล้ว" }];
-  const rows = subjList.map(item => ({ item, display:gpaSubjectDisplay(item) }));
-  const subjectHtml = groups.map(group => {
-    const members = rows.filter(row => row.display.group === group.key);
-    if (!members.length) return "";
-    return "<div class='kind-group'><div class='section-title'>" + group.title + " (" + members.length + ")</div>" +
-      members.map(({ item, display }) => "<div class='gpa-subject-row'><span class='gpa-subject-name'>" + escapeHtml(item.subject.name) +
-        (item.external ? " <small class='external-result-label'>" + (item.external.merged ? "รวมผลโอนครึ่งปีแรก" : "ผลจากระบบ (" + escapeHtml(item.external.source) + ")") + "</small>" : "") +
-        "</span><span class='gpa-chip " + display.tone + "'>" + escapeHtml(display.chip) + "</span>" +
-        (display.reason ? "<div class='gpa-subject-reason'>" + escapeHtml(display.reason) + "</div>" : "") + "</div>").join("") + "</div>";
-  }).join("");
+  const subjectHtml = gpaSubjectRowsHtml(subjList, gpaOwnerNameById);
   elGpaResult.innerHTML = "<div class='card'><div class='gpa-head'><h2>" + escapeHtml(student.name) + "</h2><div class='meta'>รหัส " +
     escapeHtml(student.student_no) + " · " + escapeHtml(grade) + "/" + escapeHtml(student.classroom || "") + " · " + total + " วิชา · " + scopeText + "</div></div>" +
     verdict + kpis + (isPrimaryGrade(grade) ? primaryAttendanceHtml(student.id, gpaDailyRows) : "") +
@@ -4522,6 +4559,112 @@ function renderGpaStudentDetail() {
     "<div id='pp6-panel' class='pp6-panel'></div></div>";
   // ใบ ปพ.6 + ความเห็นครูประจำชั้น (มัธยมรายภาค · ประถมกลางปี/ปลายปี) · ส่วนเขียนข้อมูลอยู่ท้ายไฟล์
   renderPp6Panel(student);
+}
+
+// วางวิชาแรกของแต่ละสาระก่อน แล้วตามด้วยวิชารหัสซ้ำสาระและรหัสนอกกลุ่ม
+function sortIslamicSubjects(items) {
+  const prefixes = [["อก"], ["อห"], ["ออ"], ["อฟ"], ["อต"], ["อค"], ["อร", "ภร"], ["อม", "ภม"]];
+  const groups = prefixes.map(() => []);
+  const unknown = [];
+  const code = item => String(item.subject.code || "");
+  for (const item of [...items].sort((a, b) => code(a).localeCompare(code(b), "th", { numeric:true }))) {
+    const index = prefixes.findIndex(group => group.includes(code(item).slice(0, 2)));
+    (groups[index] || unknown).push(item);
+  }
+  return groups.filter(group => group.length).map(group => group[0])
+    .concat(groups.flatMap(group => group.slice(1)), unknown);
+}
+
+function islamicGpaScope() {
+  const year = elGpaYear.value, grade = elGpaGrade.value;
+  const term = grade.startsWith("ม.") ? elGpaTerm.value : "";
+  return { year, grade, term, key:year + "|" + grade + "|" + term };
+}
+
+function ensureIslamicGpaResults() {
+  const { year, grade, term, key } = islamicGpaScope();
+  if (islamicGpaState?.key === key) return islamicGpaState.promise;
+  if (!allSubjects.some(subject => String(subject.year) === year && subject.grade_level === grade &&
+    (!term || subject.term === term) && isIslamicSubject(subject, islamicIds))) return;
+
+  const state = { key, results:null, error:"", owners:new Map(), promise:null };
+  islamicGpaState = state;
+  state.promise = Promise.resolve().then(async () => {
+    try {
+      state.results = await computeStudentSubjectResults({ grade, year, term:term || undefined, curriculumScope:"อิสลามศึกษา" });
+    } catch (error) {
+      state.error = error?.message || String(error);
+    }
+    if (islamicGpaState !== state || islamicGpaScope().key !== key) return;
+    renderIslamicGpaSection();
+    if (!state.results) return;
+    const names = await fetchGpaOwnerNames(state.results);
+    if (!names?.size || islamicGpaState !== state || islamicGpaScope().key !== key) return;
+    state.owners = names;
+    // อัปเดตชื่อครูเฉพาะแถวอิสลาม โดยคงช่องความเห็นและปุ่มพิมพ์ที่มีโฟกัสไว้
+    const rows = elGpaResult.querySelector("#islamic-gpa-panel .islamic-subjects");
+    const subjects = state.results.get(selectedGpaStudentId)?.subjects;
+    if (rows && subjects) rows.innerHTML = gpaSubjectRowsHtml(sortIslamicSubjects(subjects), names);
+  });
+  return state.promise;
+}
+
+function renderIslamicGpaSection() {
+  const { grade, term, key } = islamicGpaScope(), state = islamicGpaState;
+  const card = elGpaResult.querySelector(".gpa-head")?.parentElement;
+  if (!card || !selectedGpaStudentId || state?.key !== key) return;
+  let panel = card.querySelector("#islamic-gpa-panel");
+  const subjects = state.results?.get(selectedGpaStudentId)?.subjects || [];
+  if (state.results && !subjects.length) {
+    panel?.remove();
+    return;
+  }
+  if (!panel) {
+    panel = document.createElement("section");
+    panel.id = "islamic-gpa-panel";
+    panel.className = "pp6-panel";
+    panel.innerHTML = "<h3 id='islamic-gpa-heading' tabindex='-1'>อิสลามศึกษา</h3><div class='islamic-gpa-content'></div>";
+    panel.setAttribute("aria-labelledby", "islamic-gpa-heading");
+    card.appendChild(panel);
+  }
+  const content = panel.querySelector(".islamic-gpa-content");
+  if (state.error) {
+    content.innerHTML = "<div class='hint pp6-msg' role='alert'>คำนวณผลอิสลามศึกษาไม่สำเร็จ: " + escapeHtml(state.error) + "</div>" +
+      "<div class='pp6-actions no-print'><button type='button' class='ghost'>ลองใหม่</button></div>";
+    content.querySelector("button").addEventListener("click", () => {
+      islamicGpaState = null;
+      void ensureIslamicGpaResults();
+      renderIslamicGpaSection();
+      panel.querySelector("h3").focus({ preventScroll:true });
+    });
+    return;
+  }
+  if (!state.results) {
+    content.innerHTML = "<div class='hint' role='status'>กำลังคำนวณผลอิสลามศึกษา…</div>";
+    return;
+  }
+  const primary = isPrimaryGrade(grade);
+  const label = "เกรดเฉลี่ยอิสลามศึกษา " + (primary ? "ทั้งปี" : "ภาคเรียน " + escapeHtml(term));
+  const verdict = gpaVerdictHtml(computeGpa(subjects), gpaStatusCounts(subjects), primary, label, true);
+  const noPeriods = [...new Set(subjects.flatMap(item => item.noPeriodSubjects || []))];
+  const note = noPeriods.length ? "<div class='warn-note'>ยังไม่ได้กรอกจำนวนคาบของ: " + escapeHtml(noPeriods.join(", ")) +
+    (primary ? " — เกรดเฉลี่ยยังสรุปไม่ได้</div>" : " — ผลเวลาเรียน/มส. ยังไม่ครบ</div>") : "";
+  const halfButtons = primary ? "<div class='pp6-half' role='group' aria-label='ช่วงที่ออกใบอิสลามศึกษา'>" +
+    ["กลางปี", "ปลายปี"].map(half => "<button type='button' class='pp6-half-btn' data-half='" + half + "' aria-pressed='" +
+      (half === islamicPrimaryHalf) + "'>" + half + "</button>").join("") + "</div>" : "";
+  const printLabel = "พิมพ์ใบอิสลามศึกษา";
+  content.innerHTML = verdict + "<div class='islamic-subjects'>" + gpaSubjectRowsHtml(sortIslamicSubjects(subjects), state.owners) + "</div>" + note +
+    "<div class='pp6-actions no-print'>" + halfButtons + "<button type='button' class='ghost islamic-print-btn'>" + printLabel +
+    (primary ? " " + islamicPrimaryHalf : "") + "</button><span class='hint pp6-print-status' role='status'></span></div>";
+  const print = content.querySelector(".islamic-print-btn");
+  const student = gpaVisibleStudents.find(row => row.id === selectedGpaStudentId);
+  print.addEventListener("click", () => printIslamicReport(student, subjects, print));
+  const halfControls = content.querySelectorAll(".pp6-half-btn");
+  halfControls.forEach(button => button.addEventListener("click", () => {
+    islamicPrimaryHalf = button.dataset.half;
+    halfControls.forEach(control => control.setAttribute("aria-pressed", String(control === button)));
+    print.textContent = printLabel + " " + islamicPrimaryHalf;
+  }));
 }
 
 elGpaSearch.addEventListener("input", renderGpaStudentButtons);
@@ -4535,6 +4678,7 @@ elGpaStudentList.addEventListener("click", event => {
     if (active) row.setAttribute("aria-current", "true");
     else row.removeAttribute("aria-current");
   });
+  void ensureIslamicGpaResults();
   renderGpaStudentDetail();
   if (window.matchMedia("(max-width:820px)").matches)
     elGpaResult.scrollIntoView({ behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block:"start" });
@@ -4548,7 +4692,7 @@ elGpaYear.addEventListener("change", async () => {
 });
 elGpaGrade.addEventListener("change", refreshGpaStudentFilters);
 elGpaTerm.addEventListener("change", () => { invalidateGpaResults(); renderGpaStudentList(); });
-elGpaRoom.addEventListener("change", () => { if (gpaResultsError) invalidateGpaResults(); renderGpaStudentList(); });
+elGpaRoom.addEventListener("change", () => { if (gpaResultsError) invalidateGeneralGpaResults(); renderGpaStudentList(); });
 
 // ---------- สร้างตัวเลือกชั้นจาก highest_grade (ชั้นสูงสุดที่โรงเรียนเปิดสอน) ----------
 // เก็บใน app_settings ตั้งค่าที่หน้า "ขึ้นปีใหม่" — โชว์เฉพาะชั้นที่มีจริง ไม่ต้อง hardcode ป.1–ม.6
@@ -4615,11 +4759,11 @@ function pp6ZeroNotes(subjects) {
 }
 
 // หัวใบ + ข้อมูลนักเรียน (ใช้ร่วมมัธยม/ประถม)
-function pp6HeadHtml(d, subtitle) {
+function pp6HeadHtml(d, subtitle, title = "แบบรายงานผลการพัฒนาคุณภาพผู้เรียนรายบุคคล", code = "ปพ.6") {
   return "<header class='pp6-head'><img src='../logo.png' alt='ตราโรงเรียน'><div>" +
       (d.schoolName ? "<div class='pp6-school'>" + escapeHtml(d.schoolName) + "</div>" : "") +
-      "<div class='pp6-title'>แบบรายงานผลการพัฒนาคุณภาพผู้เรียนรายบุคคล</div>" +
-      "<div>" + subtitle + "</div></div><div class='pp6-code'>ปพ.6</div></header>" +
+      "<div class='pp6-title'>" + title + "</div>" +
+      "<div>" + subtitle + "</div></div><div class='pp6-code'>" + code + "</div></header>" +
     "<div class='pp6-info'><div><b>ชื่อ–สกุล</b> " + escapeHtml(d.student.name) + "</div><div><b>เลขประจำตัว</b> " + escapeHtml(d.student.no) + "</div>" +
       "<div><b>ชั้น</b> " + escapeHtml(d.student.room) + "</div><div><b>ครูประจำชั้น</b> " + (d.homeroomNames || []).map(escapeHtml).join(", ") + "</div></div>";
 }
@@ -4667,65 +4811,61 @@ function pp6TailHtml(d, commentTitle, parentTitle) {
       (d.traitError ? "<tr><td colspan='2'>" + escapeHtml(d.traitError) + "</td></tr>" : "") + d.traits.map(t => "<tr><td>" + escapeHtml(t.name) + "</td><td class='c'>" + (t.level === null ? "—" : escapeHtml(["ไม่ผ่าน", "ผ่าน", "ดี", "ดีเยี่ยม"][t.level] || "—")) + "</td></tr>").join("") + "</tbody></table></section>" : "";
   const comment = String(d.comment || "").trim();
   const parentComment = String(d.parentComment || "").trim();
-  const signature = (name, role) => "<div><div class='pp6-sign-line'>ลงชื่อ <span class='pp6-sign-dots'></span></div>" +
-    "<div class='pp6-sign-name'>(" + escapeHtml(name || "........................................") + ")</div><div>" + role + "</div></div>";
   return (compSection && traits ? "<div class='pp6-outcomes'>" : "") + compSection + traits + (compSection && traits ? "</div>" : "") +
     "<section class='pp6-sec'><h2>" + sectionNo++ + ". กิจกรรมพัฒนาผู้เรียน</h2><table class='pp6-table'><thead><tr><th>ที่</th><th>กิจกรรม</th><th>ผลการประเมิน</th></tr></thead><tbody>" + acts + "</tbody></table></section>" +
     "<section class='pp6-sec'><h2>" + sectionNo++ + ". " + commentTitle + "</h2>" +
       (comment ? "<p class='pp6-comment'>" + escapeHtml(comment) + "</p>" : "<div class='pp6-line'></div><div class='pp6-line'></div>") + "</section>" +
     "<section class='pp6-sec'><h2>" + sectionNo + ". " + parentTitle + "</h2>" +
       (parentComment ? "<p class='pp6-comment'>" + escapeHtml(parentComment) + "</p>" : "<div class='pp6-line'></div><div class='pp6-line'></div><div class='pp6-line'></div>") + "</section>" +
-    "<div class='pp6-sign'>" + signature(d.signHomeroom, "ครูประจำชั้น") +
+    pp6SignaturesHtml(d);
+}
+
+function pp6SignaturesHtml(d) {
+  const signature = (name, role) => "<div><div class='pp6-sign-line'>ลงชื่อ <span class='pp6-sign-dots'></span></div>" +
+    "<div class='pp6-sign-name'>(" + escapeHtml(name || "........................................") + ")</div><div>" + role + "</div></div>";
+  return "<div class='pp6-sign'>" + signature(d.signHomeroom, "ครูประจำชั้น") +
       signature(d.director, "ผู้อำนวยการโรงเรียน") + signature(null, "ผู้ปกครอง") + "</div>" +
     "<div class='pp6-printed'>พิมพ์จากระบบ CRS MIS" + (d.printedDate ? " · " + escapeHtml(d.printedDate) : "") + "</div>";
 }
 
-// เรียงวิชาใน ปพ.6 ทั้งสองระดับ: พื้นฐาน → สุขศึกษา/พลศึกษา → บูรณาการ
-// ฟังก์ชันบริสุทธิ์ — รับข้อมูลที่เตรียมแล้ว คืน HTML ใบ ปพ.6 มัธยม (ทดสอบได้โดยไม่ต่อฐาน)
-function buildPp6Html(d) {
-  const subjects = sortReportSubjects(d.subjects || []);
+function pp6SecondaryGradesHtml(subjects, gpa, islamic = false) {
   const totalCredits = subjects.reduce((sum, item) => sum + (Number(item.creditInfo?.credits) || 0), 0);
   const rows = subjects.map((item, index) => {
     const cells = pp6SubjectCells(item), att = item.attendance || { base:0, missed:0 };
     const credits = Number(item.creditInfo?.credits) > 0 ? Number(item.creditInfo.credits).toFixed(1) : "—";
     const time = att.base > 0 ? pp6Number(att.base - att.missed) + " / " + pp6Number(att.base) : "—";
     const main = "<tr><td class='c'>" + (index + 1) + "</td><td>" + escapeHtml(item.subject.code || "") + "</td><td>" + escapeHtml(item.subject.name || "") +
-      "</td><td class='c'>" + escapeHtml(item.subject.subject_type || "") + "</td><td class='c'>" + credits + "</td><td class='c'>" + time +
+      "</td>" + (islamic ? "" : "<td class='c'>" + escapeHtml(item.subject.subject_type || "") + "</td>") + "<td class='c'>" + credits + "</td><td class='c'>" + time +
       "</td><td class='r'>" + cells.score + "</td><td class='c" + (cells.pending ? " pend" : "") + "'>" + escapeHtml(cells.level) + "</td></tr>";
     const members = item.subject.subject_type === "บูรณาการ" ? (item.memberResults || []).map(member => {
       const sub = pp6SubjectCells(member);
       return "<tr class='pp6-member'><td></td><td>" + escapeHtml(member.subject.code || "") + "</td><td>· " + escapeHtml(member.subject.name || "") +
-        "</td><td></td><td></td><td></td><td class='r'>" + sub.score + "</td><td class='c" + (sub.pending ? " pend" : "") + "'>" + escapeHtml(sub.level) + "</td></tr>";
+        "</td>" + (islamic ? "" : "<td></td>") + "<td></td><td></td><td class='r'>" + sub.score + "</td><td class='c" + (sub.pending ? " pend" : "") + "'>" + escapeHtml(sub.level) + "</td></tr>";
     }).join("") : "";
     return main + members;
   }).join("");
   const pendingNames = subjects.filter(item => pp6SubjectCells(item).pending).map(item => item.subject.name || "");
   const missingCredits = [...new Set(subjects.flatMap(item => item.creditInfo?.missing || []))];
-  const gpaText = d.gpa === null || d.gpa === undefined ? "รอผล" : Number(d.gpa).toFixed(2);
-  return "<article class='pp6-paper'>" +
-    pp6HeadHtml(d, "ภาคเรียนที่ " + escapeHtml(d.term) + " ปีการศึกษา " + escapeHtml(d.year)) +
-    "<section class='pp6-sec'><h2>1. ผลการเรียนรายวิชา</h2><table class='pp6-table'>" +
-      "<thead><tr><th>ที่</th><th>รหัสวิชา</th><th>รายวิชา</th><th>ประเภท</th><th>หน่วยกิต</th><th>เวลาเรียน (คาบ)</th><th>คะแนน (ร้อยละ)</th><th>ระดับผล</th></tr></thead>" +
-      "<tbody>" + rows + "</tbody><tfoot><tr><td colspan='4' class='r'>รวมหน่วยกิต</td><td class='c'>" + totalCredits.toFixed(1) +
-      "</td><td colspan='2' class='r'>ผลการเรียนเฉลี่ย (GPA)</td><td class='c" + (gpaText === "รอผล" ? " pend" : "") + "'>" + gpaText + "</td></tr></tfoot></table>" +
+  const gpaText = gpa == null ? "รอผล" : Number(gpa).toFixed(2);
+  return "<table class='pp6-table'>" +
+      "<thead><tr><th>ที่</th><th>รหัสวิชา</th><th>รายวิชา</th>" + (islamic ? "" : "<th>ประเภท</th>") + "<th>หน่วยกิต</th><th>เวลาเรียน (คาบ)</th><th>คะแนน (ร้อยละ)</th><th>ระดับผล</th></tr></thead>" +
+      "<tbody>" + rows + "</tbody><tfoot><tr><td colspan='" + (islamic ? 3 : 4) + "' class='r'>รวมหน่วยกิต</td><td class='c'>" + totalCredits.toFixed(1) +
+      "</td><td colspan='2' class='r'>" + (islamic ? "ผลการเรียนเฉลี่ยอิสลามศึกษา" : "ผลการเรียนเฉลี่ย (GPA)") + "</td><td class='c" + (gpaText === "รอผล" ? " pend" : "") + "'>" + gpaText + "</td></tr></tfoot></table>" +
       (gpaText === "รอผล" && (pendingNames.length || missingCredits.length) ? "<div class='pp6-note'>" +
         (pendingNames.length ? "รอผล = ยังไม่มีระดับผลครบทุกวิชา · ค้าง: " + pendingNames.map(escapeHtml).join(", ") : "") +
         (pendingNames.length && missingCredits.length ? " · " : "") +
         (missingCredits.length ? "ยังไม่ตั้งหน่วยกิต: " + missingCredits.map(escapeHtml).join(" · ") : "") + "</div>" : "") + pp6ZeroNotes(subjects) +
-      "<div class='pp6-note'>ระดับผล: 4 = 80–100 · 3.5 = 75–79 · 3 = 70–74 · 2.5 = 65–69 · 2 = 60–64 · 1.5 = 55–59 · 1 = 50–54 · 0 = 0–49 · ร. = รอการตัดสิน · มส. = ไม่มีสิทธิ์สอบ (เวลาเรียนไม่ถึงร้อยละ 80)</div></section>" +
-    pp6TailHtml(d, "ความเห็นของครูประจำชั้น", "ความเห็นของผู้ปกครอง") + "</article>";
+      (islamic ? islamicReportNoteHtml() : "") +
+      "<div class='pp6-note'>ระดับผล: 4 = 80–100 · 3.5 = 75–79 · 3 = 70–74 · 2.5 = 65–69 · 2 = 60–64 · 1.5 = 55–59 · 1 = 50–54 · 0 = 0–49 · ร. = รอการตัดสิน · มส. = ไม่มีสิทธิ์สอบ (เวลาเรียนไม่ถึงร้อยละ 80)</div>";
 }
 
-// ใบ ปพ.6 ประถม (มติผู้ใช้ 2026-10-20 · brief docs/brief-pp6-primary.md): ออกกลางปี/ปลายปี ใบเดียวกัน ·
-// แสดงคะแนนที่ระบบมีตามจริง (ไม่ “รอผล”) ช่วงที่ยังไม่ครบติด * · เฉลี่ยเป็นร้อยละ · ไม่มีหน่วยกิต/GPA/เวลาเรียน
-function buildPp6PrimaryHtml(d) {
-  const isEnd = d.half === "ปลายปี";
-  const subjects = d.subjects || [];
-  const { rows, average, allOk, missingPeriods } = primaryReportRows(subjects, { half:d.half });
+function pp6PrimaryGradesHtml(subjects, half, islamic = false) {
+  const isEnd = half === "ปลายปี";
+  const { rows, average, allOk, missingPeriods } = primaryReportRows(subjects, { half });
   const star = ok => ok ? "" : "<sup>*</sup>";
   const num = ({ score, ok }, now) => "<td class='r" + (now ? " now" : "") + "'>" + (score === null ? "—" : Number(score).toFixed(2)) + star(ok) + "</td>";
   const blank = "<td class='c'>—</td>";
-  const rowHtml = rows.map(({ subject, hours, missingMemberPeriods, mid, end, year, result, members }, index) => {
+  const rowHtml = (islamic ? sortIslamicSubjects(rows) : rows).map(({ subject, hours, missingMemberPeriods, mid, end, year, result, members }, index) => {
     const main = "<tr><td class='c'>" + (index + 1) + "</td><td>" + escapeHtml(subject.code || "") + "</td><td>" + escapeHtml(subject.name || "") +
       "</td><td class='c'>" + (hours > 0 ? pp6Number(hours) : "—") + "</td>" +
       (missingMemberPeriods ? "<td class='r" + (isEnd ? "" : " now") + "'>—</td>" : num(mid, !isEnd)) +
@@ -4740,17 +4880,48 @@ function buildPp6PrimaryHtml(d) {
     return main + memberHtml;
   }).join("");
   const now = side => side === isEnd ? " class='now'" : "";
-  return "<article class='pp6-paper'>" +
-    pp6HeadHtml(d, "รายงาน" + (isEnd ? "ปลายปี" : "กลางปี") + " ปีการศึกษา " + escapeHtml(d.year)) +
-    "<section class='pp6-sec'><h2>1. ผลการเรียนรายวิชา</h2><table class='pp6-table'>" +
+  return "<table class='pp6-table'>" +
       "<thead><tr><th>ที่</th><th>รหัสวิชา</th><th>รายวิชา</th><th>ชม./ปี</th><th" + now(false) + ">กลางปี</th><th" + now(true) + ">ปลายปี</th><th" + now(true) + ">ทั้งปี</th><th" + now(true) + ">ระดับผล</th></tr></thead>" +
-      "<tbody>" + rowHtml + "</tbody><tfoot><tr><td colspan='" + (isEnd ? 6 : 4) + "' class='r'>คะแนนเฉลี่ย" + (isEnd ? "ทั้งปี" : "กลางปี") + " (ร้อยละ)</td>" +
+      "<tbody>" + rowHtml + "</tbody><tfoot><tr><td colspan='" + (isEnd ? 6 : 4) + "' class='r'>คะแนนเฉลี่ย" +
+      (islamic ? "อิสลามศึกษา" : "") + (isEnd ? "ทั้งปี" : "กลางปี") + " (ร้อยละ)</td>" +
       "<td class='c' colspan='" + (isEnd ? 2 : 4) + "'>" + (average === null ? "—" : average.toFixed(2)) + star(allOk) + "</td></tr></tfoot></table>" +
       pp6ZeroNotes(sortReportSubjects(subjects)) +
       (missingPeriods.length ? "<div class='pp6-note'>ยังไม่ตั้งคาบเรียน: " + missingPeriods.map(escapeHtml).join(" · ") + " — คะแนนเฉลี่ยยังสรุปไม่ได้</div>" : "") +
+      (islamic ? islamicReportNoteHtml() : "") +
       "<div class='pp6-note'>" + (allOk ? "" : "<b>*</b> กรอกยังไม่ครบ ช่องว่างนับ 0 · ") +
-      "เฉลี่ยถ่วงด้วยชั่วโมงเรียน · ช่วงละเต็ม 100 · ทั้งปี = (กลางปี + ปลายปี) ÷ 2 · ระดับผล 4 = 80+ · 3.5 = 75+ · 3 = 70+ · 2.5 = 65+ · 2 = 60+ · 1.5 = 55+ · 1 = 50+ · 0 = ไม่ผ่าน</div></section>" +
+      "เฉลี่ยถ่วงด้วยชั่วโมงเรียน · ช่วงละเต็ม 100 · ทั้งปี = (กลางปี + ปลายปี) ÷ 2 · ระดับผล 4 = 80+ · 3.5 = 75+ · 3 = 70+ · 2.5 = 65+ · 2 = 60+ · 1.5 = 55+ · 1 = 50+ · 0 = ไม่ผ่าน</div>";
+}
+
+// ฟังก์ชันบริสุทธิ์ — รับข้อมูลที่เตรียมแล้ว คืน HTML ใบ ปพ.6 มัธยม
+function buildPp6Html(d) {
+  return "<article class='pp6-paper'>" +
+    pp6HeadHtml(d, "ภาคเรียนที่ " + escapeHtml(d.term) + " ปีการศึกษา " + escapeHtml(d.year)) +
+    "<section class='pp6-sec'><h2>1. ผลการเรียนรายวิชา</h2>" + pp6SecondaryGradesHtml(sortReportSubjects(d.subjects || []), d.gpa) + "</section>" +
+    pp6TailHtml(d, "ความเห็นของครูประจำชั้น", "ความเห็นของผู้ปกครอง") + "</article>";
+}
+
+// ใบ ปพ.6 ประถม (มติผู้ใช้ 2026-10-20 · brief docs/brief-pp6-primary.md): ออกกลางปี/ปลายปี ใบเดียวกัน ·
+// แสดงคะแนนที่ระบบมีตามจริง (ไม่ “รอผล”) ช่วงที่ยังไม่ครบติด * · เฉลี่ยเป็นร้อยละ · ไม่มีหน่วยกิต/GPA/เวลาเรียน
+function buildPp6PrimaryHtml(d) {
+  const isEnd = d.half === "ปลายปี";
+  return "<article class='pp6-paper'>" +
+    pp6HeadHtml(d, "รายงาน" + (isEnd ? "ปลายปี" : "กลางปี") + " ปีการศึกษา " + escapeHtml(d.year)) +
+    "<section class='pp6-sec'><h2>1. ผลการเรียนรายวิชา</h2>" + pp6PrimaryGradesHtml(d.subjects || [], d.half) + "</section>" +
     pp6TailHtml(d, "ความเห็นของครูประจำชั้น (" + (isEnd ? "ปลายปี" : "กลางปี") + ")", "ความเห็นของผู้ปกครอง (" + (isEnd ? "ปลายปี" : "กลางปี") + ")") + "</article>";
+}
+
+function islamicReportNoteHtml() {
+  return "<div class='pp6-note'>คิดจากรายวิชาอิสลามศึกษาเท่านั้น ไม่รวมกับรายวิชาสามัญใน ปพ.6</div>";
+}
+
+function buildIslamicReportHtml(d, primary) {
+  const subtitle = (primary ? "รายงาน" + d.half : "ภาคเรียนที่ " + escapeHtml(d.term)) + " ปีการศึกษา " + escapeHtml(d.year);
+  const grades = primary ? pp6PrimaryGradesHtml(d.subjects, d.half, true)
+    : pp6SecondaryGradesHtml(sortIslamicSubjects(d.subjects), computeGpa(d.subjects).gpa, true);
+  return "<article class='pp6-paper pp6-islamic'>" +
+    pp6HeadHtml(d, subtitle, "แบบรายงานผลการเรียนอิสลามศึกษารายบุคคล", "อิสลามศึกษา") +
+    "<section class='pp6-sec'><h2>ผลการเรียนรายวิชาอิสลามศึกษา</h2>" + grades + "</section>" +
+    pp6SignaturesHtml(d) + "</article>";
 }
 
 // ช่องเซ็น: คนพิมพ์เป็นครูประจำชั้นห้องนี้ ⟹ ชื่อคนพิมพ์ · ไม่ใช่ ⟹ ชื่อแรกจาก get_letter_signers
@@ -4962,6 +5133,43 @@ async function printPp6(student, button) {
     status.textContent = "";
     window.print();
   } catch (error) {
+    status.textContent = "เตรียมใบไม่สำเร็จ: " + (error?.message || String(error));
+  } finally {
+    pp6PrintInProgress = false;
+    button.disabled = false;
+  }
+}
+
+async function printIslamicReport(student, subjects, button) {
+  if (pp6PrintInProgress) return;
+  const { year, grade, term } = islamicGpaScope();
+  const primary = isPrimaryGrade(grade), half = islamicPrimaryHalf, classroom = student.classroom || "";
+  const status = button.parentElement.querySelector(".pp6-print-status");
+  const area = document.getElementById("pp6-print-area");
+  pp6PrintInProgress = true;
+  button.disabled = true;
+  status.textContent = "กำลังเตรียมใบอิสลามศึกษา…";
+  try {
+    const [homerooms, signers, school, me] = await Promise.all([
+      listHomeroomTeachers(year, grade, classroom).catch(() => []),
+      loadLetterSigners(year, grade, classroom).catch(() => ({})),
+      getSetting("receipt_school_name").catch(() => ""),
+      sb.from("staff").select("id").eq("user_id", session.user.id).maybeSingle()
+    ]);
+    area.innerHTML = buildIslamicReportHtml({
+      schoolName:String(school || "").trim(), year, term, half,
+      student:{ name:student.name, no:student.student_no, room:grade + "/" + classroom },
+      homeroomNames:homerooms.map(row => row.fullName), subjects,
+      signHomeroom:pp6PickHomeroomSigner(homerooms, me.data && me.data.id, signers.homeroomName),
+      director:signers.directorName || "", printedDate:thaiLetterDateText(toDateStr(bangkokNow()))
+    }, primary);
+    await pp6FitPrintPage(area);
+    document.body.classList.add("printing-pp6");
+    status.textContent = "";
+    window.print();
+  } catch (error) {
+    document.body.classList.remove("printing-pp6");
+    area.innerHTML = "";
     status.textContent = "เตรียมใบไม่สำเร็จ: " + (error?.message || String(error));
   } finally {
     pp6PrintInProgress = false;
