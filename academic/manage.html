@@ -79,6 +79,16 @@
   #f-curriculum:disabled { opacity: 0.5; cursor: not-allowed; }
   #curriculum-error { color: var(--danger); }
   #curriculum-error:empty { margin: 0; }
+  #f-course-type { min-inline-size:0; padding:0; border:0; }
+  #f-course-type legend { font-weight:600; margin-bottom:4px; }
+  #f-course-type :is(legend span, #course-type-error) { color:var(--danger); }
+  .course-type-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .course-type-options label { display:flex; align-items:center; justify-content:center; gap:8px; min-height:44px; margin:0; padding:4px 8px; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .course-type-options input { width:16px; height:16px; min-height:0; margin:0; flex:none; accent-color:var(--teal); }
+  .course-type-options label:has(:checked) { border-color:var(--teal); background:var(--teal-soft); color:var(--teal); font-weight:700; }
+  .course-type-options label:has(:focus-visible) { outline:2px solid var(--teal); outline-offset:2px; }
+  .course-type-options label:has(:disabled) { cursor:default; }
+  #course-type-error:empty { margin:0; }
   #kg-owner-error { color: var(--danger); }
   #kg-owner-error:empty { margin: 0; }
   #kg-owner-readonly { margin: 0; }
@@ -541,6 +551,15 @@
       <div id="curriculum-hint" class="hint">วิชาอิสลามศึกษาไม่นำไปคิดเกรดเฉลี่ยและใบ ปพ. ของสายสามัญ</div>
       <div id="curriculum-error" class="field-note" role="alert"></div>
     </div>
+    <fieldset id="f-course-type" class="field" hidden disabled aria-describedby="course-type-hint course-type-error">
+      <legend>กลุ่มรายวิชา <span aria-hidden="true">*</span></legend>
+      <div class="course-type-options">
+        <label><input type="radio" name="course-type" value="พื้นฐาน" required aria-describedby="course-type-hint course-type-error"> พื้นฐาน</label>
+        <label><input type="radio" name="course-type" value="เพิ่มเติม" required aria-describedby="course-type-hint course-type-error"> เพิ่มเติม</label>
+      </div>
+      <div id="course-type-hint" class="hint">ใช้จัดกลุ่มใน ปพ.6 ไม่มีผลกับการคิดคะแนน</div>
+      <div id="course-type-error" class="field-note" role="alert"></div>
+    </fieldset>
     <div class="row2">
       <div class="field">
         <label for="f-name">ชื่อวิชา</label>
@@ -715,6 +734,8 @@ const btnCopyStructure = document.getElementById("btn-copy-structure");
 // ฟิลด์ในฟอร์มวิชา
 const fType = document.getElementById("f-type");
 const fCurriculum = document.getElementById("f-curriculum");
+const fCourseType = document.getElementById("f-course-type");
+const courseTypeError = document.getElementById("course-type-error");
 const curriculumError = document.getElementById("curriculum-error");
 const retryCurricula = document.getElementById("retry-curricula");
 const curriculaRetryCard = document.getElementById("curricula-retry-card");
@@ -936,13 +957,14 @@ btnManageToggleExam.addEventListener("click", async () => {
 });
 
 // ช่องกรอกใน "ข้อมูลวิชา" — ปิด/เปิดพร้อมกันตามสิทธิ์หัวหน้าวิชาการ
-const SUBJECT_INFO_FIELDS = ["f-type","f-curriculum","f-name","f-code","f-level","f-grade","f-max","f-credits","f-year","f-term","f-owner","f-periods"];
+const SUBJECT_INFO_FIELDS = ["f-type","f-curriculum","f-course-type","f-name","f-code","f-level","f-grade","f-max","f-credits","f-year","f-term","f-owner","f-periods"];
 function setSubjectInfoDisabled(disabled) {
   for (const id of SUBJECT_INFO_FIELDS) {
     const el = document.getElementById(id);
     if (el) el.disabled = disabled;
   }
   fCurriculum.disabled = disabled || !subjectCurricula || savingSubject;
+  fCourseType.disabled = fCurriculum.disabled || fCourseType.hidden;
   btnSaveSubject.disabled = disabled || !subjectCurricula || savingSubject ||
     (!fCurriculum.value && (!currentSubject || !!currentSubject.curriculum_id));
 }
@@ -955,6 +977,20 @@ function defaultSubjectCurriculum() {
   return availableSubjectCurriculum(requestedNewCurriculum) || availableSubjectCurriculum(selectedCurriculumKey) ||
     subjectCurricula?.find(row => row.kind === "ฐานสมรรถนะ" && row.active !== false) ||
     subjectCurricula?.find(row => row.kind === "สพฐ." && row.active !== false);
+}
+
+function setCourseTypeError(message = "") {
+  courseTypeError.textContent = message;
+  for (const input of fCourseType.querySelectorAll("input")) {
+    if (message) input.setAttribute("aria-invalid", "true");
+    else input.removeAttribute("aria-invalid");
+  }
+}
+
+function updateCourseTypeVisibility() {
+  fCourseType.hidden = !subjectCurricula?.some(row => row.id === fCurriculum.value && row.kind === "สพฐ.");
+  fCourseType.disabled = fCourseType.hidden || fCurriculum.disabled;
+  setCourseTypeError();
 }
 
 function renderCurriculumField(subject) {
@@ -974,6 +1010,8 @@ function renderCurriculumField(subject) {
   }
   fCurriculum.value = selectedId || "";
   if (fCurriculum.selectedIndex === -1) fCurriculum.selectedIndex = 0;
+  for (const input of fCourseType.querySelectorAll("input")) input.checked = input.value === subject?.course_type;
+  updateCourseTypeVisibility();
 }
 
 async function loadSubjectCurricula() {
@@ -1007,7 +1045,11 @@ async function loadSubjectCurricula() {
   }
 }
 retryCurricula.addEventListener("click", loadSubjectCurricula);
-fCurriculum.addEventListener("change", () => setSubjectInfoDisabled(!canEditAcademicSettings));
+fCurriculum.addEventListener("change", () => {
+  updateCourseTypeVisibility();
+  setSubjectInfoDisabled(!canEditAcademicSettings);
+});
+fCourseType.addEventListener("change", () => setCourseTypeError());
 
 function setKgOwnerError(message, invalid = false) {
   kgOwnerError.textContent = message;
@@ -1995,6 +2037,13 @@ document.getElementById("btn-save-subject").addEventListener("click", async () =
     if (isNaN(periods) || periods <= 0) { showToast("จำนวนคาบต้องมากกว่า 0", false); fPeriods.focus(); return; }
   }
 
+  const courseType = fCourseType.querySelector("input:checked")?.value;
+  if (!fCourseType.hidden && !courseType) {
+    setCourseTypeError("กรุณาเลือกกลุ่มรายวิชาก่อนบันทึก");
+    fCourseType.querySelector("input").focus();
+    return;
+  }
+
   const payload = {
     subject_type: fType.value,
     name: name,
@@ -2008,6 +2057,8 @@ document.getElementById("btn-save-subject").addEventListener("click", async () =
   };
   payload.credits = credits;
   if (fCurriculum.value) payload.curriculum_id = fCurriculum.value;
+  if (!fCourseType.hidden) payload.course_type = courseType;
+  else if (subject?.course_type && (payload.curriculum_id ?? null) !== (subject.curriculum_id ?? null)) payload.course_type = null;
   // หัวหน้าวิชาการและ admin เลือกหรือเปลี่ยนเจ้าของวิชาได้
   if (canEditAcademicSettings) payload.owner_id = fOwner.value;
   else if (!currentSubject) payload.owner_id = myUserId;

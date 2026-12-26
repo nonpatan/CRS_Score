@@ -398,6 +398,7 @@
   .pp6-table sup { line-height:0; font-size:10px; } /* ดอกจันไม่ดันแถวให้สูงขึ้น */
   .pp6-outcomes { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:10px; align-items:start; break-inside:avoid; }
   .pp6-outcomes .pp6-table { font-size:12px; }
+  .pp6-outcomes > div > .pp6-sec:first-child { margin-top:8px; }
   .pp6-outcomes .pp6-table th { white-space:normal; }
   .pp6-outcomes .pp6-note { font-size:11px; }
   .pp6-outcomes .pp6-traits td:first-child { overflow-wrap:anywhere; }
@@ -418,6 +419,10 @@
   .pp6-paper .pp6-sec { margin-top:6px; }
   .pp6-paper .pp6-sec h2 { margin-bottom:3px; }
   .pp6-paper .pp6-printed { margin-top:6px; }
+  /* เว้นที่ให้หัวข้ออ่านคิดเขียนโดยคงขนาดตัวอักษรและจำนวนบรรทัดสำหรับเขียน */
+  .pp6-literacy .pp6-line { height:20px; }
+  .pp6-literacy .pp6-sign { margin-top:8px; }
+  .pp6-literacy .pp6-sign-line { margin-top:20px; }
   #islamic-gpa-panel h3 { margin:0 0 8px; font-size:17px; }
   #islamic-gpa-panel :is(.gpa-subject-name, .gpa-subject-reason, .pp6-msg, .warn-note) { overflow-wrap:anywhere; }
   #islamic-gpa-panel .pp6-actions { margin-top:12px; }
@@ -822,8 +827,10 @@ import {
   subjectTotalScore, subjectCurrentScore, PRIMARY_HALVES, renderPrimaryHalfBar,
   isAutoPresentStudent, isAutoAbsentStudent, checkDepartment, getProfile,
 } from "../supabase-client.js?v=20261226-4";
-import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=15";
+import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=16";
 import { traitLevel, activityRows, reportTerms, sortReportSubjects, primaryReportRows } from "../shared/report-card.js?v=20261121-2";
+
+import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_ITEM_NAME, LITERACY_TITLE } from "./trait-items.js?v=1";
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
 const session = await requireAuth();
@@ -3702,7 +3709,7 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
   const placedById = new Map(placements.map(row => [row.student_id, row]));
   const repairStudents = new Map();
   return {
-    rooms, placements,
+    rooms, placements, yearSubjects,
     compute:async room => {
       const { grade } = room;
       if (!gradeUsesComp(grade)) return [];
@@ -4769,22 +4776,27 @@ function pp6HeadHtml(d, subtitle, title = "แบบรายงานผลก�
 }
 
 // รายการข้อใช้ร่วมกันทุกใบในหน้านี้ เก็บเฉพาะเมื่ออ่านสำเร็จ ส่วนผลนักเรียนอ่านใหม่ต่อใบ
-let pp6TraitsCache = null;
+const pp6TraitsCache = new Map();
 
-async function pp6LoadTraits(studentId, year, grade, term, half) {
-  if (!grade?.startsWith("ป.") && !grade?.startsWith("ม.")) return [];
+async function pp6LoadTraits(studentId, year, grade, term, half, usesLiteracy = false) {
+  if (!grade?.startsWith("ป.") && !grade?.startsWith("ม.")) return { traits:[], literacy:null, literacyError:"" };
   const primary = grade.startsWith("ป.");
   const terms = reportTerms({ primary, half, term });
-  const [traits, results] = await Promise.all([
-    pp6TraitsCache !== null ? { data:pp6TraitsCache, error:null }
-      : sb.from("core_traits").select("id,name,seq").eq("active", true).order("seq"),
+  const [items, results] = await Promise.all([
+    pp6TraitsCache.get(year) ?? loadTraitItems(year).then(items => {
+      pp6TraitsCache.set(year, items);
+      return items;
+    }),
     fetchAllRows(() => sb.from("student_trait_results").select("id,trait_id,term,level")
       .eq("student_id", studentId).eq("year", year).in("term", terms))
   ]);
-  if (traits.error) throw traits.error;
-  pp6TraitsCache = traits.data || [];
   if (results.error) throw results.error;
-  return (traits.data || []).map(t => ({ name:t.name, level:traitLevel(results.data || [], t.id, { primary, half, term }) }));
+  const level = item => traitLevel(results.data || [], item.id, { primary, half, term });
+  return {
+    traits: items.traits.map(t => ({ name:t.name, level:level(t) })),
+    literacy: usesLiteracy && items.literacy ? { level:level(items.literacy) } : null,
+    literacyError: usesLiteracy && !items.literacy ? "ไม่พบรายการประเมินของปีนี้ กรุณาติดต่อฝ่ายวิชาการ" : ""
+  };
 }
 
 // หัวข้อ 2–5 (สมรรถนะ · กิจกรรม · ความเห็นครู/ผู้ปกครอง) + ลายเซ็น (ใช้ร่วมมัธยม/ประถม)
@@ -4801,18 +4813,33 @@ function pp6TailHtml(d, commentTitle, parentTitle) {
       (a.result === "รอผล" ? " pend" : "") + "'>" + escapeHtml(a.result) + "</td></tr>").join("")
     : "<tr class='blank'><td></td><td></td><td></td></tr><tr class='blank'><td></td><td></td><td></td></tr>";
   let sectionNo = 2;
+  const showLiteracy = d.usesLiteracy === true;
+  const literacySection = showLiteracy
+    ? "<section class='pp6-sec'><h2>" + sectionNo++ + ". " + LITERACY_TITLE + "</h2><table class='pp6-table'><thead><tr><th>รายการ</th><th>ระดับ</th></tr></thead><tbody>" +
+      (d.literacyError ? "<tr><td colspan='2'>" + escapeHtml(d.literacyError) + "</td></tr>" :
+        "<tr><td>" + LITERACY_ITEM_NAME + "</td><td class='c'>" + (["ไม่ผ่าน", "ผ่าน", "ดี", "ดีเยี่ยม"][d.literacy?.level] || "—") + "</td></tr>") +
+      "</tbody></table></section>"
+    : "";
   const compSection = showComp
     ? "<section class='pp6-sec'><h2>" + sectionNo++ + ". สมรรถนะหลัก</h2><table class='pp6-table'><thead><tr><th>ด้าน</th><th>คะแนน (เต็ม 100)</th><th>ระดับ</th></tr></thead><tbody>" + comps + "</tbody></table>" +
       (levelText ? "<div class='pp6-note'>ระดับ: " + levelText + " · ประเมินจากรายวิชา กิจกรรม และกิจวัตรประจำวัน</div>" : "") + "</section>"
     : "";
+  const traitsNo = sectionNo + (showLiteracy && !showComp ? 1 : 0);
   const traits = Array.isArray(d.traits) && (d.traits.length || d.traitError) &&
     (d.student?.room?.startsWith("ป.") || d.student?.room?.startsWith("ม."))
-    ? "<section class='pp6-sec'><h2>" + sectionNo++ + ". คุณลักษณะอันพึงประสงค์</h2><table class='pp6-table pp6-traits'><thead><tr><th>ข้อ</th><th>ระดับ</th></tr></thead><tbody>" +
+    ? "<section class='pp6-sec'><h2>" + traitsNo + ". คุณลักษณะอันพึงประสงค์</h2><table class='pp6-table pp6-traits'><thead><tr><th>ข้อ</th><th>ระดับ</th></tr></thead><tbody>" +
       (d.traitError ? "<tr><td colspan='2'>" + escapeHtml(d.traitError) + "</td></tr>" : "") + d.traits.map(t => "<tr><td>" + escapeHtml(t.name) + "</td><td class='c'>" + (t.level === null ? "—" : escapeHtml(["ไม่ผ่าน", "ผ่าน", "ดี", "ดีเยี่ยม"][t.level] || "—")) + "</td></tr>").join("") + "</tbody></table></section>" : "";
   const comment = String(d.comment || "").trim();
   const parentComment = String(d.parentComment || "").trim();
-  return (compSection && traits ? "<div class='pp6-outcomes'>" : "") + compSection + traits + (compSection && traits ? "</div>" : "") +
-    "<section class='pp6-sec'><h2>" + sectionNo++ + ". กิจกรรมพัฒนาผู้เรียน</h2><table class='pp6-table'><thead><tr><th>ที่</th><th>กิจกรรม</th><th>ผลการประเมิน</th></tr></thead><tbody>" + acts + "</tbody></table></section>" +
+  const separateActivities = showLiteracy && !showComp;
+  if (traits && !separateActivities) sectionNo++;
+  const activitySection = "<section class='pp6-sec'><h2>" + sectionNo++ + ". กิจกรรมพัฒนาผู้เรียน</h2><table class='pp6-table'><thead><tr><th>ที่</th><th>กิจกรรม</th><th>ผลการประเมิน</th></tr></thead><tbody>" + acts + "</tbody></table></section>";
+  if (traits && separateActivities) sectionNo++;
+  const outcomes = separateActivities && traits
+    ? "<div class='pp6-outcomes'><div>" + literacySection + activitySection + "</div>" + traits + "</div>"
+    : literacySection + (compSection && traits ? "<div class='pp6-outcomes'>" : "") + compSection + traits +
+      (compSection && traits ? "</div>" : "") + activitySection;
+  return outcomes +
     "<section class='pp6-sec'><h2>" + sectionNo++ + ". " + commentTitle + "</h2>" +
       (comment ? "<p class='pp6-comment'>" + escapeHtml(comment) + "</p>" : "<div class='pp6-line'></div><div class='pp6-line'></div>") + "</section>" +
     "<section class='pp6-sec'><h2>" + sectionNo + ". " + parentTitle + "</h2>" +
@@ -4835,12 +4862,13 @@ function pp6SecondaryGradesHtml(subjects, gpa, islamic = false) {
     const credits = Number(item.creditInfo?.credits) > 0 ? Number(item.creditInfo.credits).toFixed(1) : "—";
     const time = att.base > 0 ? pp6Number(att.base - att.missed) + " / " + pp6Number(att.base) : "—";
     const main = "<tr><td class='c'>" + (index + 1) + "</td><td>" + escapeHtml(item.subject.code || "") + "</td><td>" + escapeHtml(item.subject.name || "") +
-      "</td>" + (islamic ? "" : "<td class='c'>" + escapeHtml(item.subject.subject_type || "") + "</td>") + "<td class='c'>" + credits + "</td><td class='c'>" + time +
+      "</td>" + (islamic ? "" : "<td class='c'>" + escapeHtml(item.subject.course_type || item.subject.subject_type || "") + "</td>") + "<td class='c'>" + credits + "</td><td class='c'>" + time +
       "</td><td class='r'>" + cells.score + "</td><td class='c" + (cells.pending ? " pend" : "") + "'>" + escapeHtml(cells.level) + "</td></tr>";
     const members = item.subject.subject_type === "บูรณาการ" ? (item.memberResults || []).map(member => {
       const sub = pp6SubjectCells(member);
       return "<tr class='pp6-member'><td></td><td>" + escapeHtml(member.subject.code || "") + "</td><td>· " + escapeHtml(member.subject.name || "") +
-        "</td>" + (islamic ? "" : "<td></td>") + "<td></td><td></td><td class='r'>" + sub.score + "</td><td class='c" + (sub.pending ? " pend" : "") + "'>" + escapeHtml(sub.level) + "</td></tr>";
+        "</td>" + (islamic ? "" : member.subject.course_type ? "<td class='c'>" + escapeHtml(member.subject.course_type) + "</td>" : "<td></td>") +
+        "<td></td><td></td><td class='r'>" + sub.score + "</td><td class='c" + (sub.pending ? " pend" : "") + "'>" + escapeHtml(sub.level) + "</td></tr>";
     }).join("") : "";
     return main + members;
   }).join("");
@@ -4865,24 +4893,26 @@ function pp6PrimaryGradesHtml(subjects, half, islamic = false) {
   const star = ok => ok ? "" : "<sup>*</sup>";
   const num = ({ score, ok }, now) => "<td class='r" + (now ? " now" : "") + "'>" + (score === null ? "—" : Number(score).toFixed(2)) + star(ok) + "</td>";
   const blank = "<td class='c'>—</td>";
-  const rowHtml = (islamic ? sortIslamicSubjects(rows) : rows).map(({ subject, hours, missingMemberPeriods, mid, end, year, result, members }, index) => {
+  const hasCourseTypes = !islamic && rows.some(row => row.subject.course_type || row.members.some(member => member.subject.course_type));
+  const rowHtml = (islamic ? sortIslamicSubjects(rows) : hasCourseTypes ? pp6SortCourseTypes(rows) : rows).map(({ subject, hours, missingMemberPeriods, mid, end, year, result, members }, index) => {
     const main = "<tr><td class='c'>" + (index + 1) + "</td><td>" + escapeHtml(subject.code || "") + "</td><td>" + escapeHtml(subject.name || "") +
-      "</td><td class='c'>" + (hours > 0 ? pp6Number(hours) : "—") + "</td>" +
+      "</td>" + (hasCourseTypes ? "<td class='c'>" + escapeHtml(subject.course_type || "—") + "</td>" : "") +
+      "<td class='c'>" + (hours > 0 ? pp6Number(hours) : "—") + "</td>" +
       (missingMemberPeriods ? "<td class='r" + (isEnd ? "" : " now") + "'>—</td>" : num(mid, !isEnd)) +
       (isEnd ? (missingMemberPeriods ? "<td class='r now'>—</td><td class='r now'>—</td><td class='c now'>—</td>" :
         num(end, true) + num(year, true) +
         "<td class='c now'>" + (year.score === null ? "—" : escapeHtml(result.label)) + star(result.ok) + "</td>") : blank + blank + blank) + "</tr>";
     const memberHtml = members.map(member =>
       "<tr class='pp6-member'><td></td><td>" + escapeHtml(member.subject.code || "") + "</td><td>· " + escapeHtml(member.subject.name || "") +
-      "</td><td></td>" + (member.external ? blank : num(member.mid, false)) + (isEnd ? num(member.end, true) +
+      "</td>" + (hasCourseTypes ? "<td>" + escapeHtml(member.subject.course_type || "") + "</td>" : "") + "<td></td>" + (member.external ? blank : num(member.mid, false)) + (isEnd ? num(member.end, true) +
       (member.external ? blank + blank : num(member.year, true) + "<td class='c now'>" + escapeHtml(member.result.label ?? "—") + star(member.result.ok) + "</td>") : blank + blank + blank) + "</tr>"
     ).join("");
     return main + memberHtml;
   }).join("");
   const now = side => side === isEnd ? " class='now'" : "";
   return "<table class='pp6-table'>" +
-      "<thead><tr><th>ที่</th><th>รหัสวิชา</th><th>รายวิชา</th><th>ชม./ปี</th><th" + now(false) + ">กลางปี</th><th" + now(true) + ">ปลายปี</th><th" + now(true) + ">ทั้งปี</th><th" + now(true) + ">ระดับผล</th></tr></thead>" +
-      "<tbody>" + rowHtml + "</tbody><tfoot><tr><td colspan='" + (isEnd ? 6 : 4) + "' class='r'>คะแนนเฉลี่ย" +
+      "<thead><tr><th>ที่</th><th>รหัสวิชา</th><th>รายวิชา</th>" + (hasCourseTypes ? "<th>ประเภท</th>" : "") + "<th>ชม./ปี</th><th" + now(false) + ">กลางปี</th><th" + now(true) + ">ปลายปี</th><th" + now(true) + ">ทั้งปี</th><th" + now(true) + ">ระดับผล</th></tr></thead>" +
+      "<tbody>" + rowHtml + "</tbody><tfoot><tr><td colspan='" + ((isEnd ? 6 : 4) + (hasCourseTypes ? 1 : 0)) + "' class='r'>คะแนนเฉลี่ย" +
       (islamic ? "อิสลามศึกษา" : "") + (isEnd ? "ทั้งปี" : "กลางปี") + " (ร้อยละ)</td>" +
       "<td class='c' colspan='" + (isEnd ? 2 : 4) + "'>" + (average === null ? "—" : average.toFixed(2)) + star(allOk) + "</td></tr></tfoot></table>" +
       pp6ZeroNotes(sortReportSubjects(subjects)) +
@@ -4892,11 +4922,19 @@ function pp6PrimaryGradesHtml(subjects, half, islamic = false) {
       "เฉลี่ยถ่วงด้วยชั่วโมงเรียน · ช่วงละเต็ม 100 · ทั้งปี = (กลางปี + ปลายปี) ÷ 2 · ระดับผล 4 = 80+ · 3.5 = 75+ · 3 = 70+ · 2.5 = 65+ · 2 = 60+ · 1.5 = 55+ · 1 = 50+ · 0 = ไม่ผ่าน</div>";
 }
 
+// sort แบบคงลำดับเดิมในแต่ละกลุ่ม · วิชาที่ยังไม่ได้ตั้งประเภทอยู่ท้ายกลุ่มที่ระบุแล้ว
+function pp6SortCourseTypes(subjects) {
+  const order = subject => subject.course_type === "พื้นฐาน" ? 0 : subject.course_type === "เพิ่มเติม" ? 1 : 2;
+  return [...subjects].sort((a, b) => order(a.subject) - order(b.subject));
+}
+
 // ฟังก์ชันบริสุทธิ์ — รับข้อมูลที่เตรียมแล้ว คืน HTML ใบ ปพ.6 มัธยม
 function buildPp6Html(d) {
-  return "<article class='pp6-paper'>" +
+  const subjects = sortReportSubjects(d.subjects || []);
+  const sorted = subjects.some(item => item.subject.course_type) ? pp6SortCourseTypes(subjects) : subjects;
+  return "<article class='pp6-paper" + (d.usesLiteracy === true ? " pp6-literacy" : "") + "'>" +
     pp6HeadHtml(d, "ภาคเรียนที่ " + escapeHtml(d.term) + " ปีการศึกษา " + escapeHtml(d.year)) +
-    "<section class='pp6-sec'><h2>1. ผลการเรียนรายวิชา</h2>" + pp6SecondaryGradesHtml(sortReportSubjects(d.subjects || []), d.gpa) + "</section>" +
+    "<section class='pp6-sec'><h2>1. ผลการเรียนรายวิชา</h2>" + pp6SecondaryGradesHtml(sorted, d.gpa) + "</section>" +
     pp6TailHtml(d, "ความเห็นของครูประจำชั้น", "ความเห็นของผู้ปกครอง") + "</article>";
 }
 
@@ -4904,7 +4942,7 @@ function buildPp6Html(d) {
 // แสดงคะแนนที่ระบบมีตามจริง (ไม่ “รอผล”) ช่วงที่ยังไม่ครบติด * · เฉลี่ยเป็นร้อยละ · ไม่มีหน่วยกิต/GPA/เวลาเรียน
 function buildPp6PrimaryHtml(d) {
   const isEnd = d.half === "ปลายปี";
-  return "<article class='pp6-paper'>" +
+  return "<article class='pp6-paper" + (d.usesLiteracy === true ? " pp6-literacy" : "") + "'>" +
     pp6HeadHtml(d, "รายงาน" + (isEnd ? "ปลายปี" : "กลางปี") + " ปีการศึกษา " + escapeHtml(d.year)) +
     "<section class='pp6-sec'><h2>1. ผลการเรียนรายวิชา</h2>" + pp6PrimaryGradesHtml(d.subjects || [], d.half) + "</section>" +
     pp6TailHtml(d, "ความเห็นของครูประจำชั้น (" + (isEnd ? "ปลายปี" : "กลางปี") + ")", "ความเห็นของผู้ปกครอง (" + (isEnd ? "ปลายปี" : "กลางปี") + ")") + "</article>";
@@ -5103,8 +5141,18 @@ async function printPp6(student, button) {
     const comments = commentResult.error ? null : commentResult.data;
     const comment = comments?.comment || "", parentComment = comments?.parent_comment || "";
     const offIds = await loadUntrackedCurriculumIds("uses_competency");
-    const usesCompetency = grade.startsWith("อ.") ||
-      gradeUsesCompetency(allSubjects.filter(subject => String(subject.year) === String(year)), grade, offIds, islamicIds);
+    const yearSubjects = allSubjects.filter(subject => String(subject.year) === String(year));
+    const usesCompetency = grade.startsWith("อ.") || gradeUsesCompetency(yearSubjects, grade, offIds, islamicIds);
+    const literacyIds = /^[ปม]\./.test(grade)
+      ? await loadLiteracyCurriculumIds().catch(error => { throw new Error(error.message + " · กดพิมพ์เพื่อลองอีกครั้ง"); })
+      : new Set();
+    let usesLiteracy = false;
+    if (literacyIds.size) {
+      const { data, error } = await fetchAllRows(() => sb.from("subjects")
+        .select("id,grade_level,curriculum_id").eq("year", year).eq("grade_level", grade));
+      if (error) throw new Error("โหลดวิชาของชั้นเพื่อเช็คอ่าน คิดวิเคราะห์ และเขียนไม่สำเร็จ: " + error.message + " · กดพิมพ์เพื่อลองอีกครั้ง");
+      usesLiteracy = gradeUsesLiteracy(data || [], grade, literacyIds);
+    }
     let competencies = [], levels = [], competencyError = "";
     if (usesCompetency) {
       try { const loaded = await pp6LoadCompetencies(student, year, grade, scope.primary ? "" : term, scope.half); competencies = loaded.rows; levels = loaded.levels; }
@@ -5112,11 +5160,12 @@ async function printPp6(student, button) {
     }
     let activities = [];
     try { activities = await pp6LoadActivities(student.id, year, reportTerms(scope)); } catch (error) { activities = []; }
-    let traits = [], traitError = "";
-    try { traits = await pp6LoadTraits(student.id, year, grade, term, scope.half); }
+    let traits = [], traitError = "", literacy = null, literacyError = "";
+    try { ({ traits, literacy, literacyError } = await pp6LoadTraits(student.id, year, grade, term, scope.half, usesLiteracy)); }
     catch (error) {
       traitError = "โหลดคุณลักษณะไม่สำเร็จ";
-      traits = (pp6TraitsCache || []).map(t => ({ name:t.name, level:null }));
+      traits = (pp6TraitsCache.get(year)?.traits || []).map(t => ({ name:t.name, level:null }));
+      if (usesLiteracy) literacyError = "โหลดผลอ่าน คิดวิเคราะห์ และเขียนไม่สำเร็จ กรุณากดพิมพ์อีกครั้ง";
     }
     const area = document.getElementById("pp6-print-area");
     const sheet = {
@@ -5124,6 +5173,7 @@ async function printPp6(student, button) {
       student:{ name:student.name, no:student.student_no, room:grade + "/" + classroom },
       homeroomNames:homerooms.map(row => row.fullName), subjects, gpa:computeGpa(subjects).gpa,
       usesCompetency, competencies, levels, competencyError, activities, traits, traitError, comment, parentComment,
+      usesLiteracy, literacy, literacyError,
       signHomeroom:pp6PickHomeroomSigner(homerooms, me.data && me.data.id, signers.homeroomName),
       director:signers.directorName || "", printedDate:thaiLetterDateText(toDateStr(bangkokNow()))
     };

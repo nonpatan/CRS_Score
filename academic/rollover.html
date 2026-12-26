@@ -1761,12 +1761,13 @@ async function upsertInChunks(table, rows, onConflict, chunkSize, { ignoreDuplic
 }
 
 // ---------- สร้าง payload สำหรับเขียนเป็นก้อน (คงฟิลด์เดิมครบทุกตัว) ----------
-async function buildSubjectClonePayloads(newYear, subjectsToClone, curriculumBySubject, sourceUnits, sourceIndicators, sourceCollections, sourceMembers) {
+async function buildSubjectClonePayloads(newYear, subjectsToClone, curriculumBySubject, sourceUnits, sourceIndicators, sourceCollections, sourceMembers, curricula = []) {
   const subjectIdMap = new Map();
   const unitIdMap = new Map();
   const indicatorIdMap = new Map();
 
   const subjectRows = [];
+  const curriculumKinds = new Map(curricula.map(row => [row.id, row.kind]));
   for (const src of subjectsToClone) {
     const newId = await deterministicUuid(newYear, "subjects", src.id);
     subjectIdMap.set(src.id, newId);
@@ -1783,7 +1784,8 @@ async function buildSubjectClonePayloads(newYear, subjectsToClone, curriculumByS
       term: src.term,
       total_periods: src.total_periods,
       owner_id: src.owner_id,
-      curriculum_id: curriculumBySubject[src.id]
+      curriculum_id: curriculumBySubject[src.id],
+      course_type: curriculumKinds.get(curriculumBySubject[src.id]) === "สพฐ." ? (src.course_type ?? null) : null
     });
   }
 
@@ -2493,7 +2495,7 @@ async function executeRollover({ resume = false } = {}) {
     if (needStructure) {
       clonePayloads = await buildSubjectClonePayloads(
         newYear, freshSubjectsToClone, curriculumBySubject,
-        sourceUnits, sourceIndicators, sourceCollections, sourceMembers
+        sourceUnits, sourceIndicators, sourceCollections, sourceMembers, freshCurricula
       );
       addLog("ขั้น 3 จาก 7: กำลังยกวิชาไปปี " + newYear + "...");
       if (clonePayloads.subjectRows.length) {
@@ -2544,11 +2546,15 @@ async function executeRollover({ resume = false } = {}) {
         }
         return data || [];
       };
-      const verifiedSubjects = await verifyTable("subjects", clonePayloads.subjectRows, "id,curriculum_id");
-      const expectedCurByNewId = new Map(clonePayloads.subjectRows.map(r => [r.id, r.curriculum_id]));
+      const verifiedSubjects = await verifyTable("subjects", clonePayloads.subjectRows, "id,curriculum_id,course_type");
+      const expectedSubjectByNewId = new Map(clonePayloads.subjectRows.map(r => [r.id, r]));
       for (const row of verifiedSubjects) {
-        if (row.curriculum_id !== expectedCurByNewId.get(row.id)) {
+        const expected = expectedSubjectByNewId.get(row.id);
+        if (row.curriculum_id !== expected.curriculum_id) {
           throw new Error("ตรวจพบหลักสูตรของวิชาปีใหม่ไม่ตรงกับที่เลือก — หยุดก่อนแตะนักเรียน");
+        }
+        if ((row.course_type ?? null) !== expected.course_type) {
+          throw new Error("ตรวจพบกลุ่มรายวิชาปีใหม่ไม่ตรงกับต้นทาง — หยุดก่อนแตะนักเรียน");
         }
       }
       await verifyTable("units", clonePayloads.unitRows);

@@ -14,6 +14,7 @@
 @media(min-width:1024px){.workspace{grid-template-columns:224px minmax(0,1fr);gap:20px}.roster-panel{display:block;position:sticky;top:16px}.roster-panel.card{padding:16px!important}.roster-list{max-height:calc(100svh - var(--save-bar-height) - 150px);overflow-y:auto;padding:4px}.student-nav{grid-template-columns:1fr 1fr;gap:8px}.student-nav h2{grid-column:1/-1;grid-row:1;text-align:left}.student-title{text-align:left}.student-nav>button:first-child{grid-column:1;grid-row:2}.student-nav>button:last-child{grid-column:2;grid-row:2}.student-title small{display:none}}
 @media(max-width:400px){.card{padding:14px}.save-bar{padding-left:12px;padding-right:12px}.save-bar #save{min-width:86px;padding-inline:10px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+  #grid .trait-group-title { font-size:16px; margin:14px 0 6px; padding-inline-start:10px; border-inline-start:3px solid var(--teal); }
 </style><link rel="stylesheet" href="../app-shell.css?v=20261222-1"></head>
 <body><a class="skip" href="#main">ข้ามไปเนื้อหา</a><div class="wrap"><header><h1>ประเมินคุณลักษณะอันพึงประสงค์</h1><p>ให้ระดับทีละคน อ่านคำอธิบายและประเมินครบทุกข้อ</p><div class="nav"><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261226-2"></script></header>
 <main id="main" class="academic-content">
@@ -40,12 +41,14 @@
 import {sb,requireAuth,signOut,getProfile,checkDepartment,isAcademicHead,getAcademicYears,getActiveYear,
   fetchAllRows,isRegularStudent,isAutoPresentStudent,GRADE_ORDER} from "../supabase-client.js?v=20261226-4";
 import { readGradeLock, gradeRowLocked, gradeLockError, renderGradeLockBanner, renderGradeLockRow } from "./grade-lock.js?v=9";
+import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_ITEM_NAME, LITERACY_TITLE } from "./trait-items.js?v=1";
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=(student,trait)=>student+"|"+trait;
 const roomKey=r=>r.grade_level+"|"+r.classroom;
 let traits=[],placements=[],rooms=[],roster=[],original=new Map(),values=new Map(),busy=false,ready=false,manage=false,myStaffId=null;
 let traitLock = null, gradeAcademic = false;
+let yearItems, literacyIds = new Set(), literacySubjects = [], roomLiteracy = null;
 let scope={year:"",room:"",term:"1"},studentIndex=0,initialized=false,retryYear=true,undoFill=null;
 const expandedDescriptions=new Set(),desktop=matchMedia("(min-width:1024px)");
 const session=await requireAuth();
@@ -122,7 +125,11 @@ function renderStudent(focus=false){
   el("person-actions").hidden=!student;el("save-bar").hidden=!student;el("roster-panel").toggleAttribute("aria-hidden",!roster.length);
   el("grid").innerHTML=student?traits.map((t,i)=>{
     const k=key(student.student_id,t.id),expanded=expandedDescriptions.has(t.id);
-    return `<fieldset class="trait-item"><legend>${i+1}. ${esc(t.name)} <span id="dirty-${i}" class="dirty-tag" hidden>ยังไม่บันทึก</span></legend><div class="description-row"><p id="description-${i}" class="description-text${expanded?"":" collapsed"}">${esc(t.description||"ไม่มีคำอธิบายเพิ่มเติม")}</p><button id="read-more-${i}" type="button" class="read-more" data-description="${i}" aria-controls="description-${i}" aria-expanded="${expanded}">${expanded?"ย่อ":"อ่านต่อ"}</button></div><div class="level-options">${[3,2,1,0].map(n=>`<label class="level-choice"><input type="radio" id="level-${studentIndex}-${i}-${n}" name="trait-${i}" value="${n}" data-student="${esc(student.student_id)}" data-trait="${esc(t.id)}" aria-describedby="description-${i}" ${values.get(k)===n?"checked":""}><span class="choice-text">${["ไม่ผ่าน","ผ่าน","ดี","ดีเยี่ยม"][n]}<span class="tick" aria-hidden="true">✓</span></span></label>`).join("")}</div></fieldset>`;
+    const literacy = t === roomLiteracy;
+    const group = !roomLiteracy ? "" : literacy ? `<h3 class="trait-group-title">${LITERACY_TITLE}</h3>` :
+      i === 1 ? '<h3 class="trait-group-title">คุณลักษณะอันพึงประสงค์</h3>' : "";
+    const name = literacy ? LITERACY_ITEM_NAME : `${i + (roomLiteracy ? 0 : 1)}. ${esc(t.name)}`;
+    return `${group}<fieldset class="trait-item"><legend>${name} <span id="dirty-${i}" class="dirty-tag" hidden>ยังไม่บันทึก</span></legend><div class="description-row"><p id="description-${i}" class="description-text${expanded?"":" collapsed"}">${esc(t.description||"ไม่มีคำอธิบายเพิ่มเติม")}</p><button id="read-more-${i}" type="button" class="read-more" data-description="${i}" aria-controls="description-${i}" aria-expanded="${expanded}">${expanded?"ย่อ":"อ่านต่อ"}</button></div><div class="level-options">${[3,2,1,0].map(n=>`<label class="level-choice"><input type="radio" id="level-${studentIndex}-${i}-${n}" name="trait-${i}" value="${n}" data-student="${esc(student.student_id)}" data-trait="${esc(t.id)}" aria-describedby="description-${i}" ${values.get(k)===n?"checked":""}><span class="choice-text">${["ไม่ผ่าน","ผ่าน","ดี","ดีเยี่ยม"][n]}<span class="tick" aria-hidden="true">✓</span></span></label>`).join("")}</div></fieldset>`;
   }).join(""):'<p class="empty">ยังไม่มีนักเรียนปกติที่กำลังศึกษาในห้องนี้ · ตรวจรายชื่อและประเภทนักเรียนที่ฝ่ายวิชาการ</p>';
   el("undo-fill").hidden=!undoFill||undoFill.studentId!==student?.student_id;
   applyTraitLock(student);
@@ -132,6 +139,13 @@ function renderStudent(focus=false){
 async function loadRoom(){
   ready=false;el("editor").hidden=true;el("access").textContent="กำลังโหลดรายชื่อ…";original=new Map();values=new Map();roster=[];studentIndex=0;undoFill=null;
   const room=rooms.find(r=>roomKey(r)===el("room").value);scope={year:el("year").value,room:el("room").value,term:el("term").value};if(!room)return;
+  const usesLiteracy = gradeUsesLiteracy(literacySubjects, room.grade_level, literacyIds);
+  roomLiteracy = usesLiteracy ? yearItems.literacy : null;
+  if (usesLiteracy && !roomLiteracy) {
+    throw new Error("ไม่พบรายการอ่าน คิดวิเคราะห์ และเขียนของปีนี้ กรุณาติดต่อฝ่ายวิชาการ");
+  }
+  traits = roomLiteracy ? [roomLiteracy, ...yearItems.traits] : yearItems.traits;
+  if (!traits.length) throw new Error("ยังไม่มีรายการคุณลักษณะที่เปิดใช้ กรุณาติดต่อฝ่ายวิชาการ");
   const primary=room.grade_level.startsWith("ป.");for(const o of el("term").options)o.textContent=primary?(o.value==="1"?"กลางปี":"ปลายปี"):"ภาค "+o.value;
   const inRoom=placements.filter(p=>roomKey(p)===scope.room&&!p.student?.graduated&&!p.student?.left_school);
   roster=inRoom.filter(p=>isRegularStudent(p.student)).sort((a,b)=>String(a.student?.student_no||"").localeCompare(String(b.student?.student_no||""),"th",{numeric:true}));
@@ -146,10 +160,17 @@ async function loadRoom(){
 async function loadYear(){
   ready=false;rooms=[];placements=[];el("editor").hidden=true;el("access").textContent="กำลังโหลดห้องเรียน…";
   const year=el("year").value;
-  const [p,h]=await Promise.all([
+  scope={year,room:"",term:el("term").value};
+  const [p,h,items,ids]=await Promise.all([
     fetchAllRows(()=>sb.from("student_year_placements").select("id,student_id,grade_level,classroom,student:student_id(id,student_no,name,graduated,left_school,student_type)").eq("year",year)),
-    manage?Promise.resolve({data:[]}):sb.from("homeroom_teachers").select("grade_level,classroom").eq("year",year).eq("staff_id",myStaffId||"00000000-0000-0000-0000-000000000000")]);
+    manage?Promise.resolve({data:[]}):sb.from("homeroom_teachers").select("grade_level,classroom").eq("year",year).eq("staff_id",myStaffId||"00000000-0000-0000-0000-000000000000"),
+    loadTraitItems(year),loadLiteracyCurriculumIds()]);
   if(p.error)throw p.error;if(h.error)throw h.error;placements=p.data||[];
+  const subjects = ids.size ? await fetchAllRows(() => sb.from("subjects").select("id,grade_level,curriculum_id").eq("year",year)) : {data:[]};
+  if (subjects.error) throw subjects.error;
+  yearItems = items;
+  literacyIds = ids;
+  literacySubjects = subjects.data || [];
   const own=new Set((h.data||[]).map(roomKey));
   rooms=[...new Map([...placements,...(h.data||[])].filter(p=>(p.grade_level?.startsWith("ป.")||p.grade_level?.startsWith("ม."))&&(manage||own.has(roomKey(p)))).map(p=>[roomKey(p),{grade_level:p.grade_level,classroom:p.classroom}])).values()].sort((a,b)=>GRADE_ORDER.indexOf(a.grade_level)-GRADE_ORDER.indexOf(b.grade_level)||String(a.classroom).localeCompare(String(b.classroom),"th",{numeric:true}));
   el("room").innerHTML=rooms.map(r=>`<option value="${esc(roomKey(r))}">${esc(r.grade_level)}/${esc(r.classroom)}</option>`).join("");
@@ -210,14 +231,13 @@ new ResizeObserver(entries=>{const height=entries[0].target.getBoundingClientRec
 async function initialize(){
   lock(true);el("retry").hidden=true;el("access").setAttribute("role","status");el("access").textContent="กำลังโหลดรายชื่อ…";
   try{
-    const [profile,dept,head,staff,years,items]=await Promise.all([getProfile(session.user.id),checkDepartment("วิชาการ"),isAcademicHead(),sb.from("staff").select("id").eq("user_id",session.user.id).maybeSingle(),getAcademicYears(),sb.from("core_traits").select("id,name,description,seq").eq("active",true).order("seq")]);
-    if(staff.error)throw staff.error;if(items.error)throw items.error;
+    const [profile,dept,head,staff,years]=await Promise.all([getProfile(session.user.id),checkDepartment("วิชาการ"),isAcademicHead(),sb.from("staff").select("id").eq("user_id",session.user.id).maybeSingle(),getAcademicYears()]);
+    if(staff.error)throw staff.error;
     gradeAcademic=profile?.role==="admin"||dept;
-    manage=gradeAcademic||head;myStaffId=staff.data?.id;traits=items.data||[];
+    manage=gradeAcademic||head;myStaffId=staff.data?.id;
     el("year").innerHTML=years.map(y=>`<option>${esc(y.year)}</option>`).join("");if(years.some(y=>y.year===getActiveYear()))el("year").value=getActiveYear();
     if(years.some(y=>y.year===gradeLink.get("year")))el("year").value=gradeLink.get("year");
     if(["1","2"].includes(gradeLink.get("term")))el("term").value=gradeLink.get("term");
-    if(!traits.length)throw new Error("ยังไม่มีรายการคุณลักษณะที่เปิดใช้ กรุณาติดต่อฝ่ายวิชาการ");
     if(!years.length)throw new Error("ยังไม่มีปีการศึกษา กรุณาติดต่อฝ่ายวิชาการ");
     initialized=true;retryYear=true;await loadYear();
   }catch(error){loadError(error);}finally{lock(false);}

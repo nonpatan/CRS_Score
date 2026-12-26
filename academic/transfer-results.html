@@ -60,26 +60,32 @@ import {sb,requireAuth,signOut,getProfile,checkDepartment,getAcademicYears,getAc
   fetchAllRows,pickCountableSubjects,percentToGrade,isAutoPresentStudent,isRegularStudent,GRADE_ORDER,isKindergartenSubject,
   loadIslamicCurriculumIds,isIslamicSubject,loadUntrackedCurriculumIds,gradeUsesCompetency} from "../supabase-client.js?v=20261226-4";
 import {gradeLockError} from "./grade-lock.js?v=9";
+import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_ITEM_NAME, LITERACY_TITLE } from "./trait-items.js?v=1";
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sortSubjects=(a,b)=>GRADE_ORDER.indexOf(a.grade_level)-GRADE_ORDER.indexOf(b.grade_level)||String(a.term||"").localeCompare(String(b.term||""))||a.name.localeCompare(b.name,"th");
 let subjects=[],islamicSubjects=[],allYearSubjects=[],yearIslamicIds=new Set(),yearCompOffIds=new Set(),competencies=[],traits=[],traitRows=[],activityRows=[],activityCategories=[],transferLevels=[],memberLinks=[],islamicMemberLinks=[],placements=[],subjectRows=[],competencyRows=[],busy=false,loading=false,studentLoading=false,loadSeq=0,studentSeq=0;
+let yearLiteracyIds = new Set(), literacyItem = null;
 const session=await requireAuth();
 function lock(value){busy=value;el("workspace").querySelectorAll("button,input,select").forEach(n=>n.disabled=value||loading);if(!value&&!loading)applyTransferLocks();}
 async function loadYear(){
   const token=++loadSeq,year=el("year").value;resetTransfer();loading=true;lock(true);el("retry").hidden=true;el("load-status").textContent="กำลังโหลดรายชื่อนักเรียนและรายการผล…";
   el("transfer-students").replaceChildren();subjects=[];islamicSubjects=[];placements=[];subjectRows=[];competencyRows=[];traitRows=[];activityRows=[];memberLinks=[];islamicMemberLinks=[];
   try{
-    const [s,p,c,t,ac,lv,islamicIds,compOffIds]=await Promise.all([
+    const [s,p,c,t,ac,lv,islamicIds,compOffIds,literacyIds]=await Promise.all([
       fetchAllRows(()=>sb.from("subjects").select("*").eq("year",year)),getStudentPlacements(year),
       sb.from("core_competencies").select("id,name,seq").order("seq"),
-      sb.from("core_traits").select("id,name,seq").eq("active",true).order("seq"),
+      loadTraitItems(year),
       sb.from("activity_categories").select("code,sort_order,active").eq("active",true).order("sort_order"),
       sb.from("competency_interpretation_levels").select("min_score,max_score,label").eq("year",year).order("min_score"),
-      loadIslamicCurriculumIds(),loadUntrackedCurriculumIds("uses_competency")]);
-    for(const result of [s,p,c,t,ac,lv])if(result.error)throw result.error;
+      loadIslamicCurriculumIds(),loadUntrackedCurriculumIds("uses_competency"),loadLiteracyCurriculumIds()]);
+    for(const result of [s,p,c,ac,lv])if(result.error)throw result.error;
     allYearSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject));
     yearIslamicIds=islamicIds;yearCompOffIds=compOffIds;
+    yearLiteracyIds=literacyIds;literacyItem=t.literacy;
+    if (!literacyItem && allYearSubjects.some(subject => literacyIds.has(subject.curriculum_id))) {
+      throw new Error("ไม่พบรายการอ่าน คิดวิเคราะห์ และเขียนของปีนี้ กรุณาติดต่อฝ่ายวิชาการ");
+    }
     const gradeSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject)&&!isIslamicSubject(subject,islamicIds));
     const islamicRaw=(s.data||[]).filter(subject=>!isKindergartenSubject(subject)&&isIslamicSubject(subject,islamicIds));
     const integrated=[...gradeSubjects,...islamicRaw].filter(s=>s.subject_type==="บูรณาการ").map(s=>s.id);
@@ -90,16 +96,16 @@ async function loadYear(){
     islamicMemberLinks=(links.data||[]).filter(link=>!kindergartenIds.has(link.member_subject_id)&&isIslamicSubject(link.member,islamicIds));
     subjects=pickCountableSubjects(gradeSubjects,links.data||[]).sort(sortSubjects);
     islamicSubjects=pickCountableSubjects(islamicRaw,islamicMemberLinks).sort(sortSubjects);
-    placements=p.data||[];competencies=c.data||[];traits=t.data||[];activityCategories=ac.data||[];transferLevels=lv.data||[];
+    placements=p.data||[];competencies=c.data||[];traits=t.traits;activityCategories=ac.data||[];transferLevels=lv.data||[];
     renderTransferStudents();el("load-status").textContent=`โหลดปี ${year} แล้ว`;
   }catch(error){if(token!==loadSeq)return;el("load-status").textContent="โหลดไม่สำเร็จ: "+error.message+" · กดลองโหลดอีกครั้ง";el("retry").hidden=false;}
   finally{if(token===loadSeq){loading=false;lock(false);}}
 }
 // ฟอร์มโอนเก็บค่าต้นฉบับแยกตามกลุ่ม เพื่อส่งเฉพาะช่องที่เปลี่ยนและลองใหม่เฉพาะส่วนค้าง
 let transferStudent=null,transferFields=[],transferYear="",transferTerm="1",transferSaveSticky=false;
-const transferNames={subject:"รายวิชา",islamic:"อิสลามศึกษา",competency:"สมรรถนะ",trait:"คุณลักษณะ",activity:"กิจกรรม"};
-const transferTables={subject:"external_subject_results",islamic:"external_subject_results",competency:"external_competency_results",trait:"student_trait_results",activity:"external_activity_results"};
-const transferKeys={subject:"student_id,subject_id,part",islamic:"student_id,subject_id,part",competency:"student_id,year,term,competency_id",trait:"student_id,year,term,trait_id",activity:"student_id,year,term,category_code"};
+const transferNames={subject:"รายวิชา",islamic:"อิสลามศึกษา",competency:"สมรรถนะ",literacy:LITERACY_TITLE,trait:"คุณลักษณะ",activity:"กิจกรรม"};
+const transferTables={subject:"external_subject_results",islamic:"external_subject_results",competency:"external_competency_results",literacy:"student_trait_results",trait:"student_trait_results",activity:"external_activity_results"};
+const transferKeys={subject:"student_id,subject_id,part",islamic:"student_id,subject_id,part",competency:"student_id,year,term,competency_id",literacy:"student_id,year,term,trait_id",trait:"student_id,year,term,trait_id",activity:"student_id,year,term,category_code"};
 function transferMessage(text,error=false){el("transfer-status").textContent=text;el("transfer-status").className=error?"status error":"hint";el("transfer-status").setAttribute("role",error?"alert":"status");if(error)el("transfer-status").focus();}
 function syncTransferSaveBarHeight(){
   const bar=el("transfer-save-bar");
@@ -201,6 +207,8 @@ function renderTransferForm(){
     ["subject","subject",generalItems,subjectRows,"subject_id",primary?"pct":"grade",memberLinks],
     ...(islamicItems.length?[["islamic","subject",islamicItems,subjectRows,"subject_id",primary?"pct":"grade",islamicMemberLinks]]:[]),
     ...(gradeHasComp?[["competency","competency",competencies,competencyRows,"competency_id","pct",[]]]:[]),
+    ...(gradeUsesLiteracy(allYearSubjects,p.grade_level,yearLiteracyIds)
+      ? [["literacy","trait",[{ ...literacyItem, name:LITERACY_ITEM_NAME }],traitRows,"trait_id","level",[]]] : []),
     ["trait","trait",traits,traitRows,"trait_id","level",[]],
     ["activity","activity",activityCategories,activityRows,"category_code","passed",[]]];
   const prepared=groups.map(([group,kind,items,rows,column,valueColumn,links])=>{
