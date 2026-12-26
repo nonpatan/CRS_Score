@@ -71,6 +71,11 @@
   .curricula-detail h3 { font-size:16px; margin:0; }
   .curricula-tag { display:inline-block; border-radius:999px; background:var(--bg); color:var(--muted); font-size:13px; padding:2px 10px; }
   .curricula-tag.is-empty { background:var(--amber-soft); color:var(--amber); }
+  .curricula-tracking { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:6px; }
+  .curricula-track-option { display:inline-flex; align-items:center; gap:8px; min-height:44px; margin:0; padding:4px 8px 4px 0; font-weight:500; font-size:15px; cursor:pointer; }
+  .curricula-track-option input { width:20px; height:20px; min-height:0; margin:0; accent-color:var(--teal); flex:none; cursor:pointer; }
+  .curricula-track-option input:disabled { opacity:.5; cursor:wait; }
+  .curricula-tracking-readonly { margin-top:4px; }
   .curricula-actions a {
     display:inline-flex; align-items:center; min-height:44px; padding:8px 12px; border-radius:8px;
     background:var(--teal-soft); color:var(--teal); font-size:15px; font-weight:600;
@@ -171,6 +176,7 @@
         <button type="button" id="btn-cancel-curriculum">ยกเลิก</button>
       </div>
     </form>
+    <p class="field-note" id="curricula-tracking-note" hidden>ไม่ติ๊ก = ไม่เตือนครูและไม่นับว่าค้าง ครูยังส่งแผนเองได้</p>
     <ul id="curricula-list"></ul>
   </section>
 
@@ -257,7 +263,7 @@
 </div>
 
 <script type="module">
-import { sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, distinctYears, isAcademicHead, fetchAllRows } from "../supabase-client.js?v=20261224-5";
+import { sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, distinctYears, isAcademicHead, fetchAllRows } from "../supabase-client.js?v=20261226-1";
 const session = await requireAuth();
 if (!session) {
   // requireAuth กำลังพาไปหน้า login
@@ -784,6 +790,7 @@ btnSaveTtExtra.addEventListener("click", async () => {
 
 const curriculaList = document.getElementById("curricula-list");
 const curriculaListState = document.getElementById("curricula-list-state");
+const curriculaTrackingNote = document.getElementById("curricula-tracking-note");
 const curriculaFeedback = document.getElementById("curricula-feedback");
 const curriculaActionError = document.getElementById("curricula-action-error");
 const curriculaForm = document.getElementById("curricula-form");
@@ -796,6 +803,11 @@ const btnSaveCurriculum = document.getElementById("btn-save-curriculum");
 const btnCancelCurriculum = document.getElementById("btn-cancel-curriculum");
 const retryCurriculaSettings = document.getElementById("retry-curricula-settings");
 const generalCurriculumKinds = ["ฐานสมรรถนะ", "สพฐ."];
+const curriculumTrackingOptions = [
+  ["track_lesson_plans", "ตามแผนการสอน", "ไม่ตามแผนการสอน"],
+  ["track_theme_works", "ตามผลงานตามธีม", "ไม่ตามผลงานตามธีม"]
+];
+const trackingValue = (row, field) => row?.[field] !== false;
 let curricula = [];
 let curriculumSubjectCounts = new Map();
 let editingCurriculum = null;
@@ -825,6 +837,30 @@ function renderCurricula() {
     meta.className = "field-note";
     meta.textContent = row.kind + " · " + (row.edition ? "ฉบับ " + row.edition : "ไม่ระบุปี") + " · " + count + " วิชา";
     detail.append(name, meta);
+    if (canEditAcademicSettings) {
+      const tracking = document.createElement("div");
+      tracking.className = "curricula-tracking";
+      for (const [field, labelText] of curriculumTrackingOptions) {
+        const option = document.createElement("label");
+        option.className = "curricula-track-option";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = trackingValue(row, field);
+        checkbox.dataset.track = field;
+        checkbox.setAttribute("aria-label", labelText + " " + row.name);
+        const text = document.createElement("span");
+        text.textContent = labelText;
+        option.append(checkbox, text);
+        tracking.append(option);
+      }
+      detail.append(tracking);
+    } else {
+      const tracking = document.createElement("div");
+      tracking.className = "field-note curricula-tracking-readonly";
+      tracking.textContent = "แผนการสอน: " + (trackingValue(row, "track_lesson_plans") ? "ตาม" : "ไม่ตาม") +
+        " · ผลงานตามธีม: " + (trackingValue(row, "track_theme_works") ? "ตาม" : "ไม่ตาม");
+      detail.append(tracking);
+    }
     if (!row.active || !count) {
       const tag = document.createElement("span");
       tag.className = row.active ? "curricula-tag is-empty" : "curricula-tag";
@@ -848,6 +884,7 @@ function renderCurricula() {
     }
     return item;
   }));
+  curriculaTrackingNote.hidden = !curricula.length;
   curriculaListState.textContent = curricula.length ? "" : "ยังไม่มีหลักสูตร";
   curriculaListState.hidden = !!curricula.length;
 }
@@ -859,7 +896,7 @@ async function loadCurriculumSettings() {
   curriculaListState.textContent = "กำลังโหลดรายการหลักสูตร…";
   try {
     const [list, subjects] = await Promise.all([
-      fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,seq,active"), ["seq", "id"]),
+      fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,seq,active,track_lesson_plans,track_theme_works"), ["seq", "id"]),
       fetchAllRows(() => sb.from("subjects").select("id,curriculum_id"))
     ]);
     if (list.error || subjects.error) throw list.error || subjects.error;
@@ -1001,7 +1038,14 @@ async function saveCurriculum(event) {
     } else {
       const last = await sb.from("curricula").select("seq").order("seq", { ascending:false }).limit(1);
       if (last.error) throw last.error;
-      added = { kind, edition, name, active:true, seq:(last.data?.[0]?.seq ?? 0) + 1 };
+      const latestSameKind = curricula
+        .filter(item => item.kind === kind)
+        .sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0))[0];
+      added = {
+        kind, edition, name, active:true, seq:(last.data?.[0]?.seq ?? 0) + 1,
+        track_lesson_plans: trackingValue(latestSameKind, "track_lesson_plans"),
+        track_theme_works: trackingValue(latestSameKind, "track_theme_works")
+      };
       query = sb.from("curricula").insert(added);
     }
     const { data, error } = await query.select("id");
@@ -1079,6 +1123,43 @@ async function setCurriculumActive(row, button) {
   }
 }
 
+async function toggleCurriculumTracking(row, field, input) {
+  const option = curriculumTrackingOptions.find(([key]) => key === field);
+  if (!option || !canEditAcademicSettings || savingCurriculum || !curriculaForm.hidden) {
+    if (option) input.checked = trackingValue(row, field);
+    return;
+  }
+  const previous = trackingValue(row, field);
+  const next = Boolean(input.checked);
+  if (next === previous) return;
+  savingCurriculum = true;
+  input.disabled = true;
+  btnAddCurriculum.disabled = true;
+  curriculaFeedback.textContent = "กำลังบันทึก…";
+  curriculaActionError.hidden = true;
+  try {
+    const { data, error } = await sb.from("curricula")
+      .update({ [field]: next })
+      .eq("id", row.id)
+      .eq(field, previous)
+      .select("id");
+    if (error) throw error;
+    if (data?.length !== 1) throw curriculumError("บันทึกการติดตามหลักสูตรไม่สำเร็จ กรุณาตรวจสิทธิ์หรือโหลดหน้าใหม่");
+    row[field] = next;
+    curriculaFeedback.textContent = row.name + ": " + (next ? option[1] : option[2]) + "แล้ว";
+  } catch (error) {
+    input.checked = previous;
+    curriculaFeedback.textContent = "";
+    curriculaActionError.textContent = error?.userMessage || "บันทึกการติดตามหลักสูตรไม่สำเร็จ กรุณาลองใหม่";
+    curriculaActionError.hidden = false;
+  } finally {
+    savingCurriculum = false;
+    input.disabled = false;
+    btnAddCurriculum.disabled = false;
+    input.focus();
+  }
+}
+
 btnAddCurriculum.addEventListener("click", () => openCurriculumForm());
 btnCancelCurriculum.addEventListener("click", closeCurriculumForm);
 retryCurriculaSettings.addEventListener("click", loadCurriculumSettings);
@@ -1103,6 +1184,17 @@ curriculaList.addEventListener("click", event => {
   if (!row || row.kind === "ปฐมวัย") return;
   if (button.dataset.action === "edit") openCurriculumForm(row);
   else setCurriculumActive(row, button);
+});
+curriculaList.addEventListener("change", event => {
+  const input = event.target.closest("input[data-track]");
+  if (!input) return;
+  const row = curricula.find(curriculum => curriculum.id === input.closest("[data-curriculum]")?.dataset.curriculum);
+  const field = input.dataset.track;
+  if (!row || !canEditAcademicSettings || savingCurriculum || !curriculaForm.hidden) {
+    if (row) input.checked = trackingValue(row, field);
+    return;
+  }
+  toggleCurriculumTracking(row, field, input);
 });
 
 const curriculumSettingsLoading = loadCurriculumSettings();

@@ -86,7 +86,6 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 @media(max-width:639px) { .row2,.docs { grid-template-columns:1fr; } .kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .cov thead { display:none; } table.cov,.cov tbody,.cov tr,.cov td,.cov th { display:block; width:100%!important; } .cov td { border:0; padding:3px 0; } .cov tr:not(.grp) { border-bottom:1px solid var(--line); padding:12px 0; } .cov td.num { text-align:left; } .cov td[data-l]::before { content:attr(data-l) " "; color:var(--muted); } }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
-<script type="importmap">{"imports":{"../supabase-client.js?v=20261224-5":"../supabase-client.js?k4=20261224-2"}}</script>
 </head><body><div class="wrap"><header>
 <h1>แผนการสอนของฉัน</h1><p id="submission-hint" class="hint">กำหนดจำนวนแผนของแต่ละวิชา แล้วส่งลิงก์ PDF แผนการสอนและเอกสารวัดผล</p>
 <div class="nav"><a href="index.html">ภาพรวมวิชาการ</a> · <a href="lesson-plans.html">แผนการสอนของฉัน</a> · <a href="lesson-plan-review.html">ตรวจแผนการสอน</a> · <a href="#" id="btn-signout">ออกจากระบบ</a></div>
@@ -144,8 +143,8 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 </section></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div></main></div>
 <script type="module">
-import { sb, requireAuth, signOut, getAcademicYears, getActiveYear, setActiveYear, academicYearOf, academicTermOf, getSetting, GRADE_ORDER, fetchAllRows, fetchAllRowsByIds, saveKgLessonLog } from '../supabase-client.js?k4=20261224-2';
-import { pdfUrlError, kgAssessmentMissing, planOverallStatus, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, planSlots, sortPlansForTeacher, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText, KG_LOG_FIELDS } from './lesson-plans.js?v=13';
+import { sb, requireAuth, signOut, getAcademicYears, getActiveYear, setActiveYear, academicYearOf, academicTermOf, getSetting, GRADE_ORDER, fetchAllRows, fetchAllRowsByIds, saveKgLessonLog, loadUntrackedCurriculumIds } from '../supabase-client.js?v=20261226-1';
+import { pdfUrlError, kgAssessmentMissing, planOverallStatus, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, planSlots, sortPlansForTeacher, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText, KG_LOG_FIELDS } from './lesson-plans.js?v=14';
 import { pdfFileError, driveFileId, docUploadEnabled, uploadDoc, removeDocs, wireDocLinks } from "../shared/doc-files.js?v=20261222-1";
 const session = await requireAuth();
 if (!session) {} else {
@@ -168,6 +167,7 @@ if (!session) {} else {
   const pageParams = new URLSearchParams(location.search);
   let linkedPlanId = pageParams.get('plan');
   let subjects = [], targets = [], plans = [], year = '', term = '', loadToken = 0, busy = false, editing = null, opener = null, toastTimer;
+  let untrackedCurriculumIds = new Set();
   const kgLogs = new Map();
   let groupParents = new Map();
   let logEditor = null, confirmingDiscard = false;
@@ -222,9 +222,10 @@ if (!session) {} else {
     const ownPlans = plans.filter(row => row.subject_id === subject.id);
     const summary = summarizeSubjectPlans({target, plans:ownPlans, kindergarten:kg});
     const progress = kg ? kgLogProgress(ownPlans) : null;
+    const untracked = untrackedCurriculumIds.has(subject.curriculum_id);
     const slots = kg ? planSlots(target,ownPlans) : target ? sortPlansForTeacher(planSlots(target,ownPlans)) : [];
-    return `<article class="card" data-subject="${esc(subject.id)}"><div class="head"><div><h2>${title}</h2>${groupDetails}<p class="meta">${esc(subject.grade_level)} · ${subject.term == null ? 'ทั้งปี '+esc(year) : 'ภาค '+esc(subject.term)+'/'+esc(year)}${kg ? ' · แผนรายสัปดาห์' : ''}</p></div>${!kg && !summary.submitted ? '<span class="st none">✕ ยังไม่มีแผน</span>' : ''}</div>
-      ${kg && !summary.submitted ? '<p class="hint">ยังไม่ได้ส่งแผนสัปดาห์ใด · ตั้งจำนวนแผนแล้วส่งแผนสัปดาห์ที่ 1</p>' : !target ? '<p class="hint">ตั้งจำนวนแผนของวิชานี้ก่อน แล้วค่อยส่งแผนทีละรายการ</p>' : ''}
+    return `<article class="card" data-subject="${esc(subject.id)}"><div class="head"><div><h2>${title}</h2>${groupDetails}<p class="meta">${esc(subject.grade_level)} · ${subject.term == null ? 'ทั้งปี '+esc(year) : 'ภาค '+esc(subject.term)+'/'+esc(year)}${kg ? ' · แผนรายสัปดาห์' : ''}</p></div>${!kg && !summary.submitted && !untracked ? '<span class="st none">✕ ยังไม่มีแผน</span>' : ''}</div>
+      ${untracked ? '<p class="hint">หลักสูตรนี้ยังไม่ต้องส่งแผน ถ้าต้องการส่งก็ทำได้</p>' : kg && !summary.submitted ? '<p class="hint">ยังไม่ได้ส่งแผนสัปดาห์ใด · ตั้งจำนวนแผนแล้วส่งแผนสัปดาห์ที่ 1</p>' : !target ? '<p class="hint">ตั้งจำนวนแผนของวิชานี้ก่อน แล้วค่อยส่งแผนทีละรายการ</p>' : ''}
       <form class="target" data-subject="${esc(subject.id)}" novalidate><label for="count-${esc(subject.id)}">จำนวนแผนทั้ง${subject.term == null ? 'ปี' : 'ภาค'}${kg ? ' (สัปดาห์)' : ''}</label><input id="count-${esc(subject.id)}" name="plan_count" type="number" inputmode="numeric" min="1" max="60" step="1" required value="${target?.plan_count || ''}" aria-describedby="count-error-${esc(subject.id)}"><button class="ghost" type="submit">บันทึก</button><span id="count-error-${esc(subject.id)}" class="err" role="alert"></span></form>
       ${kg ? `<div class="kg-progress" role="status" aria-atomic="true"><span class="st ${summary.submitted ? 'ok' : ''}">ส่งแผน ${summary.submitted}/${summary.target || '—'} สัปดาห์</span>${summary.submitted ? `<span class="st ${summary.missingAssessment ? 'fix' : 'ok'}">ไฟล์วัดผล ${summary.submitted-summary.missingAssessment}/${summary.submitted}</span>` : ''}<span data-kg-log-count class="st ${progress.tone}">${progress.text}</span></div><ul class="plans">${slots.map(({seq,plan}) => planRow(subject,seq,plan)).join('')}</ul>` : target ? `<div class="prog"><div class="bar" role="img" aria-label="ส่งแล้ว ${summary.submitted} จาก ${summary.target} แผน ผ่าน ${summary.passed} รอตรวจซ้ำ ${summary.waiting} ส่งแล้ว ${summary.sent} ขอให้แก้ ${summary.fix}"><i class="b-ok" style="width:${summary.passed/Math.max(summary.target,summary.submitted)*100}%"></i><i class="b-wait" style="width:${summary.waiting/Math.max(summary.target,summary.submitted)*100}%"></i><i class="b-fix" style="width:${summary.fix/Math.max(summary.target,summary.submitted)*100}%"></i><i class="b-sent" style="width:${summary.sent/Math.max(summary.target,summary.submitted)*100}%"></i></div><b>ส่งแล้ว ${summary.submitted}/${summary.target}</b></div><p class="legend">✓ ผ่าน ${summary.passed} · ⚠ ขอให้แก้ ${summary.fix} · ◷ รอตรวจซ้ำ ${summary.waiting} · ✓ ส่งแล้ว ${summary.sent} · ยังไม่ส่ง ${summary.missing}</p><ul class="plans">${slots.map(({seq,plan}) => planRow(subject, seq, plan)).join('')}</ul>` : ''}</article>`;
   }
@@ -300,9 +301,10 @@ if (!session) {} else {
     const token = ++loadToken, selectedYear = year;
     $('subjects').innerHTML = '<div class="card" role="status">กำลังโหลดวิชาและแผนการสอน…</div>';
     try {
-      const [subjectResult,groups] = await Promise.all([
+      const [subjectResult,groups,untrackedIds] = await Promise.all([
         sb.from('subjects').select(SUBJECT_COLUMNS).eq('owner_id',session.user.id).eq('year',selectedYear),
-        loadPlanGroupRows(() => fetchAllRows(() => sb.rpc('lesson_plan_groups',{p_year:selectedYear}),'subject_id'))
+        loadPlanGroupRows(() => fetchAllRows(() => sb.rpc('lesson_plan_groups',{p_year:selectedYear}),'subject_id')),
+        loadUntrackedCurriculumIds('track_lesson_plans')
       ]);
       const rows = check(subjectResult);
       const ids = rows.map(row => row.id);
@@ -328,6 +330,7 @@ if (!session) {} else {
       groupParents = new Map((parentResult.data || []).map(parent => [parent.id,parent]));
       kgLogs.clear();
       for (const log of logRows) kgLogs.set(log.plan_id,log);
+      untrackedCurriculumIds = untrackedIds;
       subjects = visibleSubjects; targets = targetRows; plans = planRows; render(); focusLinkedPlan();
     } catch (error) { if (token !== loadToken) return; subjects = []; targets = []; plans = []; groupParents.clear(); renderAckBanner(); $('subjects').innerHTML = '<div class="card empty">โหลดข้อมูลไม่สำเร็จ ลองเปิดหน้านี้ใหม่อีกครั้ง</div>'; toast(error.message,false); }
   }

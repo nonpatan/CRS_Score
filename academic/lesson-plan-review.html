@@ -82,7 +82,6 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
 }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
-<script type="importmap">{"imports":{"../supabase-client.js?v=20261224-5":"../supabase-client.js?k4=20261224-2"}}</script>
 </head><body><div class="wrap"><header>
 <h1>ตรวจแผนการสอน</h1><p class="hint">ตรวจแผนและเอกสารวัดผลที่ครูส่ง ให้ดาวและข้อเสนอแนะ และดูว่าวิชาไหนยังไม่มีแผน</p>
 <div class="nav"><a href="index.html">ภาพรวมวิชาการ</a> · <a href="lesson-plans.html">แผนการสอนของฉัน</a> · <a href="lesson-plan-review.html">ตรวจแผนการสอน</a> · <a href="#" id="btn-signout">ออกจากระบบ</a></div>
@@ -109,12 +108,12 @@ table.cov { width:100%; border-collapse:collapse; table-layout:fixed; font-size:
     <button id="print-coverage" type="button" class="ghost no-print" disabled>พิมพ์รายงานติดตาม</button>
   </div>
 </div>
-<div id="coverage-results" hidden><div id="kpis" class="kpis"></div><div class="card"><p class="hint">จำนวนเป้ารวมไม่นับวิชาที่ยังไม่ตั้งจำนวนแผน</p><table class="cov"><caption id="coverage-caption" class="section">ความครบของแผนการสอน แยกตามชั้น</caption><thead><tr><th scope="col">วิชา</th><th id="coverage-column" scope="col">ครู</th><th scope="col">สถานะ</th><th scope="col" class="num">ส่ง/เป้า</th><th scope="col" class="num">ผ่าน</th><th scope="col" class="num">รอตรวจซ้ำ</th><th scope="col" class="num">ขอแก้</th><th scope="col" class="num">สุ่มตรวจ</th></tr></thead><tbody id="coverage-body"></tbody></table><p id="coverage-empty" class="empty" hidden>ไม่มีวิชาตรงกับตัวกรองนี้</p></div></div></section></div>
+<div id="coverage-results" hidden><div id="kpis" class="kpis"></div><div class="card"><p class="hint">จำนวนเป้ารวมไม่นับวิชาที่ยังไม่ตั้งจำนวนแผน</p><p id="untracked-note" class="hint" hidden></p><table class="cov"><caption id="coverage-caption" class="section">ความครบของแผนการสอน แยกตามชั้น</caption><thead><tr><th scope="col">วิชา</th><th id="coverage-column" scope="col">ครู</th><th scope="col">สถานะ</th><th scope="col" class="num">ส่ง/เป้า</th><th scope="col" class="num">ผ่าน</th><th scope="col" class="num">รอตรวจซ้ำ</th><th scope="col" class="num">ขอแก้</th><th scope="col" class="num">สุ่มตรวจ</th></tr></thead><tbody id="coverage-body"></tbody></table><p id="coverage-empty" class="empty" hidden>ไม่มีวิชาตรงกับตัวกรองนี้</p></div></div></section></div>
 <section id="print-report" aria-label="รายงานติดตามการส่งแผนการสอน"></section>
 <div id="toast" class="toast" role="status" aria-live="polite"></div></main></div>
 <script type="module">
-import { sb, requireAuth, signOut, getProfile, getAcademicYears, getActiveYear, setActiveYear, academicYearOf, academicTermOf, GRADE_ORDER, fetchAllRows } from '../supabase-client.js?k4=20261224-2';
-import { kgAssessmentMissing, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, samplingSummary, queueLabel, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText } from './lesson-plans.js?v=13';
+import { sb, requireAuth, signOut, getProfile, getAcademicYears, getActiveYear, setActiveYear, academicYearOf, academicTermOf, GRADE_ORDER, fetchAllRows, loadUntrackedCurriculumIds } from '../supabase-client.js?v=20261226-1';
+import { kgAssessmentMissing, isIntegratedParent, applyPlanGroups, loadPlanGroupRows, summarizeSubjectPlans, samplingSummary, queueLabel, subjectsForPlanTerm, PLAN_COLUMNS, SUBJECT_COLUMNS, linkifyText } from './lesson-plans.js?v=14';
 import { wireDocLinks } from "../shared/doc-files.js?v=20261222-1";
 const session = await requireAuth();
 if (!session) {} else {
@@ -159,17 +158,21 @@ if (!session) {} else {
   const recheckQueue = () => coverage ? coverage.plans
     .filter(plan => reviewableDocs(plan).some(([key]) => plan[key+'_status'] === 'รอตรวจ'))
     .sort((a,b) => String(a.submitted_at).localeCompare(String(b.submitted_at)) || a.id.localeCompare(b.id)) : [];
-  const subjectRows = () => coverage ? subjectsForPlanTerm(coverage.subjects,{year,term}).map(subject => ({
+  const isUntrackedSubject = subject => Boolean(coverage?.untrackedCurriculumIds?.has(subject?.curriculum_id));
+  const allSubjectRows = () => coverage ? subjectsForPlanTerm(coverage.subjects,{year,term}).map(subject => ({
     subject,
+    untracked:isUntrackedSubject(subject),
     summary:summarizeSubjectPlans({target:coverage.targets.find(row => row.subject_id === subject.id),plans:subjectPlans(subject.id),kindergarten:isKg(subject)}),
     sampling:sampleFor(subject.id)
   })) : [];
+  const subjectRows = () => allSubjectRows().filter(row => !row.untracked);
+  const untrackedSubjectCount = () => allSubjectRows().filter(row => row.untracked).length;
   function renderQueue() {
     const queue = recheckQueue();
     $('queue-count').textContent = 'ตรวจซ้ำ '+queue.length+' แผน';
     $('queue').innerHTML = queue.map(plan => { const subject = subjectFor(plan); return `<li><button type="button" data-plan="${esc(plan.id)}" aria-current="${plan.id === selectedId}"><strong>${esc(subjectName(subject))} · ${weekLabel(plan,subject)}</strong><span class="meta">${esc(plan.created_by_name || 'ไม่ระบุชื่อครู')} · ${esc(subject?.grade_level || '')} · ${esc(queueLabel(plan))}</span><span class="meta">ส่ง ${esc(date(plan.submitted_at))}</span></button></li>`; }).join('');
     $('queue-empty').hidden = queue.length > 0;
-    const rows = subjectRows().filter(row => row.summary.submitted > 0 && ($('show-all').checked || !row.sampling.done));
+    const rows = allSubjectRows().filter(row => row.summary.submitted > 0 && ($('show-all').checked || (!row.untracked && !row.sampling.done)));
     $('sample-count').textContent = rows.length+' วิชา';
     $('sample-subjects').innerHTML = rows.map(({subject,summary,sampling}) => `<li><button type="button" data-subject="${esc(subject.id)}" aria-current="${subject.id === selectedSubjectId}"><strong>${esc(subjectName(subject))}</strong>${missingAssessmentCount(summary)}<span class="meta">${subjectMeta(subject)} · ${esc(coverage.profiles.get(subject.owner_id) || 'ไม่ระบุชื่อครู')}</span><span>สุ่มแล้ว ${sampling.sampled}/${sampling.target} · ส่งแล้ว ${summary.submitted} แผน</span></button></li>`).join('');
     $('sample-empty').hidden = rows.length > 0; $('sample-empty').textContent = $('show-all').checked ? 'ไม่มีวิชาที่ส่งแผนในช่วงนี้' : 'ทุกวิชาสุ่มตรวจครบแล้ว';
@@ -460,7 +463,8 @@ if (!session) {} else {
     if (!yearLoads.has(selectedYear)) yearLoads.set(selectedYear,(async () => {
       const subjects = check(await fetchAllRows(() => sb.from('subjects').select(SUBJECT_COLUMNS).eq('year',selectedYear)));
       const owners = [...new Set(subjects.map(row => row.owner_id).filter(Boolean))], empty = {data:[],error:null};
-      const [groups,...results] = await Promise.all([
+      const [untrackedCurriculumIds,groups,...results] = await Promise.all([
+        loadUntrackedCurriculumIds('track_lesson_plans'),
         loadPlanGroupRows(() => fetchAllRows(() => sb.rpc('lesson_plan_groups',{p_year:selectedYear}),'subject_id')),
         subjects.length ? fetchAllRows(() => sb.from('integration_members').select('integrated_subject_id,member_subject_id,subjects!integration_members_integrated_subject_id_fkey!inner(year)').eq('subjects.year',selectedYear),['integrated_subject_id','member_subject_id']) : empty,
         subjects.length ? fetchAllRows(() => sb.from('lesson_plan_targets').select('subject_id,plan_count,subjects!inner(year)').eq('subjects.year',selectedYear),'subject_id') : empty,
@@ -476,7 +480,7 @@ if (!session) {} else {
       const withoutSubject = ({subjects:embeddedSubject,...row}) => row;
       const memberRows = membersResult.map(withoutSubject), targetRows = targetsResult.map(withoutSubject), planRows = plansResult.map(withoutSubject), samplingRows = samplingResult.map(withoutSubject);
       const visibleSubjects = applyPlanGroups(subjects.filter(subject => !isIntegratedParent(subject,memberRows)),groups), visibleIds = new Set(visibleSubjects.map(subject => subject.id));
-      const data = {year:selectedYear,subjects:visibleSubjects,allSubjects:subjects,members:memberRows,targets:targetRows,plans:planRows.filter(plan => visibleIds.has(plan.subject_id)),profiles:new Map(profileRows.map(row => [row.id,row.name || row.email || 'ไม่ระบุชื่อครู'])),sampling:new Map(samplingRows.map(row => [row.subject_id,row.sample_count])),defaultCount};
+      const data = {year:selectedYear,subjects:visibleSubjects,allSubjects:subjects,untrackedCurriculumIds,members:memberRows,targets:targetRows,plans:planRows.filter(plan => visibleIds.has(plan.subject_id)),profiles:new Map(profileRows.map(row => [row.id,row.name || row.email || 'ไม่ระบุชื่อครู'])),sampling:new Map(samplingRows.map(row => [row.subject_id,row.sample_count])),defaultCount};
       yearCache.set(selectedYear,data); return data;
     })());
     try {
@@ -503,7 +507,10 @@ if (!session) {} else {
     $('coverage-caption').textContent = 'ความครบของแผนการสอน '+(byTeacher ? 'แยกตามครู' : 'แยกตามชั้น');
     const column = byTeacher ? 'ชั้น/ภาค' : 'ครู';
     $('coverage-column').textContent = column;
-    if (!coverage) { $('chips').replaceChildren(); return; }
+    if (!coverage) { $('chips').replaceChildren(); $('untracked-note').hidden = true; $('untracked-note').textContent = ''; return; }
+    const untrackedCount = untrackedSubjectCount();
+    $('untracked-note').hidden = untrackedCount === 0;
+    $('untracked-note').textContent = untrackedCount > 0 ? `ไม่นับ ${untrackedCount} วิชาของหลักสูตรที่ไม่ได้ตามแผน` : '';
     $('chips').innerHTML = chipLabels.map(([key,label]) => `<button type="button" data-chip="${key}" aria-pressed="${key === chip}">${label} (${rows.filter(row => matches(row,key)).length})</button>`).join('');
     const submitted = rows.reduce((total,row) => total+row.summary.submitted,0), target = rows.reduce((total,row) => total+row.summary.target,0);
     const ids = new Set(rows.map(row => row.subject.id)), waiting = recheckQueue().filter(plan => ids.has(plan.subject_id)).length;
@@ -546,10 +553,13 @@ if (!session) {} else {
     report.classList.toggle('print-per-teacher',perTeacher);
     const termLabel = hasSecondaryCoverage() ? ' · มัธยม ภาค '+esc(term) : '';
     const filterLabel = chipLabels.find(([key]) => key === chip)[1];
+    const untrackedCount = untrackedSubjectCount();
+    const untrackedLine = untrackedCount > 0 ? `<p>ไม่นับ ${untrackedCount} วิชาของหลักสูตรที่ไม่ได้ตามแผน</p>` : '';
     const heading = `<div class="print-heading"><img src="../logo.png" alt="ตราโรงเรียน"><div>
       <h1>รายงานติดตามการส่งแผนการสอน แยกรายครู</h1>
       <p>ปีการศึกษา ${esc(year)}${termLabel} · ประถม/อนุบาล ทั้งปี</p>
       <p>ตัวกรอง: ${esc(filterLabel)} · พิมพ์เมื่อ ${esc(date(Date.now()))}</p>
+      ${untrackedLine}
     </div></div>`;
     const teachers = groups.filter(group => group.ownerId);
     const teacherCount = state => teachers.filter(group => group.state === state).length;

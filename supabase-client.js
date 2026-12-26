@@ -2463,6 +2463,30 @@ export function loadIslamicCurriculumIds() {
   return islamicIdsRequest;
 }
 
+let curriculumTrackingRequest;
+
+function loadCurriculumTracking() {
+  curriculumTrackingRequest ??= fetchAllRows(() => sb.from("curricula")
+    .select("id,track_lesson_plans,track_theme_works"))
+    .then(({ data, error }) => {
+      if (error) throw new Error("โหลดการตั้งค่าติดตามหลักสูตรไม่สำเร็จ: " + error.message);
+      return data || [];
+    })
+    .catch(error => {
+      curriculumTrackingRequest = undefined;
+      throw error;
+    });
+  return curriculumTrackingRequest;
+}
+
+export async function loadUntrackedCurriculumIds(field) {
+  if (field !== "track_lesson_plans" && field !== "track_theme_works") {
+    throw new Error("ฟิลด์ติดตามหลักสูตรไม่ถูกต้อง: " + field);
+  }
+  const rows = await loadCurriculumTracking();
+  return new Set(rows.filter(row => row[field] === false).map(row => row.id));
+}
+
 export function isIslamicSubject(subject, islamicIds) {
   return islamicIds.has(subject?.curriculum_id);
 }
@@ -8628,7 +8652,24 @@ export function redFlagDeadlines(flag, holidays = new Set(), today = null, days 
 export async function loadEvalWorkFacts(assignmentId) {
   const { data, error } = await sb.rpc("eval_work_facts", { p_assignment_id: assignmentId });
   if (error) throw error;
-  return data;
+  const themeSubjects = data?.theme?.subjects;
+  if (!Array.isArray(themeSubjects) || !themeSubjects.length) return data;
+  const untrackedIds = await loadUntrackedCurriculumIds("track_theme_works");
+  if (!untrackedIds.size) return data;
+  const ids = [...new Set(themeSubjects.map(subject => subject?.id).filter(Boolean))];
+  if (!ids.length) return data;
+  const { data:rows, error:subjectError } = await fetchAllRowsByIds(
+    chunk => sb.from("subjects").select("id,curriculum_id").in("id", chunk),
+    ids
+  );
+  if (subjectError) throw new Error("โหลดหลักสูตรของวิชาไม่สำเร็จ: " + subjectError.message);
+  const curriculumById = new Map((rows || []).map(row => [row.id, row.curriculum_id]));
+  const subjects = themeSubjects.filter(subject => !untrackedIds.has(curriculumById.get(subject.id)));
+  const keptIds = new Set(subjects.map(subject => subject.id));
+  const members = Array.isArray(data.theme.members)
+    ? data.theme.members.filter(member => keptIds.has(member.integrated_subject_id) && keptIds.has(member.member_subject_id))
+    : data.theme.members;
+  return { ...data, theme: { ...data.theme, subjects, members } };
 }
 
 // ---------- ผลงานนักเรียน ----------
@@ -9811,12 +9852,16 @@ async function loadThemeWorkDueReminder({ year, userId, today } = {}) {
     if (error || data?.session?.user?.id !== userId) throw new Error("เซสชันหมดอายุ");
   };
   await requireMySession();
-  const { data:owned, error:subjectError } = await sb.from("subjects")
-    .select("id,name,code,year,term,grade_level,owner_id,subject_type")
-    .eq("year", year).eq("owner_id", userId);
+  const [{ data:allOwned, error:subjectError }, untrackedIds] = await Promise.all([
+    sb.from("subjects")
+      .select("id,name,code,year,term,grade_level,owner_id,subject_type,curriculum_id")
+      .eq("year", year).eq("owner_id", userId),
+    loadUntrackedCurriculumIds("track_theme_works")
+  ]);
   if (subjectError) throw new Error("โหลดวิชาของฉันไม่สำเร็จ: " + subjectError.message);
   await requireMySession();
-  const ownedIds = (owned || []).map(subject => subject.id);
+  const owned = (allOwned || []).filter(subject => !untrackedIds.has(subject.curriculum_id));
+  const ownedIds = owned.map(subject => subject.id);
   if (!ownedIds.length) return null;
   const { data:childLinks, error:childError } = await sb.from("integration_members")
     .select("integrated_subject_id,member_subject_id").in("member_subject_id", ownedIds);
@@ -9901,7 +9946,7 @@ export function validateThemeWorkForm({ workName, themeUrl, status, note, nextPl
 export async function loadThemeWorkData({ year, term }) {
   const requests = [
     ["subjects", fetchAllRows(() => sb.from("subjects")
-      .select("id,name,code,year,term,grade_level,owner_id,subject_type").eq("year", year))],
+      .select("id,name,code,year,term,grade_level,owner_id,subject_type,curriculum_id").eq("year", year))],
     ["members", fetchAllRows(() => sb.from("integration_members")
       .select("integrated_subject_id,member_subject_id"), ["integrated_subject_id", "member_subject_id"])],
     ["works", fetchAllRows(() => sb.from("theme_works").select("*").eq("term", term))],
@@ -9912,12 +9957,16 @@ export async function loadThemeWorkData({ year, term }) {
     ["windows", fetchAllRows(() => sb.from("theme_work_windows").select("*")
       .eq("year", year).eq("term", term), ["year", "term"])]
   ];
-  const values = await Promise.all(requests.map(async ([label, request]) => {
-    const result = await request;
-    if (result.error) throw new Error(`โหลด${label}ไม่สำเร็จ: ${result.error.message}`);
-    return result.data || [];
-  }));
-  const [subjects, allMembers, allWorks, allParts, allExemptions, departed, profiles, windows] = values;
+  const [untrackedIds, ...values] = await Promise.all([
+    loadUntrackedCurriculumIds("track_theme_works"),
+    ...requests.map(async ([label, request]) => {
+      const result = await request;
+      if (result.error) throw new Error(`โหลด${label}ไม่สำเร็จ: ${result.error.message}`);
+      return result.data || [];
+    })
+  ]);
+  const [allSubjects, allMembers, allWorks, allParts, allExemptions, departed, profiles, windows] = values;
+  const subjects = allSubjects.filter(subject => !untrackedIds.has(subject.curriculum_id));
   const subjectIds = new Set(subjects.map(subject => subject.id));
   const members = allMembers.filter(member => subjectIds.has(member.integrated_subject_id)
     && subjectIds.has(member.member_subject_id));

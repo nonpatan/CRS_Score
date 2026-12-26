@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds, isRegularStudent, isAutoPresentStudent, isAutoAbsentStudent, GRADE_ORDER,
   getActiveYear, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, isKindergartenSubject,
-  loadIslamicCurriculumIds, isIslamicSubject } from "../supabase-client.js?v=20261224-5";
+  loadIslamicCurriculumIds, isIslamicSubject } from "../supabase-client.js?v=20261226-1";
 import { gradeDate, gradeEscape, gradeRpc, installGradeStyles } from "./grade-lock.js?v=9";
 
 const today = () => toDateStr(bangkokNow());
