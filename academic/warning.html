@@ -219,6 +219,18 @@
   html body .academic-content #results > .card,
   html body .academic-content #result-area > .card { margin-bottom: 16px !important; }
   [hidden] { display: none !important; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .curriculum-filter { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .curriculum-filter-label { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .choice-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choice-buttons button { min-height: 44px; min-width: 44px; padding: 8px 12px; line-height: 1.25; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; max-width: 100%; }
+  .choice-buttons button:hover { border-color: var(--teal); background: var(--teal-soft); }
+  .choice-buttons button[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); color: var(--white); font-weight: 600; }
+  .choice-buttons button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+  .curriculum-filter-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); font-weight: 400; }
+  .curriculum-empty { text-align: center; }
+  .curriculum-empty p { margin: 0 0 10px; }
+  .curriculum-empty .ghost { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--teal-soft); color: var(--teal); font: inherit; font-weight: 600; cursor: pointer; }
   .letter-settings h2 { margin: 0 0 12px; font-size: 17px; }
   .letter-settings .hint { font-size: 13px; margin-top: 4px; font-weight: 400; }
   .report-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
@@ -326,7 +338,7 @@
       <a href="rollover.html">ขึ้นปีใหม่</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261226-1"></script>
+    <script src="../app-shell.js?v=20261226-2"></script>
     <script>
       (function(){
         var navLinks = document.querySelectorAll('.nav a');
@@ -366,6 +378,7 @@
   </div>
 
   <div id="results"></div>
+  <span id="curriculum-filter-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></span>
   <div class="card letter-settings" id="letter-settings" hidden>
     <h2>ตั้งค่าหนังสือติดตาม</h2>
     <div class="row2">
@@ -397,9 +410,9 @@
     getSetting, homeroomAuditRoomLabel, SCHOOL_LETTER_CSS, renderSchoolLetter,
     bangkokNow, toDateStr, addDaysStr, thaiLetterDateText, thaiShortDateText,
     loadLetterSigners, listHomeroomTeachers, issueStudentLetter, loadIssuedLetters,
-    loadIslamicCurriculumIds, isIslamicSubject,
+    loadIslamicCurriculumIds, isIslamicSubject, subjectNameWithCurriculum,
     bindDatePickOnly, DATE_PICK_ONLY_NOTE, TIME_PICK_ONLY_NOTE
-  } from "../supabase-client.js?v=20261226-3";
+  } from "../supabase-client.js?v=20261226-4";
 
   document.head.insertAdjacentHTML("beforeend", `<style>${SCHOOL_LETTER_CSS}</style>`);
 
@@ -412,9 +425,13 @@
   const elMeetTime = document.getElementById("meet-time");
   const btnCheck = document.getElementById("btn-check");
   const elResults = document.getElementById("results");
+  const elCurriculumStatus = document.getElementById("curriculum-filter-status");
   const elPrintArea = document.getElementById("print-area");
   const toast = document.getElementById("toast");
   let flaggedStudents = [];
+  let viewFlaggedStudents = [];
+  let activeCurriculumFilter = "all";
+  let hasBothCurricula = false;
   let issuedLettersByStudent = new Map();
   let teachersByRoom = new Map();
   let signerByRoom = new Map();
@@ -458,14 +475,15 @@
 
   // วิชาย่อยเป็นเพียงคำอธิบายของยอดรวมบูรณาการ — คำนวณด้วยสูตรกลางทีละวิชา
   // และกรองเฉพาะวิชาที่เด็กลงทะเบียนจริงเท่านั้น
-  function buildIntegratedParts(item, studentId, enrollMap, warnPercent, primary = false) {
+  function buildIntegratedParts(item, studentId, enrollMap, warnPercent, primary = false, islamicIds = null) {
     return item.membersData
       .filter(mem => enrollMap[mem.subj.id] && enrollMap[mem.subj.id].has(studentId))
       .map(mem => {
         const risk = primary
           ? computeAttendanceRisk(studentId, [mem.data], { warnPercent, primary: true })
           : computeAttendanceRisk(studentId, [mem.data], { warnPercent });
-        return { name: mem.subj.code + " " + mem.subj.name, ...risk };
+        const subjName = islamicIds ? subjectNameWithCurriculum(mem.subj, islamicIds) : mem.subj.name;
+        return { name: mem.subj.code + " " + subjName, ...risk };
       })
       .sort((a, b) => b.percent - a.percent);
   }
@@ -666,14 +684,26 @@
 
     elYear.addEventListener("change", () => {
       setActiveYear(elYear.value);
+      activeCurriculumFilter = "all";
+      hasBothCurricula = false;
+      elCurriculumStatus.textContent = "";
+      elLetterSettings.hidden = true;
       elResults.innerHTML = "";
     });
     elTerm.addEventListener("change", () => {
+      activeCurriculumFilter = "all";
+      hasBothCurricula = false;
+      elCurriculumStatus.textContent = "";
+      elLetterSettings.hidden = true;
       elResults.innerHTML = "";
     });
 
     elGrade.addEventListener("change", () => {
       updateTermAvailability();
+      activeCurriculumFilter = "all";
+      hasBothCurricula = false;
+      elCurriculumStatus.textContent = "";
+      elLetterSettings.hidden = true;
       elResults.innerHTML = "";
     });
 
@@ -801,13 +831,60 @@ function warningKpis(students, total, primary, warnPercent) {
     : [{ filter: "retake", label: "เรียนซ้ำรายวิชา (ขาด > 40%)", tone: "bad" }, { filter: "critical", label: "เข้าข่าย มส. (> 20%)", tone: "bad" }, { filter: "risk", label: "เสี่ยง (≥ " + warnPercent + "%)", tone: "mid" }];
   return [...items.map(item => ({ ...item, count: students.filter(student => warningCategory(student, primary) === item.filter).length })), { label: "ปกติ", tone: "good", count: total - students.length }];
 }
-function decorateWarningReport(total, grade, warnPercent) {
+function curriculumFilterSheetLabel(filter) {
+  if (filter === "สามัญ") return "เฉพาะวิชาสายสามัญ";
+  if (filter === "อิสลามศึกษา") return "เฉพาะวิชาอิสลามศึกษา";
+  return "";
+}
+function filterWarningStudents(students, curriculumFilter) {
+  if (!curriculumFilter || curriculumFilter === "all") return students;
+  const studentRank = item => item.retake ? 2 : item.critical ? 1 : 0;
+  return students
+    .map(item => {
+      const riskySubjects = item.riskySubjects.filter(subject => subject.curriculum === curriculumFilter);
+      if (!riskySubjects.length) return null;
+      const maxPct = riskySubjects.reduce((max, subject) => Math.max(max, subject.pct), 0);
+      return {
+        ...item,
+        riskySubjects,
+        maxPct,
+        retake: riskySubjects.some(subject => subject.retake),
+        critical: riskySubjects.some(subject => subject.critical)
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => studentRank(b) - studentRank(a) || b.maxPct - a.maxPct);
+}
+function curriculumFilterBarHtml(students, activeFilter) {
+  const counts = {
+    all: students.length,
+    "สามัญ": students.filter(item => item.riskySubjects.some(subject => subject.curriculum === "สามัญ")).length,
+    "อิสลามศึกษา": students.filter(item => item.riskySubjects.some(subject => subject.curriculum === "อิสลามศึกษา")).length
+  };
+  const choices = [
+    ["all", "ทุกหลักสูตร"],
+    ["สามัญ", "สามัญ"],
+    ["อิสลามศึกษา", "อิสลามศึกษา"]
+  ];
+  const note = activeFilter !== "all"
+    ? "<p class='curriculum-filter-note'>หนังสือแจ้งผู้ปกครองรวมทุกหลักสูตรเสมอ</p>"
+    : "";
+  return "<div class='curriculum-filter no-print'><div class='curriculum-filter-label' id='curriculum-filter-label'>หลักสูตร (จำนวนนักเรียนที่เสี่ยง)</div>" +
+    "<div class='choice-buttons' role='group' aria-labelledby='curriculum-filter-label'>" +
+    choices.map(([key, label]) => {
+      const active = activeFilter === key;
+      return `<button type='button' data-curriculum-filter='${escapeHtml(key)}' aria-pressed='${active}'>${active ? "<span class='choice-check' aria-hidden='true'>✓</span>" : ""}${escapeHtml(label)} ${counts[key]} คน</button>`;
+    }).join("") +
+    "</div>" + note + "</div>";
+}
+function decorateWarningReport(total, grade, warnPercent, students = flaggedStudents) {
   const primary = isPrimaryGrade(grade);
   const summary = elResults.firstElementChild;
   summary.classList.add("summary-line");
-  summary.insertAdjacentHTML("beforeend", reportKpiHtml(warningKpis(flaggedStudents, total, primary, warnPercent)));
-  mountLetterSettings(signerPickerHtml(grade));
-  decorateStudentRows(flaggedStudents.map(item => warningCategory(item, primary)), flaggedStudents.map(item => {
+  summary.insertAdjacentHTML("beforeend", reportKpiHtml(warningKpis(students, total, primary, warnPercent)));
+  mountLetterSettings(signerPickerHtml(grade), students.length > 0);
+  if (!students.length) return;
+  decorateStudentRows(students.map(item => warningCategory(item, primary)), students.map(item => {
     const categories = primary ? [["critical", "ไม่ถึง 80%"], ["risk", "เฝ้าระวัง"]] : [["retake", "เรียนซ้ำ"], ["critical", "มส."], ["risk", "เสี่ยง"]];
     return categories.map(([category, label]) => {
       const count = item.riskySubjects.filter(subject => warningCategory(subject, primary) === category).length;
@@ -839,7 +916,7 @@ function decorateWarningReport(total, grade, warnPercent) {
       }).join("")}</div><p class="ms-list-message" id="ms-list-message" role="alert" hidden></p></div>`;
   }
 
-  function renderRoomMsList(students, { grade, year, term, classroom, total, dateText }, signers = {}) {
+  function renderRoomMsList(students, { grade, year, term, classroom, total, dateText, curriculumLabel = "" }, signers = {}) {
     const room = homeroomAuditRoomLabel({ grade_level: grade, classroom });
     const retakeCount = students.filter(item => item.riskySubjects.some(subject => subject.retake)).length;
     const bodies = students.map((item, index) => {
@@ -858,7 +935,7 @@ function decorateWarningReport(total, grade, warnPercent) {
       <img class="ms-list-logo" src="../logo.png" alt="ตราโรงเรียน">
       <div class="ms-list-school">${escapeHtml(schoolName)}</div>
       <h1 class="ms-list-title">รายชื่อนักเรียนที่ไม่มีสิทธิ์สอบ (มส.) และต้องเรียนซ้ำรายวิชา</h1>
-      <div>ชั้น ${escapeHtml(room)} · ภาคเรียนที่ ${escapeHtml(term)} ปีการศึกษา ${escapeHtml(year)} · ข้อมูล ณ วันที่ ${escapeHtml(dateText)}</div></div>
+      <div>ชั้น ${escapeHtml(room)} · ภาคเรียนที่ ${escapeHtml(term)} ปีการศึกษา ${escapeHtml(year)}${curriculumLabel ? ` · ${escapeHtml(curriculumLabel)}` : ""} · ข้อมูล ณ วันที่ ${escapeHtml(dateText)}</div></div>
       <table class="ms-list-table"><colgroup><col style="width:5%"><col style="width:10%"><col style="width:19%"><col style="width:27%"><col style="width:12%"><col style="width:8%"><col style="width:19%"></colgroup>
       <thead><tr><th>ที่</th><th>เลขประจำตัว</th><th>ชื่อ–สกุล</th><th>รายวิชา</th><th>ขาด/ทั้งหมด</th><th>ร้อยละ</th><th>สถานะ</th></tr></thead>${bodies}</table>
       <div class="ms-list-summary">สรุป: มส. (ชดเชยได้) ${escapeHtml(String(students.length - retakeCount))} คน · ต้องเรียนซ้ำรายวิชา ${escapeHtml(String(retakeCount))} คน · รวม ${escapeHtml(String(students.length))} คน จากนักเรียนทั้งห้อง ${escapeHtml(String(total))} คน</div>
@@ -867,7 +944,7 @@ function decorateWarningReport(total, grade, warnPercent) {
 
   async function printRoomMsList(classroom, button) {
     if (printing || !String(reportGrade || "").startsWith("ม.")) return;
-    const students = roomMsListStudents(flaggedStudents, classroom);
+    const students = roomMsListStudents(viewFlaggedStudents, classroom);
     if (!students.length) return;
     const message = elResults.querySelector("#ms-list-message");
     if (!reportTerm || !elTerm.value) {
@@ -880,7 +957,8 @@ function decorateWarningReport(total, grade, warnPercent) {
     const context = {
       grade: reportGrade, year: reportYear, term: reportTerm, classroom,
       total: reportTargetStudents.filter(student => String(student.classroom || "") === classroom).length,
-      dateText: thaiLetterDateText(toDateStr(bangkokNow()))
+      dateText: thaiLetterDateText(toDateStr(bangkokNow())),
+      curriculumLabel: curriculumFilterSheetLabel(activeCurriculumFilter)
     };
     const staffId = signerByRoom.get(classroom) || null;
     const pickedName = (teachersByRoom.get(classroom) || []).find(teacher => String(teacher.staffId) === String(staffId))?.fullName;
@@ -928,6 +1006,9 @@ function decorateWarningReport(total, grade, warnPercent) {
 
     btnCheck.disabled = true;
     btnCheck.textContent = "กำลังประมวลผล...";
+    activeCurriculumFilter = "all";
+    hasBothCurricula = false;
+    elCurriculumStatus.textContent = "";
     elLetterSettings.remove();
     elResults.innerHTML = "<div class='card hint'>กำลังโหลดข้อมูลการเข้าเรียนทุกรายวิชา...</div>";
 
@@ -966,11 +1047,12 @@ function decorateWarningReport(total, grade, warnPercent) {
 
       if (errSubj) throw errSubj;
       const islamicIds = await loadIslamicCurriculumIds();
-      const subjects = (data || []).filter(s => !isKindergartenSubject(s) && !isIslamicSubject(s, islamicIds));
+      const subjects = (data || []).filter(s => !isKindergartenSubject(s));
       if (subjects.length === 0) {
         elResults.innerHTML = "<div class='card hint'>ไม่พบรายวิชาที่เปิดสอนตามเงื่อนไขที่เลือก</div>";
         return;
       }
+      const subjectById = new Map(subjects.map(s => [s.id, s]));
       const subjectIds = subjects.map(s => s.id);
 
       // ดึงรายชื่อลงทะเบียนของทั้งชั้น แบ่งทั้งรหัสนักเรียนและวิชา
@@ -996,13 +1078,26 @@ function decorateWarningReport(total, grade, warnPercent) {
         enrollMap[e.subject_id].add(e.student_id);
       });
 
-      // จัดกลุ่ม member_subject_id ให้วิชาบูรณาการ
+      // จัดกลุ่ม member_subject_id ให้วิชาบูรณาการ — นับเฉพาะสมาชิกที่อยู่สายเดียวกับวิชาบูรณาการ
       const intMap = {};
+      const validMemberIds = new Set();
       (intMembers || []).forEach(m => {
-        if (!m.member || isKindergartenSubject(m.member) || isIslamicSubject(m.member, islamicIds)) return;
+        const parent = subjectById.get(m.integrated_subject_id);
+        if (!parent || !m.member || isKindergartenSubject(m.member)) return;
+        if (isIslamicSubject(m.member, islamicIds) !== isIslamicSubject(parent, islamicIds)) return;
         if (!intMap[m.integrated_subject_id]) intMap[m.integrated_subject_id] = [];
         intMap[m.integrated_subject_id].push(m);
+        validMemberIds.add(m.member_subject_id);
       });
+
+      const hasEnrolledTrack = wantIslamic => subjects.some(subj => {
+        if (isIslamicSubject(subj, islamicIds) !== wantIslamic) return false;
+        if (subj.subject_type === "บูรณาการ") {
+          return (intMap[subj.id] || []).some(m => enrollMap[m.member.id] && enrollMap[m.member.id].size > 0);
+        }
+        return !!(enrollMap[subj.id] && enrollMap[subj.id].size > 0);
+      });
+      hasBothCurricula = hasEnrolledTrack(false) && hasEnrolledTrack(true);
 
       const loadedSubjects = [];
       const sharedGradeWeights = await loadGradeWeights();
@@ -1058,19 +1153,19 @@ function decorateWarningReport(total, grade, warnPercent) {
               ? computeAttendanceRisk(stu.id, item.membersData.map(mem => mem.data), { warnPercent, primary: true })
               : computeAttendanceRisk(stu.id, item.membersData.map(mem => mem.data), { warnPercent });
             if (enrolledInAny && risk.risky) {
-              const parts = buildIntegratedParts(item, stu.id, enrollMap, warnPercent, isPrimaryGrade(grade));
+              const parts = buildIntegratedParts(item, stu.id, enrollMap, warnPercent, isPrimaryGrade(grade), islamicIds);
               if (risk.percent > maxPct) maxPct = risk.percent;
               riskySubjects.push({
-                name: s.code + " " + s.name + " (บูรณาการ)",
+                name: s.code + " " + subjectNameWithCurriculum(s, islamicIds) + " (บูรณาการ)",
+                curriculum: isIslamicSubject(s, islamicIds) ? "อิสลามศึกษา" : "สามัญ",
                 netMissed: risk.netMissed, rawMissed: risk.rawMissed, total: risk.totalBase,
                 pct: risk.percent, rawPct: risk.rawPercent, retake: risk.retake,
                 critical: risk.critical, level: risk.level, parts
               });
             }
           } else {
-            // วิชาพื้นฐาน (ข้ามวิชาที่เป็นสมาชิกบูรณาการ เพื่อไม่โชว์ซ้ำซ้อน)
-            // เช็คจาก integration_members ว่าเป็นสมาชิกไหม
-            const isMember = (intMembers || []).some(m => m.member_subject_id === s.id);
+            // วิชาพื้นฐาน (ข้ามวิชาที่เป็นสมาชิกบูรณาการในสายเดียวกัน เพื่อไม่โชว์ซ้ำซ้อน)
+            const isMember = validMemberIds.has(s.id);
             if (isMember) continue;
 
             // เช็คว่าลงทะเบียนไหม
@@ -1082,7 +1177,8 @@ function decorateWarningReport(total, grade, warnPercent) {
             if (risk.risky) {
               if (risk.percent > maxPct) maxPct = risk.percent;
               riskySubjects.push({
-                name: s.code + " " + s.name,
+                name: s.code + " " + subjectNameWithCurriculum(s, islamicIds),
+                curriculum: isIslamicSubject(s, islamicIds) ? "อิสลามศึกษา" : "สามัญ",
                 netMissed: risk.netMissed, rawMissed: risk.rawMissed, total: risk.totalBase,
                 pct: risk.percent, rawPct: risk.rawPercent, retake: risk.retake,
                 critical: risk.critical, level: risk.level
@@ -1104,34 +1200,66 @@ function decorateWarningReport(total, grade, warnPercent) {
         }
       }
 
+      reportGrade = grade;
+      reportYear = year;
+      reportTerm = term;
+      reportWarnPercent = warnPercent;
+      reportTargetStudents = targetStudents;
+
       if (flaggedStudents.length === 0) {
         teachersByRoom = new Map();
         signerByRoom = new Map();
+        viewFlaggedStudents = [];
         elResults.innerHTML = "<div class='card hint'>ไม่พบนักเรียนที่ถึงเกณฑ์เฝ้าระวังในชั้นนี้ (" + (isPrimaryGrade(grade) ? "ขาดดิบ" : "ขาดสุทธิ") + "ต่ำกว่า " + warnPercent + "%)</div>";
+        decorateWarningReport(targetStudents.length, grade, warnPercent, viewFlaggedStudents);
       } else {
         const studentRank = item => item.retake ? 2 : item.critical ? 1 : 0;
         flaggedStudents.sort((a,b) => studentRank(b) - studentRank(a) || b.maxPct - a.maxPct);
         await loadSignerChoices(flaggedStudents.map(item => item.stu), targetStudents, issuedLetters, year, grade);
+        renderWarningView();
+      }
 
-        const summaryText = `นักเรียนทั้งหมด ${targetStudents.length} คน · ${isPrimaryGrade(grade) ? "ขาดบ่อย" : "เสี่ยงติด มส."} <b>${flaggedStudents.length}</b> คน`;
-        // 🪤 คลาส `summary-line` ต้องอยู่บน .card เสมอ — app-shell.css มีกฎ
-        //    `.academic-warning #results > .summary-line:first-child { grid-column: 1 / -1 }`
-        //    ที่จอ >=1024px ถ้าย้ายคลาสไปไว้ข้างใน การ์ดจะหลุดกฎ กลายเป็นช่องซ้ายที่ถูกยืดสูง
-        //    เท่าการ์ดนักเรียนข้าง ๆ จนเป็นกล่องขาวโล่งครึ่งจอ (เกิดจริงในรอบ 76 ผู้ใช้ทัก)
-        let html = `<div class='card summary-line'>${summaryText}</div>`;
+    } catch (err) {
+      elResults.innerHTML = "<div class='card hint' style='color:var(--danger)'>เกิดข้อผิดพลาด: " + err.message + "</div>";
+    } finally {
+      btnCheck.disabled = false;
+      btnCheck.textContent = "ตรวจสอบความเสี่ยง";
+    }
+  }
 
-        for (const f of flaggedStudents) {
-          const type = isPrimaryGrade(grade) ? "warn" : f.critical ? "danger" : "warn";
-          const issuedLetter = issuedLettersByStudent.get(String(f.stu.id));
-          const badgeHtml = isPrimaryGrade(grade)
-            ? (f.critical ? "<span class='badge mid'>เวลาเรียนไม่ถึง 80%</span>" : "<span class='badge mid'>เฝ้าระวัง</span>")
-            : f.retake
-            ? "<span class='badge bad'>เรียนซ้ำรายวิชา (ขาด &gt;40%)</span>"
-            : f.critical
-              ? "<span class='badge bad'>วิกฤต · เข้าข่าย มส. (&gt;20%)</span>"
-              : "<span class='badge mid'>เสี่ยง (≥" + warnPercent + "%)</span>";
+  function renderWarningView({ restoreFocus = false, announce = false } = {}) {
+    const grade = reportGrade;
+    const warnPercent = reportWarnPercent;
+    const primary = isPrimaryGrade(grade);
+    viewFlaggedStudents = filterWarningStudents(flaggedStudents, activeCurriculumFilter);
+    elLetterSettings.remove();
 
-          html += `
+    const summaryText = `นักเรียนทั้งหมด ${reportTargetStudents.length} คน · ${primary ? "ขาดบ่อย" : "เสี่ยงติด มส."} <b>${viewFlaggedStudents.length}</b> คน`;
+    const filterBar = hasBothCurricula ? curriculumFilterBarHtml(flaggedStudents, activeCurriculumFilter) : "";
+    // 🪤 คลาส `summary-line` ต้องอยู่บน .card เสมอ — app-shell.css มีกฎ
+    //    `.academic-warning #results > .summary-line:first-child { grid-column: 1 / -1 }`
+    //    ที่จอ >=1024px ถ้าย้ายคลาสไปไว้ข้างใน การ์ดจะหลุดกฎ กลายเป็นช่องซ้ายที่ถูกยืดสูง
+    //    เท่าการ์ดนักเรียนข้าง ๆ จนเป็นกล่องขาวโล่งครึ่งจอ (เกิดจริงในรอบ 76 ผู้ใช้ทัก)
+    let html = `<div class='card summary-line'>${filterBar}${summaryText}</div>`;
+
+    if (viewFlaggedStudents.length === 0) {
+      const emptyTarget = activeCurriculumFilter === "อิสลามศึกษา" ? "อิสลามศึกษา" : "สายสามัญ";
+      html += `<div class='card hint curriculum-empty'><p>ไม่มีนักเรียนที่เสี่ยงในวิชา${escapeHtml(emptyTarget)}</p><button type='button' class='ghost no-print' data-curriculum-filter='all'>แสดงทุกหลักสูตร</button></div>`;
+      elResults.innerHTML = html;
+      decorateWarningReport(reportTargetStudents.length, grade, warnPercent, viewFlaggedStudents);
+    } else {
+      for (const f of viewFlaggedStudents) {
+        const type = primary ? "warn" : f.critical ? "danger" : "warn";
+        const issuedLetter = issuedLettersByStudent.get(String(f.stu.id));
+        const badgeHtml = primary
+          ? (f.critical ? "<span class='badge mid'>เวลาเรียนไม่ถึง 80%</span>" : "<span class='badge mid'>เฝ้าระวัง</span>")
+          : f.retake
+          ? "<span class='badge bad'>เรียนซ้ำรายวิชา (ขาด &gt;40%)</span>"
+          : f.critical
+            ? "<span class='badge bad'>วิกฤต · เข้าข่าย มส. (&gt;20%)</span>"
+            : "<span class='badge mid'>เสี่ยง (≥" + warnPercent + "%)</span>";
+
+        html += `
             <div class='card student-card ${type}'>
               <div class='student-head'>
                 <div class='student-identity'>
@@ -1144,48 +1272,42 @@ function decorateWarningReport(total, grade, warnPercent) {
                 <div class='section-title'>รายวิชาที่มีความเสี่ยง</div>
           `;
 
-          for (const subj of f.riskySubjects) {
-            const rowType = isPrimaryGrade(grade) ? "warn-text" : subj.critical ? "danger-text" : "warn-text";
-            const rowLabel = isPrimaryGrade(grade) ? "เวลาเรียน " + (100 - subj.rawPct).toFixed(1) + "%" : subj.retake ? "เรียนซ้ำรายวิชา" : subj.critical ? "เข้าข่าย มส." : "เสี่ยง";
-            const shownMissed = subj.retake ? subj.rawMissed : subj.netMissed;
-            const shownPct = subj.retake ? subj.rawPct : subj.pct;
+        for (const subj of f.riskySubjects) {
+          const rowType = primary ? "warn-text" : subj.critical ? "danger-text" : "warn-text";
+          const rowLabel = primary ? "เวลาเรียน " + (100 - subj.rawPct).toFixed(1) + "%" : subj.retake ? "เรียนซ้ำรายวิชา" : subj.critical ? "เข้าข่าย มส." : "เสี่ยง";
+          const shownMissed = subj.retake ? subj.rawMissed : subj.netMissed;
+          const shownPct = subj.retake ? subj.rawPct : subj.pct;
 
-            html += `
+          html += `
               <div class='risk-subject'><div class='score-row'>
                 <div>${escapeHtml(subj.name)}</div>
-                <div class='val ${rowType}'>${rowLabel} · ${isPrimaryGrade(grade) ? "ขาด " + subj.rawMissed + " / " + subj.total + " คาบ" : "ขาด" + (subj.retake ? "ดิบ" : "สุทธิ") + " " + shownMissed + " / " + subj.total + " คาบ (" + shownPct.toFixed(1) + "%)"}</div>
+                <div class='val ${rowType}'>${rowLabel} · ${primary ? "ขาด " + subj.rawMissed + " / " + subj.total + " คาบ" : "ขาด" + (subj.retake ? "ดิบ" : "สุทธิ") + " " + shownMissed + " / " + subj.total + " คาบ (" + shownPct.toFixed(1) + "%)"}</div>
               </div>
-              <div class='risk-meter' role='img' aria-label='สัดส่วนขาด ${shownPct.toFixed(1)}% · ขีดอ้างอิง 20% และ 40%'><span class='risk-fill ${!isPrimaryGrade(grade) && (subj.retake || subj.critical) ? "bad" : ""}' style='width:${Math.max(0, Math.min(100, shownPct))}%'></span><span class='risk-marker at-20'><span>20%</span></span><span class='risk-marker at-40'><span>40%</span></span></div>
+              <div class='risk-meter' role='img' aria-label='สัดส่วนขาด ${shownPct.toFixed(1)}% · ขีดอ้างอิง 20% และ 40%'><span class='risk-fill ${!primary && (subj.retake || subj.critical) ? "bad" : ""}' style='width:${Math.max(0, Math.min(100, shownPct))}%'></span><span class='risk-marker at-20'><span>20%</span></span><span class='risk-marker at-40'><span>40%</span></span></div>
             `;
-            if (subj.parts?.length) {
-              html += `<div class='kind-group'>${subj.parts.map(part => {
-                const detail = formatMemberDetail(part, isPrimaryGrade(grade));
-                return `<div class='score-row'><div>${escapeHtml(part.name)}</div>` +
-                  `<div class='val hint'>${escapeHtml(detail)}</div></div>`;
-              }).join("")}</div>`;
-            }
-            html += "</div>";
+          if (subj.parts?.length) {
+            html += `<div class='kind-group'>${subj.parts.map(part => {
+              const detail = formatMemberDetail(part, primary);
+              return `<div class='score-row'><div>${escapeHtml(part.name)}</div>` +
+                `<div class='val hint'>${escapeHtml(detail)}</div></div>`;
+            }).join("")}</div>`;
           }
-
-          html += `</div></div>`;
+          html += "</div>";
         }
-        elResults.innerHTML = html;
+
+        html += `</div></div>`;
       }
+      elResults.innerHTML = html;
+      decorateWarningReport(reportTargetStudents.length, grade, warnPercent, viewFlaggedStudents);
+    }
 
-      decorateWarningReport(targetStudents.length, grade, warnPercent);
-
-      reportGrade = grade;
-      reportYear = year;
-      reportTerm = term;
-      reportWarnPercent = warnPercent;
-      reportTargetStudents = targetStudents;
-      elResults.firstElementChild.insertAdjacentHTML("beforeend", roomMsListBarHtml(flaggedStudents, reportGrade));
-
-    } catch (err) {
-      elResults.innerHTML = "<div class='card hint' style='color:var(--danger)'>เกิดข้อผิดพลาด: " + err.message + "</div>";
-    } finally {
-      btnCheck.disabled = false;
-      btnCheck.textContent = "ตรวจสอบความเสี่ยง";
+    elResults.firstElementChild.insertAdjacentHTML("beforeend", roomMsListBarHtml(viewFlaggedStudents, reportGrade));
+    if (restoreFocus) {
+      elResults.querySelector(`.choice-buttons [data-curriculum-filter="${activeCurriculumFilter}"]`)?.focus({ preventScroll: true });
+    }
+    if (announce) {
+      const label = activeCurriculumFilter === "all" ? "ทุกหลักสูตร" : activeCurriculumFilter;
+      elCurriculumStatus.textContent = `${label} ${viewFlaggedStudents.length} คน`;
     }
   }
 
@@ -1273,6 +1395,12 @@ function decorateWarningReport(total, grade, warnPercent) {
   });
 
   elResults.addEventListener("click", async event => {
+    const filterButton = event.target.closest("[data-curriculum-filter]");
+    if (filterButton) {
+      activeCurriculumFilter = filterButton.dataset.curriculumFilter || "all";
+      renderWarningView({ restoreFocus: true, announce: true });
+      return;
+    }
     const button = event.target.closest("[data-print-ms-room]");
     if (button) await printRoomMsList(button.dataset.printMsRoom, button);
   });

@@ -2756,9 +2756,11 @@ async function fetchAttendanceSessions(subjectIds) {
 }
 
 export async function loadAcademicOverviewData(year) {
+  const emptyIslamic = { subjects: [], enrollments: [], members: [], sessions: [], makeupRows: [], remarks: [] };
   const empty = {
     year, subjects: [], enrollments: [], members: [], sessions: [],
-    makeupRows: [], remarks: [], placements: [], yearlessSubjects: [], activeStudents: []
+    makeupRows: [], remarks: [], placements: [], yearlessSubjects: [], activeStudents: [],
+    islamic: emptyIslamic
   };
   if (!year) return empty;
 
@@ -2769,24 +2771,36 @@ export async function loadAcademicOverviewData(year) {
     .eq("year", year);
   if (subjErr) throw new Error("โหลดรายวิชาไม่สำเร็จ: " + subjErr.message);
   const subjects = (yearSubjects || []).filter(isGeneral);
+  const islamicSubjects = (yearSubjects || []).filter(s => !isKindergartenSubject(s) && isIslamicSubject(s, islamicIds));
   if (subjects.length === 0) return empty;
 
   const subjectIds = subjects.map(s => s.id);
-  const [enrollRes, memberRes, sessionRes, makeupRes, remarkRes, placementRes, yearlessRes, activeStudents] =
-    await Promise.all([
-      // 4 ตารางนี้โตตามจำนวนนักเรียน × วิชา จึงต้องไล่ดึงเป็นหน้า ๆ (ดูหมายเหตุ 1000 แถวด้านบน)
-      fetchAllRows(() => sb.from("enrollments").select("id,subject_id,student_id").in("subject_id", subjectIds)),
-      sb.from("integration_members").select("integrated_subject_id,member_subject_id").in("integrated_subject_id", subjectIds),
-      fetchAttendanceSessions(subjectIds),
-      fetchAllRows(() => sb.from("makeup_hours").select("id,subject_id,student_id,periods").in("subject_id", subjectIds)),
-      fetchAllRows(() => sb.from("remarks").select("id,student_id,subject_id,code,reason,created_at").in("subject_id", subjectIds)),
-      getStudentPlacements(year),
-      // วิชาที่ยังไม่กรอกปีการศึกษา — หาไม่เจอด้วย query ที่กรองด้วยปี จึงต้องถามแยก
-      sb.from("subjects").select("id,name,code,grade_level,level,curriculum_id").is("year", null),
-      getActiveStudents()
-    ]);
+  const islamicSubjectIds = islamicSubjects.map(s => s.id);
+  const emptyRes = Promise.resolve({ data: [], error: null });
+  const [
+    enrollRes, memberRes, sessionRes, makeupRes, remarkRes, placementRes, yearlessRes, activeStudents,
+    islEnrollRes, islMemberRes, islSessionRes, islMakeupRes, islRemarkRes
+  ] = await Promise.all([
+    // 4 ตารางนี้โตตามจำนวนนักเรียน × วิชา จึงต้องไล่ดึงเป็นหน้า ๆ (ดูหมายเหตุ 1000 แถวด้านบน)
+    fetchAllRows(() => sb.from("enrollments").select("id,subject_id,student_id").in("subject_id", subjectIds)),
+    sb.from("integration_members").select("integrated_subject_id,member_subject_id").in("integrated_subject_id", subjectIds),
+    fetchAttendanceSessions(subjectIds),
+    fetchAllRows(() => sb.from("makeup_hours").select("id,subject_id,student_id,periods").in("subject_id", subjectIds)),
+    fetchAllRows(() => sb.from("remarks").select("id,student_id,subject_id,code,reason,created_at").in("subject_id", subjectIds)),
+    getStudentPlacements(year),
+    // วิชาที่ยังไม่กรอกปีการศึกษา — หาไม่เจอด้วย query ที่กรองด้วยปี จึงต้องถามแยก
+    sb.from("subjects").select("id,name,code,grade_level,level,curriculum_id").is("year", null),
+    getActiveStudents(),
+    // ก้อนอิสลามศึกษาแยกต่างหาก — ใช้เฉพาะความเสี่ยง มส. และติด ร. ไม่ปนยอดวิชา/ความพร้อม/ความคืบหน้าเช็คชื่อ
+    islamicSubjectIds.length ? fetchAllRows(() => sb.from("enrollments").select("id,subject_id,student_id").in("subject_id", islamicSubjectIds)) : emptyRes,
+    islamicSubjectIds.length ? sb.from("integration_members").select("integrated_subject_id,member_subject_id").in("integrated_subject_id", islamicSubjectIds) : emptyRes,
+    islamicSubjectIds.length ? fetchAttendanceSessions(islamicSubjectIds) : emptyRes,
+    islamicSubjectIds.length ? fetchAllRows(() => sb.from("makeup_hours").select("id,subject_id,student_id,periods").in("subject_id", islamicSubjectIds)) : emptyRes,
+    islamicSubjectIds.length ? fetchAllRows(() => sb.from("remarks").select("id,student_id,subject_id,code,reason,created_at").in("subject_id", islamicSubjectIds)) : emptyRes
+  ]);
 
-  for (const res of [enrollRes, memberRes, sessionRes, makeupRes, remarkRes, yearlessRes]) {
+  for (const res of [enrollRes, memberRes, sessionRes, makeupRes, remarkRes, yearlessRes,
+    islEnrollRes, islMemberRes, islSessionRes, islMakeupRes, islRemarkRes]) {
     if (res.error) throw new Error("โหลดข้อมูลภาพรวมไม่สำเร็จ: " + res.error.message);
   }
   return {
@@ -2799,7 +2813,15 @@ export async function loadAcademicOverviewData(year) {
     remarks: remarkRes.data || [],
     placements: placementRes.data || [],
     yearlessSubjects: (yearlessRes.data || []).filter(isGeneral),
-    activeStudents: activeStudents || []
+    activeStudents: activeStudents || [],
+    islamic: {
+      subjects: islamicSubjects,
+      enrollments: islEnrollRes.data || [],
+      members: islMemberRes.data || [],
+      sessions: islSessionRes.data || [],
+      makeupRows: islMakeupRes.data || [],
+      remarks: islRemarkRes.data || []
+    }
   };
 }
 
@@ -2976,12 +2998,56 @@ export function buildAcademicOverview(raw, options = {}) {
     ? []
     : activeStudents.filter(s => !placedIds.has(s.id));
 
+  // ---------- ก้อนอิสลามศึกษา (ใช้เฉพาะ flaggedRows และ remarks ไม่กระทบตัวเลขอื่น) ----------
+  const islamicData = data.islamic || null;
+  const labelIslamicSubject = subject => subject ? {
+    ...subject,
+    name: String(subject.name || "").endsWith(" · อิสลามศึกษา") ? subject.name : (subject.name + " · อิสลามศึกษา")
+  } : null;
+  const islamicSubjects = (islamicData?.subjects || []).map(labelIslamicSubject);
+  const islamicSubjectById = new Map(islamicSubjects.map(s => [s.id, s]));
+  const islamicMembersOf = new Map();
+  const islamicMemberSubjectIds = new Set();
+  for (const link of (islamicData?.members || [])) {
+    const member = islamicSubjectById.get(link.member_subject_id);
+    if (!member) continue;
+    if (!islamicMembersOf.has(link.integrated_subject_id)) islamicMembersOf.set(link.integrated_subject_id, []);
+    islamicMembersOf.get(link.integrated_subject_id).push(member);
+    islamicMemberSubjectIds.add(member.id);
+  }
+  const islamicCountableSubjects = islamicSubjects.filter(s => s.subject_type === "บูรณาการ" || !islamicMemberSubjectIds.has(s.id));
+  const islamicEnrolledBySubject = new Map();
+  for (const row of (islamicData?.enrollments || [])) {
+    if (!islamicEnrolledBySubject.has(row.subject_id)) islamicEnrolledBySubject.set(row.subject_id, new Set());
+    islamicEnrolledBySubject.get(row.subject_id).add(row.student_id);
+  }
+  const islamicSessionsBySubject = new Map();
+  for (const row of (islamicData?.sessions || [])) {
+    if (!islamicSessionsBySubject.has(row.subject_id)) islamicSessionsBySubject.set(row.subject_id, []);
+    islamicSessionsBySubject.get(row.subject_id).push(row);
+  }
+  const islamicMakeupBySubject = new Map();
+  for (const row of (islamicData?.makeupRows || [])) {
+    if (!islamicMakeupBySubject.has(row.subject_id)) islamicMakeupBySubject.set(row.subject_id, []);
+    islamicMakeupBySubject.get(row.subject_id).push(row);
+  }
+
   // ---------- ความเสี่ยงรายคน ----------
-  const subjectDataFor = (subject, studentId) => ({
+  const subjectDataFrom = (sessionsMap, makeupMap) => (subject, studentId) => ({
     subject,
-    sessions: sessionsBySubject.get(subject.id) || [],
-    makeupHours: (makeupBySubject.get(subject.id) || []).filter(row => row.student_id === studentId)
+    sessions: sessionsMap.get(subject.id) || [],
+    makeupHours: (makeupMap.get(subject.id) || []).filter(row => row.student_id === studentId)
   });
+  const riskTracks = [
+    {
+      countable: countableSubjects, membersMap: membersOf, enrolledMap: enrolledBySubject,
+      subjectDataFor: subjectDataFrom(sessionsBySubject, makeupBySubject)
+    },
+    ...(islamicCountableSubjects.length ? [{
+      countable: islamicCountableSubjects, membersMap: islamicMembersOf, enrolledMap: islamicEnrolledBySubject,
+      subjectDataFor: subjectDataFrom(islamicSessionsBySubject, islamicMakeupBySubject)
+    }] : [])
+  ];
 
   const rows = [];
   for (const entry of roster) {
@@ -2989,30 +3055,32 @@ export function buildAcademicOverview(raw, options = {}) {
     const warnPercent = isPrimaryGrade(entry.grade) ? primaryWarn : secondaryWarn;
     const risky = [];
 
-    for (const subject of countableSubjects) {
-      let risk, enrolled;
-      if (subject.subject_type === "บูรณาการ") {
-        const members = membersOf.get(subject.id) || [];
-        enrolled = members.some(m => enrolledBySubject.get(m.id)?.has(studentId));
-        risk = computeAttendanceRisk(studentId, members.map(m => subjectDataFor(m, studentId)), { warnPercent, primary: isPrimaryGrade(entry.grade) });
-      } else {
-        enrolled = Boolean(enrolledBySubject.get(subject.id)?.has(studentId));
-        risk = computeAttendanceRisk(studentId, [subjectDataFor(subject, studentId)], { warnPercent, primary: isPrimaryGrade(entry.grade) });
-      }
-      // totalBase = 0 คือวิชาที่ยังไม่ตั้งจำนวนคาบ — ตัดสินความเสี่ยงไม่ได้ ไปขึ้นที่ "ความพร้อมข้อมูล" แทน
-      if (!enrolled || risk.totalBase <= 0) continue;
-      if (risk.risky) {
-        risky.push({
-          subject,
-          percent: risk.percent,
-          rawPercent: risk.rawPercent,
-          rawMissed: risk.rawMissed,
-          netMissed: risk.netMissed,
-          totalBase: risk.totalBase,
-          retake: risk.retake,
-          critical: risk.critical,
-          level: risk.level
-        });
+    for (const track of riskTracks) {
+      for (const subject of track.countable) {
+        let risk, enrolled;
+        if (subject.subject_type === "บูรณาการ") {
+          const members = track.membersMap.get(subject.id) || [];
+          enrolled = members.some(m => track.enrolledMap.get(m.id)?.has(studentId));
+          risk = computeAttendanceRisk(studentId, members.map(m => track.subjectDataFor(m, studentId)), { warnPercent, primary: isPrimaryGrade(entry.grade) });
+        } else {
+          enrolled = Boolean(track.enrolledMap.get(subject.id)?.has(studentId));
+          risk = computeAttendanceRisk(studentId, [track.subjectDataFor(subject, studentId)], { warnPercent, primary: isPrimaryGrade(entry.grade) });
+        }
+        // totalBase = 0 คือวิชาที่ยังไม่ตั้งจำนวนคาบ — ตัดสินความเสี่ยงไม่ได้ ไปขึ้นที่ "ความพร้อมข้อมูล" แทน
+        if (!enrolled || risk.totalBase <= 0) continue;
+        if (risk.risky) {
+          risky.push({
+            subject,
+            percent: risk.percent,
+            rawPercent: risk.rawPercent,
+            rawMissed: risk.rawMissed,
+            netMissed: risk.netMissed,
+            totalBase: risk.totalBase,
+            retake: risk.retake,
+            critical: risk.critical,
+            level: risk.level
+          });
+        }
       }
     }
 
@@ -3038,12 +3106,16 @@ export function buildAcademicOverview(raw, options = {}) {
   // ---------- ติด ร. ที่ยังค้างอยู่ (มีแถวใน remarks = ยังไม่ถูกถอด) ----------
   const gradeOfStudent = new Map(roster.map(r => [r.student.id, r.grade]));
   const studentOf = new Map(roster.map(r => [r.student.id, r.student]));
-  const incompleteRemarks = (data.remarks || [])
-    .filter(r => r.code === "ร." && !isPrimaryGrade(gradeOfStudent.get(r.student_id)))
-    .map(r => ({
+  const allRemarkEntries = [
+    ...(data.remarks || []).map(r => ({ remark: r, subjectMap: subjectById })),
+    ...(islamicData?.remarks || []).map(r => ({ remark: r, subjectMap: islamicSubjectById }))
+  ];
+  const incompleteRemarks = allRemarkEntries
+    .filter(({ remark: r }) => r.code === "ร." && !isPrimaryGrade(gradeOfStudent.get(r.student_id)))
+    .map(({ remark: r, subjectMap }) => ({
       student: studentOf.get(r.student_id) || { id: r.student_id, name: "(ไม่พบชื่อนักเรียน)" },
       grade: gradeOfStudent.get(r.student_id) || "",
-      subject: subjectById.get(r.subject_id) || null,
+      subject: subjectMap.get(r.subject_id) || null,
       reason: r.reason,
       created_at: r.created_at
     }));

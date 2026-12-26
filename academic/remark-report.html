@@ -67,6 +67,15 @@
   .subject ul { margin: 2px 0 0; padding-left: 18px; font-size: 14px; }
   .empty { color: var(--muted); text-align: center; }
   .error { color: var(--danger); }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .curriculum-filter-label { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .choice-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  .choice-buttons button { min-height: 44px; min-width: 44px; padding: 8px 12px; line-height: 1.25; border: 1px solid var(--line); border-radius: 8px; background: var(--white); color: var(--ink); font: inherit; font-size: 15px; font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; max-width: 100%; }
+  .choice-buttons button:hover { border-color: var(--teal); background: var(--teal-soft); }
+  .choice-buttons button[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); color: var(--white); font-weight: 600; }
+  .choice-buttons button:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+  .curriculum-filter-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+  .curriculum-empty p { margin: 0 0 10px; }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--white); border-radius: 8px; padding: 10px 16px; display: none; z-index: 1000; }
   .toast.show { display: block; }
   #print-area { position: fixed; left: -100000px; top: 0; width: 186mm; height: 0; overflow: hidden; }
@@ -114,7 +123,7 @@
     <h1>นักเรียนติด ร.</h1>
     <p>รายชื่อนักเรียนที่ต้องแก้ ร. แยกตามห้องสำหรับครูประจำชั้น</p>
     <div class="nav"><a href="summary.html">สรุปผลการเรียน</a><a href="warning.html">เฝ้าระวัง มส.</a><a href="remark-report.html">นักเรียนติด ร.</a><a href="retention.html">เรียนซ้ำชั้น</a><a href="#" id="btn-signout">ออกจากระบบ</a></div>
-    <script src="../app-shell.js?v=20261226-1"></script>
+    <script src="../app-shell.js?v=20261226-2"></script>
   </header>
   <main class="academic-content">
     <div id="screen-report" class="no-print">
@@ -136,6 +145,8 @@
         <div id="letter-signers"></div>
       </div>
       <div id="report-state" class="card empty" role="status">กำลังโหลดข้อมูล...</div>
+      <div id="curriculum-filter-bar" class="card curriculum-filter-card no-print" hidden></div>
+      <span id="curriculum-filter-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></span>
       <div id="report-content" hidden></div>
     </div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
@@ -146,10 +157,11 @@
 import {
   sb, fetchAllRowsByIds, requireAuth, signOut, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER,
   computeStudentSubjectResults, getStudentPlacements, homeroomAuditRoomLabel,
+  loadIslamicCurriculumIds, isIslamicSubject, subjectNameWithCurriculum,
   loadLetterSigners, listHomeroomTeachers, issueStudentLetter, loadIssuedLetters,
   SCHOOL_LETTER_CSS, renderSchoolLetter, bindDatePickOnly, DATE_PICK_ONLY_NOTE, TIME_PICK_ONLY_NOTE,
   getSetting, bangkokNow, toDateStr, addDaysStr, thaiLetterDateText, thaiShortDateText
-} from "../supabase-client.js?v=20261226-3";
+} from "../supabase-client.js?v=20261226-4";
 
 document.head.insertAdjacentHTML("beforeend", `<style>${SCHOOL_LETTER_CSS}</style>`);
 
@@ -157,6 +169,8 @@ const elYear = document.getElementById("filter-year");
 const elTerm = document.getElementById("filter-term");
 const elGrade = document.getElementById("filter-grade");
 const elState = document.getElementById("report-state");
+const elCurriculumBar = document.getElementById("curriculum-filter-bar");
+const elCurriculumStatus = document.getElementById("curriculum-filter-status");
 const elContent = document.getElementById("report-content");
 const elPrintArea = document.getElementById("print-area");
 const elLetterSettings = document.getElementById("letter-settings");
@@ -166,7 +180,10 @@ const elSigners = document.getElementById("letter-signers");
 const elToast = document.getElementById("toast");
 let schoolName = "";
 let schoolAddress = "";
+let fullRooms = [];
 let currentRooms = [];
+let activeCurriculumFilter = "all";
+let hasBothCurricula = false;
 let issuedLettersByStudent = new Map();
 let teachersByRoom = new Map();
 let signerByRoom = new Map();
@@ -180,8 +197,46 @@ let loadToken = 0;
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[ch]);
 }
-function subjectLabel(subject) {
-  return [subject?.code, subject?.name].filter(Boolean).join(" ") || "ไม่ระบุรายวิชา";
+function subjectLabel(subject, islamicIds = null) {
+  const name = islamicIds ? subjectNameWithCurriculum(subject, islamicIds) : subject?.name;
+  return [subject?.code, name].filter(Boolean).join(" ") || "ไม่ระบุรายวิชา";
+}
+function curriculumFilterSheetLabel(filter) {
+  if (filter === "สามัญ") return "เฉพาะวิชาสายสามัญ";
+  if (filter === "อิสลามศึกษา") return "เฉพาะวิชาอิสลามศึกษา";
+  return "";
+}
+function mergeStudentResults(generalMap, islamicMap) {
+  if (!islamicMap || !islamicMap.size) return generalMap;
+  const merged = new Map();
+  for (const [id, entry] of generalMap) {
+    merged.set(id, { student: entry.student, subjects: [...entry.subjects] });
+  }
+  for (const [id, entry] of islamicMap) {
+    if (merged.has(id)) {
+      merged.get(id).subjects.push(...entry.subjects);
+    } else {
+      merged.set(id, { student: entry.student, subjects: [...entry.subjects] });
+    }
+  }
+  return merged;
+}
+function filterRemarkRooms(rooms, curriculumFilter) {
+  if (!curriculumFilter || curriculumFilter === "all") return rooms;
+  return rooms
+    .map(room => {
+      const students = room.students
+        .map(item => {
+          const subjects = item.subjects.filter(subject => subject.curriculum === curriculumFilter);
+          return subjects.length ? { ...item, subjects } : null;
+        })
+        .filter(Boolean);
+      return students.length ? { ...room, students } : null;
+    })
+    .filter(Boolean);
+}
+function countRemarkStudents(rooms) {
+  return rooms.reduce((sum, room) => sum + room.students.length, 0);
 }
 function reasonLines(reason) {
   return String(reason || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
@@ -190,7 +245,7 @@ function reasonList(reason) {
   const lines = reasonLines(reason);
   return `<ul>${(lines.length ? lines : ["ติดต่อครูผู้สอนเพื่อสอบถามงานที่ค้าง"]).map(line => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`;
 }
-function buildRemarkRooms(studentResults, placements, remarks, profiles, signersByRoom) {
+function buildRemarkRooms(studentResults, placements, remarks, profiles, signersByRoom, islamicIds = null) {
   const placementByStudent = new Map(placements.map(p => [String(p.student_id), p]));
   const remarkKeys = new Set(remarks.map(r => `${r.student_id}\u0000${r.subject_id}`));
   const rooms = new Map();
@@ -206,10 +261,12 @@ function buildRemarkRooms(studentResults, placements, remarks, profiles, signers
       for (const member of members) {
         const subject = member.subject;
         const manual = remarkKeys.has(`${studentId}\u0000${subject.id}`);
+        const curriculum = islamicIds && isIslamicSubject(subject, islamicIds)
+          ? "อิสลามศึกษา" : "สามัญ";
         subjects.push({
-          label: item.subject.subject_type === "บูรณาการ" ? `${subjectLabel(item.subject)} › ${subjectLabel(subject)}` : subjectLabel(subject),
+          label: item.subject.subject_type === "บูรณาการ" ? `${subjectLabel(item.subject, islamicIds)} › ${subjectLabel(subject, islamicIds)}` : subjectLabel(subject, islamicIds),
           teacher: profiles.get(String(subject.owner_id)) || "—",
-          manual, reason: member.result.reason || "", subjectId: subject.id
+          manual, reason: member.result.reason || "", subjectId: subject.id, curriculum
         });
       }
     }
@@ -282,12 +339,12 @@ function screenRoomHtml(room, index) {
   }).join("");
   return `<section class="card room"><div class="room-head"><span class="name">${escapeHtml(label)}</span><span class="meta">${counts.students} คน · ${counts.subjects} วิชา · ครูประจำชั้น: ${escapeHtml(room.signers.homeroomName || "—")}</span><button type="button" class="ghost no-print" data-print-room="${index}">พิมพ์ห้องนี้</button></div>${rows}</section>`;
 }
-function renderRoomSheet(room, index) {
+function renderRoomSheet(room, index, curriculumNote = "") {
   const counts = roomCounts(room);
   const label = homeroomAuditRoomLabel({ grade_level: elGrade.value, classroom: room.classroom });
   const dateText = thaiLetterDateText(toDateStr(loadedAt || bangkokNow()));
   const bodies = room.students.map((item, i) => `<tbody class="sheet-student">${item.subjects.map((subject, j) => `<tr>${j === 0 ? `<td class="sheet-center" rowspan="${item.subjects.length}">${i + 1}</td><td rowspan="${item.subjects.length}">${escapeHtml(item.student.student_no)}</td><td rowspan="${item.subjects.length}">${escapeHtml(item.student.name)}</td>` : ""}<td>${escapeHtml(subject.label)}</td><td>${escapeHtml(subject.teacher)}</td><td>${subject.manual ? reasonList(subject.reason) : "ขาดสอบปลายภาค — ติดต่อครูผู้สอนเพื่อสอบ"}</td></tr>`).join("")}</tbody>`).join("");
-  return `<article class="report-sheet" data-sheet="${index}"><div class="sheet-head"><img class="sheet-logo" src="../logo.png" alt="ตราโรงเรียน"><div class="sheet-school">${escapeHtml(schoolName)}</div><h1 class="sheet-title">รายชื่อนักเรียนที่ได้ผลการเรียน “ร.” (รอการตัดสิน)</h1><div>ชั้น ${escapeHtml(label)} · ภาคเรียนที่ ${escapeHtml(elTerm.value)} ปีการศึกษา ${escapeHtml(elYear.value)} · ข้อมูล ณ วันที่ ${escapeHtml(dateText)}</div></div><table class="sheet-table"><colgroup><col style="width:6%"><col style="width:11%"><col style="width:20%"><col style="width:22%"><col style="width:13%"><col style="width:28%"></colgroup><thead><tr><th>ที่</th><th>เลขประจำตัว</th><th>ชื่อ–สกุล</th><th>รายวิชา</th><th>ครูผู้สอน</th><th>สิ่งที่ต้องทำ</th></tr></thead>${bodies}</table><div class="sheet-summary">สรุป: นักเรียนติด ร. ${counts.students} คน · รวม ${counts.subjects} รายวิชา (ร. งานค้าง ${counts.manual} · ร. ขาดสอบ ${counts.auto}) จากนักเรียนทั้งห้อง ${room.total} คน</div><div class="sheet-signatures"><div>ลงชื่อ ....................................... ครูประจำชั้น<br>(${escapeHtml(room.signers.homeroomName || "......................................")})</div><div>ลงชื่อ ....................................... หัวหน้าฝ่ายวิชาการ<br>(${escapeHtml(room.signers.academicHeadName || "......................................")})</div></div><div class="sheet-foot">หมายเหตุ: นักเรียนต้องแก้ ร. ตามระเบียบการวัดและประเมินผลของโรงเรียน · วิชาที่ติด มส. มีใบรายชื่อแยก</div></article>`;
+  return `<article class="report-sheet" data-sheet="${index}"><div class="sheet-head"><img class="sheet-logo" src="../logo.png" alt="ตราโรงเรียน"><div class="sheet-school">${escapeHtml(schoolName)}</div><h1 class="sheet-title">รายชื่อนักเรียนที่ได้ผลการเรียน “ร.” (รอการตัดสิน)</h1><div>ชั้น ${escapeHtml(label)} · ภาคเรียนที่ ${escapeHtml(elTerm.value)} ปีการศึกษา ${escapeHtml(elYear.value)}${curriculumNote ? ` · ${escapeHtml(curriculumNote)}` : ""} · ข้อมูล ณ วันที่ ${escapeHtml(dateText)}</div></div><table class="sheet-table"><colgroup><col style="width:6%"><col style="width:11%"><col style="width:20%"><col style="width:22%"><col style="width:13%"><col style="width:28%"></colgroup><thead><tr><th>ที่</th><th>เลขประจำตัว</th><th>ชื่อ–สกุล</th><th>รายวิชา</th><th>ครูผู้สอน</th><th>สิ่งที่ต้องทำ</th></tr></thead>${bodies}</table><div class="sheet-summary">สรุป: นักเรียนติด ร. ${counts.students} คน · รวม ${counts.subjects} รายวิชา (ร. งานค้าง ${counts.manual} · ร. ขาดสอบ ${counts.auto}) จากนักเรียนทั้งห้อง ${room.total} คน</div><div class="sheet-signatures"><div>ลงชื่อ ....................................... ครูประจำชั้น<br>(${escapeHtml(room.signers.homeroomName || "......................................")})</div><div>ลงชื่อ ....................................... หัวหน้าฝ่ายวิชาการ<br>(${escapeHtml(room.signers.academicHeadName || "......................................")})</div></div><div class="sheet-foot">หมายเหตุ: นักเรียนต้องแก้ ร. ตามระเบียบการวัดและประเมินผลของโรงเรียน · วิชาที่ติด มส. มีใบรายชื่อแยก</div></article>`;
 }
 function renderRemarkLetter(item, classroom, context, letter, signers) {
   const { student, subjects } = item;
@@ -318,8 +375,44 @@ function renderRemarkLetter(item, classroom, context, letter, signers) {
     ...signers
   });
 }
-function renderReport() {
-  if (!currentRooms.length) {
+function renderCurriculumBar() {
+  if (!hasBothCurricula || !fullRooms.length) {
+    elCurriculumBar.hidden = true;
+    elCurriculumBar.innerHTML = "";
+    return;
+  }
+  const counts = {
+    all: countRemarkStudents(fullRooms),
+    "สามัญ": countRemarkStudents(filterRemarkRooms(fullRooms, "สามัญ")),
+    "อิสลามศึกษา": countRemarkStudents(filterRemarkRooms(fullRooms, "อิสลามศึกษา"))
+  };
+  const choices = [
+    ["all", "ทุกหลักสูตร"],
+    ["สามัญ", "สามัญ"],
+    ["อิสลามศึกษา", "อิสลามศึกษา"]
+  ];
+  elCurriculumBar.hidden = false;
+  const existingButtons = [...elCurriculumBar.querySelectorAll("[data-curriculum-filter]")];
+  if (existingButtons.length === choices.length) {
+    existingButtons.forEach((button, index) => {
+      const [key, label] = choices[index];
+      const active = activeCurriculumFilter === key;
+      button.setAttribute("aria-pressed", String(active));
+      button.innerHTML = `${active ? '<span class="choice-check" aria-hidden="true">✓</span>' : ""}${escapeHtml(label)} ${counts[key]} คน`;
+    });
+    const note = elCurriculumBar.querySelector(".curriculum-filter-note");
+    if (note) note.hidden = activeCurriculumFilter === "all";
+    return;
+  }
+  elCurriculumBar.innerHTML = `<div class="curriculum-filter-label" id="curriculum-filter-label">หลักสูตร (จำนวนนักเรียนติด ร.)</div><div class="choice-buttons" role="group" aria-labelledby="curriculum-filter-label">${choices.map(([key, label]) => {
+    const active = activeCurriculumFilter === key;
+    return `<button type="button" data-curriculum-filter="${escapeHtml(key)}" aria-pressed="${active}">${active ? '<span class="choice-check" aria-hidden="true">✓</span>' : ""}${escapeHtml(label)} ${counts[key]} คน</button>`;
+  }).join("")}</div><p class="curriculum-filter-note"${activeCurriculumFilter === "all" ? " hidden" : ""}>หนังสือแจ้งผู้ปกครองรวมทุกหลักสูตรเสมอ</p>`;
+}
+function renderReport({ announce = false } = {}) {
+  currentRooms = filterRemarkRooms(fullRooms, activeCurriculumFilter);
+  renderCurriculumBar();
+  if (!fullRooms.length) {
     elLetterSettings.hidden = true;
     elContent.hidden = true;
     elState.hidden = false;
@@ -327,18 +420,39 @@ function renderReport() {
     elState.textContent = "ไม่มีนักเรียนติด ร. ในชั้น/ภาคเรียนนี้";
     return;
   }
+  if (!currentRooms.length) {
+    const emptyTarget = activeCurriculumFilter === "อิสลามศึกษา" ? "อิสลามศึกษา" : "สายสามัญ";
+    elState.hidden = true;
+    elLetterSettings.hidden = true;
+    elContent.hidden = false;
+    elContent.innerHTML = `<div class="card empty curriculum-empty"><p>ไม่มีนักเรียนติด ร. ในวิชา${escapeHtml(emptyTarget)}</p><button type="button" class="ghost no-print" data-curriculum-filter="all">แสดงทุกหลักสูตร</button></div>`;
+    if (announce) {
+      const label = activeCurriculumFilter === "all" ? "ทุกหลักสูตร" : activeCurriculumFilter;
+      elCurriculumStatus.textContent = `${label} 0 คน`;
+    }
+    return;
+  }
   const total = currentRooms.reduce((sum, room) => sum + roomCounts(room).students, 0);
   const subjects = currentRooms.reduce((sum, room) => sum + roomCounts(room).subjects, 0);
   const timestamp = new Intl.DateTimeFormat("th-TH", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(loadedAt);
   elState.hidden = true;
   elLetterSettings.hidden = false;
-  elSigners.innerHTML = signerPickerHtml();
   elContent.hidden = false;
   elContent.innerHTML = `<div class="stats"><div class="stat"><b>${total}</b><span>นักเรียนติด ร.</span></div><div class="stat"><b>${subjects}</b><span>รายวิชา (คน×วิชา)</span></div><div class="stat"><b>${currentRooms.length}</b><span>ห้อง</span></div></div><div class="toolbar"><span class="meta">ข้อมูล ณ ${escapeHtml(timestamp)} น.</span><button type="button" class="primary no-print" id="print-all">พิมพ์ทุกห้อง (${currentRooms.length} ห้อง)</button></div>${currentRooms.map(screenRoomHtml).join("")}`;
+  if (announce) {
+    const label = activeCurriculumFilter === "all" ? "ทุกหลักสูตร" : activeCurriculumFilter;
+    elCurriculumStatus.textContent = `${label} ${total} คน`;
+  }
 }
 async function loadReport() {
   const token = ++loadToken;
+  fullRooms = [];
   currentRooms = [];
+  activeCurriculumFilter = "all";
+  hasBothCurricula = false;
+  elCurriculumBar.hidden = true;
+  elCurriculumBar.innerHTML = "";
+  elCurriculumStatus.textContent = "";
   elLetterSettings.hidden = true;
   elContent.hidden = true;
   elState.hidden = false;
@@ -347,11 +461,18 @@ async function loadReport() {
   const grade = elGrade.value, year = elYear.value, term = elTerm.value;
   if (!grade || !year || !term) { elState.textContent = "เลือกปี ภาคเรียน และชั้นเพื่อดูรายงาน"; return; }
   try {
-    const [studentResults, placementResponse] = await Promise.all([
-      computeStudentSubjectResults({ grade, year, term }), getStudentPlacements(year)
+    const islamicIds = await loadIslamicCurriculumIds();
+    const [generalResults, islamicResults, placementResponse] = await Promise.all([
+      computeStudentSubjectResults({ grade, year, term, curriculumScope: "สามัญ" }),
+      islamicIds.size ? computeStudentSubjectResults({ grade, year, term, curriculumScope: "อิสลามศึกษา" }) : Promise.resolve(new Map()),
+      getStudentPlacements(year)
     ]);
     if (placementResponse.error) throw new Error("โหลดห้องของปีการศึกษาไม่สำเร็จ: " + placementResponse.error.message);
     const placements = placementResponse.data.filter(p => p.grade_level === grade);
+    const placementIds = new Set(placements.map(p => String(p.student_id)));
+    const hasGeneral = [...generalResults.entries()].some(([id, entry]) => placementIds.has(String(id)) && entry.subjects.length > 0);
+    const hasIslamic = [...islamicResults.entries()].some(([id, entry]) => placementIds.has(String(id)) && entry.subjects.length > 0);
+    const studentResults = mergeStudentResults(generalResults, islamicResults);
     const relevant = [...studentResults].filter(([id, entry]) => placements.some(p => String(p.student_id) === String(id)) && entry.subjects.some(item => item.result?.type === "ร."));
     const subjectIds = new Set();
     const ownerIds = new Set();
@@ -386,7 +507,7 @@ async function loadReport() {
       loadIssuedLetters(year, "ร.", grade)
     ]);
     if (token !== loadToken) return;
-    const rooms = buildRemarkRooms(studentResults, placements, remarkResponse.data || [], profiles, new Map(signerPairs));
+    const rooms = buildRemarkRooms(studentResults, placements, remarkResponse.data || [], profiles, new Map(signerPairs), islamicIds);
     const termLetters = issuedLetters.filter(letter => String(letter.term || "") === String(term));
     const choices = await loadSignerChoices(rooms, termLetters, year, grade);
     if (token !== loadToken) return;
@@ -405,7 +526,9 @@ async function loadReport() {
     reportYear = year;
     reportTerm = term;
     reportGrade = grade;
-    currentRooms = rooms;
+    hasBothCurricula = hasGeneral && hasIslamic;
+    fullRooms = rooms;
+    elSigners.innerHTML = signerPickerHtml();
     loadedAt = bangkokNow();
     renderReport();
   } catch (error) {
@@ -425,7 +548,8 @@ async function printRooms(rooms, button) {
   const oldLabel = button.textContent;
   button.textContent = "กำลังเตรียมใบรายชื่อ...";
   try {
-    elPrintArea.innerHTML = rooms.map(renderRoomSheet).join("");
+    const curriculumNote = curriculumFilterSheetLabel(activeCurriculumFilter);
+    elPrintArea.innerHTML = rooms.map((room, index) => renderRoomSheet(room, index, curriculumNote)).join("");
     await document.fonts.ready;
     try { await Promise.all([...elPrintArea.querySelectorAll("img")].map(img => img.decode())); } catch { /* โลโก้เสียยังพิมพ์ข้อความได้ */ }
     window.print();
@@ -443,7 +567,7 @@ async function printRooms(rooms, button) {
 }
 async function printStudentLetter(studentId, button) {
   if (printing) return;
-  const room = currentRooms.find(item => item.students.some(entry => String(entry.student.id) === studentId));
+  const room = fullRooms.find(item => item.students.some(entry => String(entry.student.id) === studentId));
   const item = room?.students.find(entry => String(entry.student.id) === studentId);
   if (!item) return;
   const context = { year: reportYear, term: reportTerm, grade: reportGrade };
@@ -502,9 +626,21 @@ elSigners.addEventListener("change", event => {
   const select = event.target.closest("[data-signer-room]");
   if (select) signerByRoom.set(String(select.dataset.signerRoom), select.value);
 });
+elCurriculumBar.addEventListener("click", event => {
+  const button = event.target.closest("[data-curriculum-filter]");
+  if (!button) return;
+  activeCurriculumFilter = button.dataset.curriculumFilter || "all";
+  renderReport({ announce: true });
+});
 elContent.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button) return;
+  if (button.hasAttribute("data-curriculum-filter")) {
+    activeCurriculumFilter = button.dataset.curriculumFilter || "all";
+    renderReport({ announce: true });
+    elCurriculumBar.querySelector(`[data-curriculum-filter="${activeCurriculumFilter}"]`)?.focus({ preventScroll: true });
+    return;
+  }
   if (button.id === "print-all") printRooms(currentRooms, button);
   else if (button.hasAttribute("data-print-room")) {
     const room = currentRooms[Number(button.dataset.printRoom)];

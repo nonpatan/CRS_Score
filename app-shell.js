@@ -969,7 +969,7 @@ function syncFinanceKpiTones() {
     document.head.appendChild(style);
   }
 
-  const staffClient = () => import(new URL("supabase-client.js?v=20261226-3", appRootUrl).href);
+  const staffClient = () => import(new URL("supabase-client.js?v=20261226-4", appRootUrl).href);
   async function getStaffUser() {
     const { sb } = await staffClient();
     const { data: { session } } = await sb.auth.getSession();
@@ -2002,7 +2002,7 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261226-3", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261226-4", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
             const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=9", appRootUrl).href);
