@@ -122,7 +122,7 @@
       <a href="academic-settings.html">ตั้งค่างานวิชาการ</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261224-6"></script>
+    <script src="../app-shell.js?v=20261226-1"></script>
     <script>(function(){ var current=window.location.pathname.split('/').pop(); document.querySelectorAll('.nav a').forEach(function(a){ if(a.getAttribute('href')===current) a.classList.add('active'); }); })();</script>
   </header>
   <main class="academic-content">
@@ -176,7 +176,7 @@
         <button type="button" id="btn-cancel-curriculum">ยกเลิก</button>
       </div>
     </form>
-    <p class="field-note" id="curricula-tracking-note" hidden>ไม่ติ๊ก = ไม่เตือนครูและไม่นับว่าค้าง ครูยังส่งแผนเองได้</p>
+    <p class="field-note" id="curricula-tracking-note" hidden>แผนการสอน / ผลงานตามธีม: ไม่ติ๊ก = ไม่เตือนครูและไม่นับว่าค้าง ครูยังส่งแผนเองได้<br>สมรรถนะ 6 ด้าน: ไม่ติ๊ก = ไม่แสดงในหน้าสรุป ปพ.6 และแอปผู้ปกครอง</p>
     <ul id="curricula-list"></ul>
   </section>
 
@@ -263,7 +263,7 @@
 </div>
 
 <script type="module">
-import { sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, distinctYears, isAcademicHead, fetchAllRows } from "../supabase-client.js?v=20261226-2";
+import { sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, distinctYears, isAcademicHead, fetchAllRows } from "../supabase-client.js?v=20261226-3";
 const session = await requireAuth();
 if (!session) {
   // requireAuth กำลังพาไปหน้า login
@@ -805,7 +805,8 @@ const retryCurriculaSettings = document.getElementById("retry-curricula-settings
 const generalCurriculumKinds = ["ฐานสมรรถนะ", "สพฐ."];
 const curriculumTrackingOptions = [
   ["track_lesson_plans", "ตามแผนการสอน", "ไม่ตามแผนการสอน"],
-  ["track_theme_works", "ตามผลงานตามธีม", "ไม่ตามผลงานตามธีม"]
+  ["track_theme_works", "ตามผลงานตามธีม", "ไม่ตามผลงานตามธีม"],
+  ["uses_competency", "ประเมินสมรรถนะ 6 ด้าน", "ไม่ประเมินสมรรถนะ 6 ด้าน", generalCurriculumKinds]
 ];
 const trackingValue = (row, field) => row?.[field] !== false;
 let curricula = [];
@@ -840,7 +841,8 @@ function renderCurricula() {
     if (canEditAcademicSettings) {
       const tracking = document.createElement("div");
       tracking.className = "curricula-tracking";
-      for (const [field, labelText] of curriculumTrackingOptions) {
+      for (const [field, labelText, , kinds] of curriculumTrackingOptions) {
+        if (kinds && !kinds.includes(row.kind)) continue;
         const option = document.createElement("label");
         option.className = "curricula-track-option";
         const checkbox = document.createElement("input");
@@ -858,7 +860,9 @@ function renderCurricula() {
       const tracking = document.createElement("div");
       tracking.className = "field-note curricula-tracking-readonly";
       tracking.textContent = "แผนการสอน: " + (trackingValue(row, "track_lesson_plans") ? "ตาม" : "ไม่ตาม") +
-        " · ผลงานตามธีม: " + (trackingValue(row, "track_theme_works") ? "ตาม" : "ไม่ตาม");
+        " · ผลงานตามธีม: " + (trackingValue(row, "track_theme_works") ? "ตาม" : "ไม่ตาม") +
+        (generalCurriculumKinds.includes(row.kind)
+          ? " · สมรรถนะ 6 ด้าน: " + (trackingValue(row, "uses_competency") ? "ประเมิน" : "ไม่ประเมิน") : "");
       detail.append(tracking);
     }
     if (!row.active || !count) {
@@ -896,7 +900,7 @@ async function loadCurriculumSettings() {
   curriculaListState.textContent = "กำลังโหลดรายการหลักสูตร…";
   try {
     const [list, subjects] = await Promise.all([
-      fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,seq,active,track_lesson_plans,track_theme_works"), ["seq", "id"]),
+      fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,seq,active,track_lesson_plans,track_theme_works,uses_competency"), ["seq", "id"]),
       fetchAllRows(() => sb.from("subjects").select("id,curriculum_id"))
     ]);
     if (list.error || subjects.error) throw list.error || subjects.error;
@@ -950,8 +954,9 @@ function updateCurriculumHints() {
     (editingCurriculum ? " · ประเภทของหลักสูตรเดิมแก้ไขไม่ได้" : "");
   if (!editingCurriculum && !typedCurriculumName) {
     const year = curriculaEdition.value.trim();
-    const prefix = kind === "สพฐ." && year === "2551" ? "หลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน" : "หลักสูตร" + kind;
-    curriculaName.value = prefix + (year ? " พุทธศักราช " + year : "");
+    curriculaName.value = kind === "สพฐ." && year === "2551"
+      ? "หลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน พุทธศักราช 2551 (ฉบับปรับปรุง พ.ศ. 2560)"
+      : "หลักสูตร" + kind + (year ? " พุทธศักราช " + year : "");
   }
 }
 
@@ -1041,10 +1046,13 @@ async function saveCurriculum(event) {
       const latestSameKind = curricula
         .filter(item => item.kind === kind)
         .sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0))[0];
+      const usesCompetency = kind === "อิสลามศึกษา" || (kind === "สพฐ." && edition === "2551")
+        ? false : trackingValue(latestSameKind, "uses_competency");
       added = {
         kind, edition, name, active:true, seq:(last.data?.[0]?.seq ?? 0) + 1,
         track_lesson_plans: trackingValue(latestSameKind, "track_lesson_plans"),
-        track_theme_works: trackingValue(latestSameKind, "track_theme_works")
+        track_theme_works: trackingValue(latestSameKind, "track_theme_works"),
+        uses_competency: usesCompetency
       };
       query = sb.from("curricula").insert(added);
     }
@@ -1053,9 +1061,12 @@ async function saveCurriculum(event) {
     if (data?.length !== 1) throw curriculumError("บันทึกหลักสูตรไม่สำเร็จ กรุณาตรวจสิทธิ์หรือโหลดหน้าใหม่");
     if (row) Object.assign(row, { edition, name });
     else curricula.push({ ...added, id:data[0].id });
+    if (!row) window.crsClearCompetencyMenuCache?.(curricula.some(item => item.active !== false && trackingValue(item, "uses_competency")));
     renderCurricula();
     closeCurriculumForm();
-    curriculaFeedback.textContent = row ? "แก้ไขหลักสูตรแล้ว" : "เพิ่มหลักสูตรแล้ว กด “สร้างวิชาแรก” เพื่อเริ่มใช้";
+    curriculaFeedback.textContent = row
+      ? "แก้ไขหลักสูตรแล้ว"
+      : "เพิ่มหลักสูตรแล้ว กด “สร้างวิชาแรก” เพื่อเริ่มใช้" + (added.uses_competency ? "" : " · ไม่ประเมินสมรรถนะ 6 ด้าน");
   } catch (error) {
     if (error?.code === "23505") {
       setCurriculumFieldError(curriculaEdition, duplicateCurriculumMessage(values.edition));
@@ -1107,6 +1118,7 @@ async function setCurriculumActive(row, button) {
     if (error) throw error;
     if (data?.length !== 1) throw curriculumError("เปลี่ยนสถานะไม่สำเร็จ กรุณาตรวจสิทธิ์หรือโหลดหน้าใหม่");
     row.active = active;
+    window.crsClearCompetencyMenuCache?.(curricula.some(item => item.active !== false && trackingValue(item, "uses_competency")));
     renderCurricula();
     curriculaFeedback.textContent = label + "หลักสูตรแล้ว · วิชาและคะแนนเดิมยังอยู่ครบ";
     refreshFocus = true;
@@ -1125,7 +1137,7 @@ async function setCurriculumActive(row, button) {
 
 async function toggleCurriculumTracking(row, field, input) {
   const option = curriculumTrackingOptions.find(([key]) => key === field);
-  if (!option || !canEditAcademicSettings || savingCurriculum || !curriculaForm.hidden) {
+  if (!option || (option[3] && !option[3].includes(row.kind)) || !canEditAcademicSettings || savingCurriculum || !curriculaForm.hidden) {
     if (option) input.checked = trackingValue(row, field);
     return;
   }
@@ -1133,6 +1145,32 @@ async function toggleCurriculumTracking(row, field, input) {
   const next = Boolean(input.checked);
   if (next === previous) return;
   savingCurriculum = true;
+  if (field === "uses_competency") {
+    let confirmed = false;
+    try {
+      confirmed = await window.crsAskConfirm(next ? {
+        title: "เปิดการประเมินสมรรถนะ?",
+        message: row.name + "\n\nครูต้องกรอกคะแนนสมรรถนะ และต้องตั้งน้ำหนักกับเกณฑ์แปลผลให้ครบก่อนอนุมัติผล",
+        okLabel: "เปิดการประเมิน",
+        danger: false,
+        enterConfirms: false
+      } : {
+        title: "ปิดการประเมินสมรรถนะ?",
+        message: row.name + "\n\nหน้าสรุป ปพ.6 และแอปผู้ปกครองจะไม่แสดงสมรรถนะของชั้นที่ใช้หลักสูตรนี้ทั้งหมด รวมปีก่อน ๆ ที่พิมพ์ใหม่ · คะแนนเดิมยังอยู่ เปิดกลับได้",
+        okLabel: "ปิดการประเมิน",
+        danger: true,
+        enterConfirms: false
+      });
+    } catch {
+      confirmed = false;
+    }
+    if (!confirmed) {
+      savingCurriculum = false;
+      input.checked = previous;
+      input.focus();
+      return;
+    }
+  }
   input.disabled = true;
   btnAddCurriculum.disabled = true;
   curriculaFeedback.textContent = "กำลังบันทึก…";
@@ -1146,6 +1184,9 @@ async function toggleCurriculumTracking(row, field, input) {
     if (error) throw error;
     if (data?.length !== 1) throw curriculumError("บันทึกการติดตามหลักสูตรไม่สำเร็จ กรุณาตรวจสิทธิ์หรือโหลดหน้าใหม่");
     row[field] = next;
+    if (field === "uses_competency") {
+      window.crsClearCompetencyMenuCache?.(curricula.some(item => item.active !== false && trackingValue(item, "uses_competency")));
+    }
     curriculaFeedback.textContent = row.name + ": " + (next ? option[1] : option[2]) + "แล้ว";
   } catch (error) {
     input.checked = previous;

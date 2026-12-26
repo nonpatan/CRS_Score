@@ -2467,7 +2467,7 @@ let curriculumTrackingRequest;
 
 function loadCurriculumTracking() {
   curriculumTrackingRequest ??= fetchAllRows(() => sb.from("curricula")
-    .select("id,track_lesson_plans,track_theme_works"))
+    .select("id,active,track_lesson_plans,track_theme_works,uses_competency"))
     .then(({ data, error }) => {
       if (error) throw new Error("โหลดการตั้งค่าติดตามหลักสูตรไม่สำเร็จ: " + error.message);
       return data || [];
@@ -2480,11 +2480,27 @@ function loadCurriculumTracking() {
 }
 
 export async function loadUntrackedCurriculumIds(field) {
-  if (field !== "track_lesson_plans" && field !== "track_theme_works") {
+  if (field !== "track_lesson_plans" && field !== "track_theme_works" && field !== "uses_competency") {
     throw new Error("ฟิลด์ติดตามหลักสูตรไม่ถูกต้อง: " + field);
   }
   const rows = await loadCurriculumTracking();
   return new Set(rows.filter(row => row[field] === false).map(row => row.id));
+}
+
+export async function hasActiveCompetencyCurriculum() {
+  const rows = await loadCurriculumTracking();
+  return rows.some(row => row.active !== false && row.uses_competency !== false);
+}
+
+export function subjectUsesCompetency(subject, offIds) {
+  return !subject?.curriculum_id || !offIds?.has(subject.curriculum_id);
+}
+
+export function gradeUsesCompetency(subjects, grade, offIds, islamicIds) {
+  const general = (subjects || []).filter(subject =>
+    subject?.grade_level === grade && !(islamicIds?.has(subject?.curriculum_id)));
+  if (!general.length) return true;
+  return general.some(subject => subjectUsesCompetency(subject, offIds));
 }
 
 export function isIslamicSubject(subject, islamicIds) {
@@ -8652,12 +8668,17 @@ export function redFlagDeadlines(flag, holidays = new Set(), today = null, days 
 export async function loadEvalWorkFacts(assignmentId) {
   const { data, error } = await sb.rpc("eval_work_facts", { p_assignment_id: assignmentId });
   if (error) throw error;
-  const themeSubjects = data?.theme?.subjects;
-  if (!Array.isArray(themeSubjects) || !themeSubjects.length) return data;
-  const untrackedIds = await loadUntrackedCurriculumIds("track_theme_works");
-  if (!untrackedIds.size) return data;
+  let result = data;
+  const trackingRows = await loadCurriculumTracking();
+  if (result && !trackingRows.some(row => row.active !== false && row.uses_competency !== false)) {
+    result = { ...result, hide_competency: true };
+  }
+  const themeSubjects = result?.theme?.subjects;
+  if (!Array.isArray(themeSubjects) || !themeSubjects.length) return result;
+  const untrackedIds = new Set(trackingRows.filter(row => row.track_theme_works === false).map(row => row.id));
+  if (!untrackedIds.size) return result;
   const ids = [...new Set(themeSubjects.map(subject => subject?.id).filter(Boolean))];
-  if (!ids.length) return data;
+  if (!ids.length) return result;
   const { data:rows, error:subjectError } = await fetchAllRowsByIds(
     chunk => sb.from("subjects").select("id,curriculum_id").in("id", chunk),
     ids
@@ -8666,10 +8687,10 @@ export async function loadEvalWorkFacts(assignmentId) {
   const curriculumById = new Map((rows || []).map(row => [row.id, row.curriculum_id]));
   const subjects = themeSubjects.filter(subject => !untrackedIds.has(curriculumById.get(subject.id)));
   const keptIds = new Set(subjects.map(subject => subject.id));
-  const members = Array.isArray(data.theme.members)
-    ? data.theme.members.filter(member => keptIds.has(member.integrated_subject_id) && keptIds.has(member.member_subject_id))
-    : data.theme.members;
-  return { ...data, theme: { ...data.theme, subjects, members } };
+  const members = Array.isArray(result.theme.members)
+    ? result.theme.members.filter(member => keptIds.has(member.integrated_subject_id) && keptIds.has(member.member_subject_id))
+    : result.theme.members;
+  return { ...result, theme: { ...result.theme, subjects, members } };
 }
 
 // ---------- ผลงานนักเรียน ----------
@@ -8958,25 +8979,27 @@ export function buildEvalWorkFacts(loaded) {
         }))) } : {}) });
     }
     // ข้อมูลประกอบเพิ่ม 2026-11-11: สมรรถนะใช้ช่องคะแนนจาก RPC ไม่คำนวณคะแนนประเมินซ้ำ
-    if (!dueTerms.length) add("academic", { label:"ประเมินสมรรถนะ", value:"ยังไม่ถึงสิ้นภาคในช่วงรอบ", na:true });
-    for (const term of dueTerms) {
-      const assessments = rows(raw.competency).filter(item => item.term == null || String(item.term) === term);
-      const complete = item => Number(item.cells) > 0 && Number(item.filled) >= Number(item.cells);
-      const cells = assessments.reduce((sum, item) => sum + Number(item.cells || 0), 0);
-      const filled = assessments.reduce((sum, item) => sum + Number(item.filled || 0), 0);
-      const shared = assessments.some(item => rows(item.co_teachers).length);
-      const sorted = [...assessments].sort((a, b) => Number(complete(a)) - Number(complete(b)) ||
-        String(a.name || "").localeCompare(String(b.name || ""), "th"));
-      add("academic", { label:`ประเมินสมรรถนะ ภาค ${term}`,
-        value:assessments.length ? `กรอกแล้ว ${assessments.filter(complete).length} / ${assessments.length} รายการ` :
-          "ไม่ได้รับผิดชอบรายการสมรรถนะ",
-        ...(assessments.length ? {
-          context:`ช่องคะแนน ${filled} / ${cells}${shared ? " · รายการที่ดูแลร่วมกับครูอื่นนับให้ทุกคนเท่ากัน" : ""}`,
-          details:detail("ดูรายการ", sorted.map(item =>
-            `${item.name || ""}${item.term == null ? " (รายปี)" : ""} — ${Number(item.cells) > 0 ?
-              `${Number(item.filled || 0)} / ${Number(item.cells)} ช่อง · ${complete(item) ? "ครบ" : "ยังไม่ครบ"}` :
-              "ยังไม่มีครั้งประเมิน"}${rows(item.co_teachers).length ? ` (ร่วมกับ ${item.co_teachers.join(", ")})` : ""}`))
-        } : { na:true }) });
+    if (!raw.hide_competency) {
+      if (!dueTerms.length) add("academic", { label:"ประเมินสมรรถนะ", value:"ยังไม่ถึงสิ้นภาคในช่วงรอบ", na:true });
+      for (const term of dueTerms) {
+        const assessments = rows(raw.competency).filter(item => item.term == null || String(item.term) === term);
+        const complete = item => Number(item.cells) > 0 && Number(item.filled) >= Number(item.cells);
+        const cells = assessments.reduce((sum, item) => sum + Number(item.cells || 0), 0);
+        const filled = assessments.reduce((sum, item) => sum + Number(item.filled || 0), 0);
+        const shared = assessments.some(item => rows(item.co_teachers).length);
+        const sorted = [...assessments].sort((a, b) => Number(complete(a)) - Number(complete(b)) ||
+          String(a.name || "").localeCompare(String(b.name || ""), "th"));
+        add("academic", { label:`ประเมินสมรรถนะ ภาค ${term}`,
+          value:assessments.length ? `กรอกแล้ว ${assessments.filter(complete).length} / ${assessments.length} รายการ` :
+            "ไม่ได้รับผิดชอบรายการสมรรถนะ",
+          ...(assessments.length ? {
+            context:`ช่องคะแนน ${filled} / ${cells}${shared ? " · รายการที่ดูแลร่วมกับครูอื่นนับให้ทุกคนเท่ากัน" : ""}`,
+            details:detail("ดูรายการ", sorted.map(item =>
+              `${item.name || ""}${item.term == null ? " (รายปี)" : ""} — ${Number(item.cells) > 0 ?
+                `${Number(item.filled || 0)} / ${Number(item.cells)} ช่อง · ${complete(item) ? "ครบ" : "ยังไม่ครบ"}` :
+                "ยังไม่มีครั้งประเมิน"}${rows(item.co_teachers).length ? ` (ร่วมกับ ${item.co_teachers.join(", ")})` : ""}`))
+          } : { na:true }) });
+      }
     }
     // จบข้อมูลสมรรถนะเพิ่ม 2026-11-11
   }

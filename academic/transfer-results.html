@@ -41,7 +41,7 @@ body{overflow-x:clip!important}
 .transfer-save-status{margin:8px 0 0;white-space:pre-line;overflow-wrap:anywhere}
 @media(max-width:600px){.transfer-fields{grid-template-columns:1fr}.transfer-fields .field{display:block;grid-row:auto;margin-bottom:10px}}
 </style><link rel="stylesheet" href="../app-shell.css?v=20261222-1"></head>
-<body><a class="skip" href="#main">ข้ามไปเนื้อหา</a><div class="wrap"><header><h1>โอนผลนักเรียนย้ายเข้า</h1><p>กรอกผลจากโรงเรียนเดิมของนักเรียนปกติที่ย้ายเข้ากลางปี · นักเรียนฝากเรียน/โปรแกรมพิเศษใช้หน้า <a href="special-results.html">สุ่มผลนักเรียนพิเศษ</a></p><div class="nav"><a href="summary.html">สรุปผลการเรียน</a><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261224-6"></script></header>
+<body><a class="skip" href="#main">ข้ามไปเนื้อหา</a><div class="wrap"><header><h1>โอนผลนักเรียนย้ายเข้า</h1><p>กรอกผลจากโรงเรียนเดิมของนักเรียนปกติที่ย้ายเข้ากลางปี · นักเรียนฝากเรียน/โปรแกรมพิเศษใช้หน้า <a href="special-results.html">สุ่มผลนักเรียนพิเศษ</a></p><div class="nav"><a href="summary.html">สรุปผลการเรียน</a><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261226-1"></script></header>
 <main id="main" class="academic-content">
 <p class="card" id="access" role="status">กำลังตรวจสิทธิ์…</p>
 <div id="workspace" hidden>
@@ -58,26 +58,28 @@ body{overflow-x:clip!important}
 <script type="module">
 import {sb,requireAuth,signOut,getProfile,checkDepartment,getAcademicYears,getActiveYear,getStudentPlacements,
   fetchAllRows,pickCountableSubjects,percentToGrade,isAutoPresentStudent,isRegularStudent,GRADE_ORDER,isKindergartenSubject,
-  loadIslamicCurriculumIds,isIslamicSubject} from "../supabase-client.js?v=20261226-2";
+  loadIslamicCurriculumIds,isIslamicSubject,loadUntrackedCurriculumIds,gradeUsesCompetency} from "../supabase-client.js?v=20261226-3";
 import {gradeLockError} from "./grade-lock.js?v=9";
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const sortSubjects=(a,b)=>GRADE_ORDER.indexOf(a.grade_level)-GRADE_ORDER.indexOf(b.grade_level)||String(a.term||"").localeCompare(String(b.term||""))||a.name.localeCompare(b.name,"th");
-let subjects=[],islamicSubjects=[],competencies=[],traits=[],traitRows=[],activityRows=[],activityCategories=[],transferLevels=[],memberLinks=[],islamicMemberLinks=[],placements=[],subjectRows=[],competencyRows=[],busy=false,loading=false,studentLoading=false,loadSeq=0,studentSeq=0;
+let subjects=[],islamicSubjects=[],allYearSubjects=[],yearIslamicIds=new Set(),yearCompOffIds=new Set(),competencies=[],traits=[],traitRows=[],activityRows=[],activityCategories=[],transferLevels=[],memberLinks=[],islamicMemberLinks=[],placements=[],subjectRows=[],competencyRows=[],busy=false,loading=false,studentLoading=false,loadSeq=0,studentSeq=0;
 const session=await requireAuth();
 function lock(value){busy=value;el("workspace").querySelectorAll("button,input,select").forEach(n=>n.disabled=value||loading);if(!value&&!loading)applyTransferLocks();}
 async function loadYear(){
   const token=++loadSeq,year=el("year").value;resetTransfer();loading=true;lock(true);el("retry").hidden=true;el("load-status").textContent="กำลังโหลดรายชื่อนักเรียนและรายการผล…";
   el("transfer-students").replaceChildren();subjects=[];islamicSubjects=[];placements=[];subjectRows=[];competencyRows=[];traitRows=[];activityRows=[];memberLinks=[];islamicMemberLinks=[];
   try{
-    const [s,p,c,t,ac,lv,islamicIds]=await Promise.all([
+    const [s,p,c,t,ac,lv,islamicIds,compOffIds]=await Promise.all([
       fetchAllRows(()=>sb.from("subjects").select("*").eq("year",year)),getStudentPlacements(year),
       sb.from("core_competencies").select("id,name,seq").order("seq"),
       sb.from("core_traits").select("id,name,seq").eq("active",true).order("seq"),
       sb.from("activity_categories").select("code,sort_order,active").eq("active",true).order("sort_order"),
       sb.from("competency_interpretation_levels").select("min_score,max_score,label").eq("year",year).order("min_score"),
-      loadIslamicCurriculumIds()]);
+      loadIslamicCurriculumIds(),loadUntrackedCurriculumIds("uses_competency")]);
     for(const result of [s,p,c,t,ac,lv])if(result.error)throw result.error;
+    allYearSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject));
+    yearIslamicIds=islamicIds;yearCompOffIds=compOffIds;
     const gradeSubjects=(s.data||[]).filter(subject=>!isKindergartenSubject(subject)&&!isIslamicSubject(subject,islamicIds));
     const islamicRaw=(s.data||[]).filter(subject=>!isKindergartenSubject(subject)&&isIslamicSubject(subject,islamicIds));
     const integrated=[...gradeSubjects,...islamicRaw].filter(s=>s.subject_type==="บูรณาการ").map(s=>s.id);
@@ -194,10 +196,11 @@ function renderTransferForm(){
   for(const o of el("transfer-term").options){o.hidden=primary&&o.value!=="1";o.textContent=primary?"ครึ่งปีแรก (กลางปี)":"ภาค "+o.value;}
   const generalItems=subjects.filter(s=>s.grade_level===p.grade_level&&(primary||s.term===term));
   const islamicItems=islamicSubjects.filter(s=>s.grade_level===p.grade_level&&(primary||s.term===term));
+  const gradeHasComp=gradeUsesCompetency(allYearSubjects,p.grade_level,yearCompOffIds,yearIslamicIds);
   const groups=[
     ["subject","subject",generalItems,subjectRows,"subject_id",primary?"pct":"grade",memberLinks],
     ...(islamicItems.length?[["islamic","subject",islamicItems,subjectRows,"subject_id",primary?"pct":"grade",islamicMemberLinks]]:[]),
-    ["competency","competency",competencies,competencyRows,"competency_id","pct",[]],
+    ...(gradeHasComp?[["competency","competency",competencies,competencyRows,"competency_id","pct",[]]]:[]),
     ["trait","trait",traits,traitRows,"trait_id","level",[]],
     ["activity","activity",activityCategories,activityRows,"category_code","passed",[]]];
   const prepared=groups.map(([group,kind,items,rows,column,valueColumn,links])=>{

@@ -624,7 +624,7 @@
       <a href="rollover.html">ขึ้นปีใหม่</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261224-6"></script>
+    <script src="../app-shell.js?v=20261226-1"></script>
     <script>
       (function(){
         var navLinks = document.querySelectorAll('.nav a');
@@ -798,6 +798,7 @@ import {
   loadGradeWeights, loadSubjectData, loadSubjectsData, computeSubjectResult, computeIntegratedResult,
   computeStudentSubjectResults, computeGpa, percentToGrade, isKindergartenSubject,
   loadIslamicCurriculumIds, isIslamicSubject, subjectNameWithCurriculum,
+  loadUntrackedCurriculumIds, subjectUsesCompetency, gradeUsesCompetency,
   getActiveYear, setActiveYear, distinctYears, getStudentPlacements,
   computeSubjectCompetencySource, computeAssessmentCompetencySource,
   computeCombinedCompetencyResult, loadCompetencySettings, computeAttendanceRisk, isPrimaryGrade,
@@ -807,8 +808,8 @@ import {
   listHomeroomTeachers, loadLetterSigners, thaiLetterDateText, competencyStageForGrade, KG_COMPETENCY_STAGE,
   subjectTotalScore, subjectCurrentScore, PRIMARY_HALVES, renderPrimaryHalfBar,
   isAutoPresentStudent, isAutoAbsentStudent, checkDepartment, getProfile,
-} from "../supabase-client.js?v=20261226-2";
-import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=14";
+} from "../supabase-client.js?v=20261226-3";
+import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=15";
 import { traitLevel, activityRows, reportTerms, sortReportSubjects, primaryReportRows } from "../shared/report-card.js?v=20261121-2";
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
@@ -1017,13 +1018,46 @@ function fillSelect(el, items, getLabel, placeholder) {
 }
 
 let islamicIds = new Set();
+let compOffIds = new Set();
+let compCurriculumLoadError = "";
+function summaryGradeUsesCompetency(year, grade) {
+  if (!year || !grade || grade.startsWith("อ.")) return true;
+  if (compCurriculumLoadError) return true;
+  const yearSubjects = allSubjects.filter(subject => String(subject.year) === String(year));
+  return gradeUsesCompetency(yearSubjects, grade, compOffIds, islamicIds);
+}
+function syncCompetencyTabVisibility() {
+  const tab = document.getElementById("tab-competency");
+  if (!tab) return;
+  if (compCurriculumLoadError || kgCompetencyYears.length > 0 || !allSubjects.length) {
+    tab.hidden = false;
+    return;
+  }
+  const pairs = [...new Map(
+    allSubjects
+      .filter(subject => subject.year && subject.grade_level)
+      .map(subject => [String(subject.year) + "|" + subject.grade_level, [String(subject.year), subject.grade_level]])
+  ).values()];
+  tab.hidden = pairs.length > 0 && pairs.every(([year, grade]) => !summaryGradeUsesCompetency(year, grade));
+}
 async function loadSubjects() {
   requireAuth();
   fillYearOptions();
   const res = await sb.from("subjects").select("*").order("created_at");
   if (res.error) { showEmpty("โหลดวิชาไม่สำเร็จ: " + res.error.message); return; }
-  try { islamicIds = await loadIslamicCurriculumIds(); }
-  catch (error) { showEmpty(error.message); return; }
+  try {
+    [islamicIds, compOffIds] = await Promise.all([
+      loadIslamicCurriculumIds(),
+      loadUntrackedCurriculumIds("uses_competency")
+    ]);
+    compCurriculumLoadError = "";
+  }
+  catch (error) {
+    compCurriculumLoadError = error?.message || String(error);
+    syncCompetencyTabVisibility();
+    showEmpty(compCurriculumLoadError);
+    return;
+  }
   allSubjects = (res.data || []).filter(subject => !isKindergartenSubject(subject));
 
   loadClassroomsByGrade(elFilterGrade.value);
@@ -1045,6 +1079,7 @@ async function loadSubjects() {
 
   fillYearOptions();
   applySubjectFilter();
+  syncCompetencyTabVisibility();
 }
 
 // ---------- เติมตัวเลือกปีการศึกษาจากวิชาที่มีจริง แล้วตั้งค่าเป็นปีที่เลือกไว้ (จำข้ามหน้า) ----------
@@ -2553,7 +2588,8 @@ async function setDefaultCompHalf() {
 }
 
 function renderCompHalfBar(focusHalf = "") {
-  elCompHalf.hidden = !/^(ป|อ)\./.test(elCompGrade.value);
+  elCompHalf.hidden = !/^(ป|อ)\./.test(elCompGrade.value) ||
+    !summaryGradeUsesCompetency(elCompYear.value, elCompGrade.value);
   if (elCompHalf.hidden) return;
   renderPrimaryHalfBar(elCompHalf, compPrimaryHalf,
     compPrimaryHalf === "กลางปี" ? "สมรรถนะจากครึ่งแรกเท่านั้น" : "สมรรถนะปลายปี = เฉลี่ยครึ่งแรกและครึ่งหลัง · ครึ่งที่กรอกค้างยังสรุปไม่ได้",
@@ -2607,6 +2643,14 @@ function renderCompetencyStudentList() {
   elCompListHeading.textContent = "รายชื่อนักเรียน";
   elCompListHint.hidden = true;
   writeCompResult(token, "");
+  if (compCurriculumLoadError) {
+    elCompStudentList.innerHTML = "<div class='hint'>โหลดการตั้งค่าหลักสูตรไม่สำเร็จ: " + escapeHtml(compCurriculumLoadError) + "</div>";
+    return;
+  }
+  if (elCompYear.value && elCompGrade.value && !summaryGradeUsesCompetency(elCompYear.value, elCompGrade.value)) {
+    elCompStudentList.innerHTML = "<div class='hint'>ชั้นนี้ใช้หลักสูตรที่ไม่ประเมินสมรรถนะ 6 ด้าน</div>";
+    return;
+  }
   if (competencyPlacementError) {
     elCompStudentList.innerHTML = "<div class='hint'>ยังโหลดประวัติชั้น/ห้องไม่ได้ — ต้องรัน migration ล่าสุดใน schema.sql ก่อน</div>";
     return;
@@ -3086,13 +3130,15 @@ async function loadCompetencyScopeShared(year, grade, term) {
     if (term) query = query.eq("term", term);
     return query;
   };
-  const [subjectResult, assessmentResult, externalRows, islamicIds] = await Promise.all([
+  const [subjectResult, assessmentResult, externalRows, islamicIds, compOffIds] = await Promise.all([
     subjectQuery, fetchAllRows(assessmentQuery, "id"), kindergarten ? [] : loadExternalCompetencyScope(year, grade),
-    kindergarten ? new Set() : loadIslamicCurriculumIds()
+    kindergarten ? new Set() : loadIslamicCurriculumIds(),
+    kindergarten ? new Set() : loadUntrackedCurriculumIds("uses_competency")
   ]);
   if (subjectResult.error) return { ok:false, message:"โหลดข้อมูลรายวิชาไม่สำเร็จ: " + subjectResult.error.message };
   if (assessmentResult.error) return { ok:false, message:"โหลดกิจกรรม/กิจวัตรไม่สำเร็จ: " + assessmentResult.error.message };
-  const subjectRows = (subjectResult.data || []).filter(row => !isIslamicSubject(row, islamicIds));
+  const subjectRows = (subjectResult.data || []).filter(row =>
+    !isIslamicSubject(row, islamicIds) && (kindergarten || subjectUsesCompetency(row, compOffIds)));
   const assessments = assessmentResult.data || [];
   const subjectIds = subjectRows.map(row => row.id);
   const assessmentIds = assessments.map(row => row.id);
@@ -3612,22 +3658,28 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
     if (result.error) throw result.error;
     return result.data || [];
   };
-  const [links, placements, settings, competencies, islamicIds] = await Promise.all([
+  const [links, placements, islamicIds, offIds, yearSubjects] = await Promise.all([
     fetchAllRows(() => sb.from("integration_members").select("integrated_subject_id,member_subject_id"),
       ["integrated_subject_id", "member_subject_id"]).then(dataOrThrow),
     publishRooms ? loadGradeReleasePlacements(year).then(dataOrThrow) : [],
-    publishRooms ? loadCompetencySettings(year) : null,
-    publishRooms ? sb.from("core_competencies").select("*").order("seq").then(dataOrThrow) : [],
-    loadIslamicCurriculumIds()
+    loadIslamicCurriculumIds(),
+    loadUntrackedCurriculumIds("uses_competency"),
+    publishRooms ? fetchAllRows(() => sb.from("subjects").select("id,grade_level,curriculum_id").eq("year", year)).then(dataOrThrow) : []
   ]);
-  if (publishRooms && (!competencies.length || settings.levels.length !== 4 ||
+  const rooms = releaseRooms(placements);
+  const gradeUsesComp = grade => gradeUsesCompetency(yearSubjects, grade, offIds, islamicIds);
+  const anyCompetencyRoom = publishRooms && rooms.some(room => gradeUsesComp(room.grade));
+  const [settings, competencies] = anyCompetencyRoom ? await Promise.all([
+    loadCompetencySettings(year),
+    sb.from("core_competencies").select("*").order("seq").then(dataOrThrow)
+  ]) : [null, []];
+  if (anyCompetencyRoom && (!competencies.length || settings.levels.length !== 4 ||
       competencies.some(competency => !settings.weights.some(weight => weight.competency_id === competency.id)))) {
     throw new Error("ตั้งน้ำหนักและเกณฑ์แปลผลให้ครบที่หน้า “กำหนดสมรรถนะหลัก” ก่อนบันทึกผล");
   }
   const parentByMember = new Map(links.map(row => [row.member_subject_id, row.integrated_subject_id]));
   const cache = new Map(), sharedCache = new Map();
   const period = { year, term, half:term === "1" ? "กลางปี" : "ปลายปี", cache };
-  const rooms = releaseRooms(placements);
   const subjects = new Map(scopedSubjects.map(subject => [subject.id, subject]));
   const islamicGrades = new Set(scopedSubjects.filter(subject => isIslamicSubject(subject, islamicIds))
     .map(subject => subject.grade_level));
@@ -3637,6 +3689,7 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
     rooms, placements,
     compute:async room => {
       const { grade } = room;
+      if (!gradeUsesComp(grade)) return [];
       if (!scopedSubjects.some(subject => subject.grade_level === grade && !isIslamicSubject(subject, islamicIds))) return [];
       const sharedScope = () => {
         if (!sharedCache.has(grade)) {
@@ -3694,6 +3747,7 @@ async function prepareGradeReleaseRun({ year, term, scopedSubjects }, publishRoo
 
 async function startCompRoomRun(focusStudentId = "") {
   if (!competencyFiltersReady() || !compVisibleStudents.length) return;
+  if (!summaryGradeUsesCompetency(elCompYear.value, elCompGrade.value)) return;
   const issue = competencySettingsIssue();
   if (issue) { writeCompResult(++compRequestSeq, issue); return; }
   compRoomState = null;
@@ -4568,6 +4622,7 @@ async function pp6LoadTraits(studentId, year, grade, term, half) {
 
 // หัวข้อ 2–5 (สมรรถนะ · กิจกรรม · ความเห็นครู/ผู้ปกครอง) + ลายเซ็น (ใช้ร่วมมัธยม/ประถม)
 function pp6TailHtml(d, commentTitle, parentTitle) {
+  const showComp = d.usesCompetency !== false;
   const comps = d.competencyError
     ? "<tr><td colspan='3'>" + escapeHtml(d.competencyError) + "</td></tr>"
     : (d.competencies || []).map(c => "<tr><td>" + escapeHtml(c.name) + "</td><td class='r'>" + (c.score === null ? "—" : Number(c.score).toFixed(1)) +
@@ -4578,7 +4633,11 @@ function pp6TailHtml(d, commentTitle, parentTitle) {
     ? d.activities.map((a, i) => "<tr><td class='c'>" + (i + 1) + "</td><td>" + escapeHtml(a.name) + "</td><td class='c" +
       (a.result === "รอผล" ? " pend" : "") + "'>" + escapeHtml(a.result) + "</td></tr>").join("")
     : "<tr class='blank'><td></td><td></td><td></td></tr><tr class='blank'><td></td><td></td><td></td></tr>";
-  let sectionNo = 3;
+  let sectionNo = 2;
+  const compSection = showComp
+    ? "<section class='pp6-sec'><h2>" + sectionNo++ + ". สมรรถนะหลัก</h2><table class='pp6-table'><thead><tr><th>ด้าน</th><th>คะแนน (เต็ม 100)</th><th>ระดับ</th></tr></thead><tbody>" + comps + "</tbody></table>" +
+      (levelText ? "<div class='pp6-note'>ระดับ: " + levelText + " · ประเมินจากรายวิชา กิจกรรม และกิจวัตรประจำวัน</div>" : "") + "</section>"
+    : "";
   const traits = Array.isArray(d.traits) && (d.traits.length || d.traitError) &&
     (d.student?.room?.startsWith("ป.") || d.student?.room?.startsWith("ม."))
     ? "<section class='pp6-sec'><h2>" + sectionNo++ + ". คุณลักษณะอันพึงประสงค์</h2><table class='pp6-table pp6-traits'><thead><tr><th>ข้อ</th><th>ระดับ</th></tr></thead><tbody>" +
@@ -4587,8 +4646,7 @@ function pp6TailHtml(d, commentTitle, parentTitle) {
   const parentComment = String(d.parentComment || "").trim();
   const signature = (name, role) => "<div><div class='pp6-sign-line'>ลงชื่อ <span class='pp6-sign-dots'></span></div>" +
     "<div class='pp6-sign-name'>(" + escapeHtml(name || "........................................") + ")</div><div>" + role + "</div></div>";
-  return (traits ? "<div class='pp6-outcomes'>" : "") + "<section class='pp6-sec'><h2>2. สมรรถนะหลัก</h2><table class='pp6-table'><thead><tr><th>ด้าน</th><th>คะแนน (เต็ม 100)</th><th>ระดับ</th></tr></thead><tbody>" + comps + "</tbody></table>" +
-      (levelText ? "<div class='pp6-note'>ระดับ: " + levelText + " · ประเมินจากรายวิชา กิจกรรม และกิจวัตรประจำวัน</div>" : "") + "</section>" + traits + (traits ? "</div>" : "") +
+  return (compSection && traits ? "<div class='pp6-outcomes'>" : "") + compSection + traits + (compSection && traits ? "</div>" : "") +
     "<section class='pp6-sec'><h2>" + sectionNo++ + ". กิจกรรมพัฒนาผู้เรียน</h2><table class='pp6-table'><thead><tr><th>ที่</th><th>กิจกรรม</th><th>ผลการประเมิน</th></tr></thead><tbody>" + acts + "</tbody></table></section>" +
     "<section class='pp6-sec'><h2>" + sectionNo++ + ". " + commentTitle + "</h2>" +
       (comment ? "<p class='pp6-comment'>" + escapeHtml(comment) + "</p>" : "<div class='pp6-line'></div><div class='pp6-line'></div>") + "</section>" +
@@ -4850,9 +4908,14 @@ async function printPp6(student, button) {
     ]);
     const comments = commentResult.error ? null : commentResult.data;
     const comment = comments?.comment || "", parentComment = comments?.parent_comment || "";
+    const offIds = await loadUntrackedCurriculumIds("uses_competency");
+    const usesCompetency = grade.startsWith("อ.") ||
+      gradeUsesCompetency(allSubjects.filter(subject => String(subject.year) === String(year)), grade, offIds, islamicIds);
     let competencies = [], levels = [], competencyError = "";
-    try { const loaded = await pp6LoadCompetencies(student, year, grade, scope.primary ? "" : term, scope.half); competencies = loaded.rows; levels = loaded.levels; }
-    catch (error) { competencyError = "โหลดสมรรถนะไม่สำเร็จ"; }
+    if (usesCompetency) {
+      try { const loaded = await pp6LoadCompetencies(student, year, grade, scope.primary ? "" : term, scope.half); competencies = loaded.rows; levels = loaded.levels; }
+      catch (error) { competencyError = "โหลดสมรรถนะไม่สำเร็จ"; }
+    }
     let activities = [];
     try { activities = await pp6LoadActivities(student.id, year, reportTerms(scope)); } catch (error) { activities = []; }
     let traits = [], traitError = "";
@@ -4866,7 +4929,7 @@ async function printPp6(student, button) {
       schoolName:String(school || "").trim(), year, term, half:scope.half,
       student:{ name:student.name, no:student.student_no, room:grade + "/" + classroom },
       homeroomNames:homerooms.map(row => row.fullName), subjects, gpa:computeGpa(subjects).gpa,
-      competencies, levels, competencyError, activities, traits, traitError, comment, parentComment,
+      usesCompetency, competencies, levels, competencyError, activities, traits, traitError, comment, parentComment,
       signHomeroom:pp6PickHomeroomSigner(homerooms, me.data && me.data.id, signers.homeroomName),
       director:signers.directorName || "", printedDate:thaiLetterDateText(toDateStr(bangkokNow()))
     };

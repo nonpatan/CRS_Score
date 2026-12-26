@@ -333,7 +333,7 @@
       <a href="academic-settings.html">ตั้งค่างานวิชาการ</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261224-6"></script>
+    <script src="../app-shell.js?v=20261226-1"></script>
     <script>
       (function(){
         var navLinks = document.querySelectorAll('.nav a');
@@ -427,9 +427,12 @@
     <div id="units-vicha"></div>
     <button class="ghost small" id="btn-add-unit-vicha">+ เพิ่มหน่วยใหญ่ (คะแนนวิชา)</button>
 
-    <h3 class="section-title" style="margin-top:20px">สมรรถนะหลัก 6 ด้าน</h3>
-    <div id="units-competency"></div>
-    <button class="ghost small" id="btn-add-unit-competency">+ เพิ่มด้านสมรรถนะหลัก</button>
+    <div id="structure-competency-section">
+      <h3 class="section-title" style="margin-top:20px">สมรรถนะหลัก 6 ด้าน</h3>
+      <div id="units-competency-off-note" class="hint" style="margin-bottom:10px" hidden>หลักสูตรนี้ไม่ประเมินสมรรถนะ รายการนี้ไม่ถูกนำไปสรุปผล</div>
+      <div id="units-competency"></div>
+      <button class="ghost small" id="btn-add-unit-competency">+ เพิ่มด้านสมรรถนะหลัก</button>
+    </div>
   </div>
 
   <!-- ก๊อปโครงสร้างจากวิชาอื่น (เฉพาะเจ้าของ/admin ของวิชาพื้นฐานปลายทาง) -->
@@ -646,7 +649,7 @@
 </div>
 
 <script type="module">
-import { isKindergartenSubject, isKindergartenGrade, KG_COMPETENCY_STAGE, isRegularStudent, clearMyExamCloseCache, sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, setActiveYear, distinctYears, buildStructureCopyPlan, competencyStageForGrade, GRADE_ORDER, getSetting, isAcademicHead, loadSubjectData, computeSubjectResult, subjectCreditInfo, subjectCodeKey, fetchAllRows, bangkokNow, toDateStr, renderPrimaryHalfBar, isIslamicSubject, subjectNameWithCurriculum, academicYearOf, academicTermOf, fetchAllRowsByIds, getStudentPlacements, findUnenrolledStudents, enrollmentSiblingKey, attendanceRoomLabel } from "../supabase-client.js?v=20261226-2";
+import { isKindergartenSubject, isKindergartenGrade, KG_COMPETENCY_STAGE, isRegularStudent, clearMyExamCloseCache, sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, setActiveYear, distinctYears, buildStructureCopyPlan, competencyStageForGrade, GRADE_ORDER, getSetting, isAcademicHead, loadSubjectData, computeSubjectResult, subjectCreditInfo, subjectCodeKey, fetchAllRows, bangkokNow, toDateStr, renderPrimaryHalfBar, isIslamicSubject, subjectNameWithCurriculum, subjectUsesCompetency, academicYearOf, academicTermOf, fetchAllRowsByIds, getStudentPlacements, findUnenrolledStudents, enrollmentSiblingKey, attendanceRoomLabel } from "../supabase-client.js?v=20261226-3";
 import { isUnenrolledAlertSubject, loadMyUnenrolledGroups } from "./unenrolled-alerts.js?v=20261225-1";
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
@@ -980,7 +983,7 @@ async function loadSubjectCurricula() {
   curriculumError.textContent = "";
   renderCurriculumField(currentSubject);
   try {
-    const { data, error } = await fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,active,seq"), ["seq", "id"]);
+    const { data, error } = await fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,active,seq,uses_competency"), ["seq", "id"]);
     if (error) throw error;
     subjectCurricula = data || [];
     islamicIds = new Set(subjectCurricula.filter(row => row.kind === "อิสลามศึกษา").map(row => row.id));
@@ -988,6 +991,7 @@ async function loadSubjectCurricula() {
     if (selected) selectListedSubject(selected, { alignFilters:false });
     else if (subjectsLoaded) applySubjectFilter();
     if (currentSubject?.subject_type === "บูรณาการ") renderMembers();
+    else if (currentSubject) renderStructure();
     curriculaRetryCard.hidden = true;
   } catch {
     curriculaRetryStatus.textContent = "โหลดหลักสูตรไม่สำเร็จ · ยังเลือกวิชาได้";
@@ -1034,8 +1038,10 @@ function applyEditPermissionUI() {
   elDelSubject.style.display = (isAdminUser && currentSubject && !kindergarten) ? "block" : "none";
 
   // โครงสร้าง: เจ้าของ, หัวหน้าวิชาการ หรือ admin; สมาชิก: เจ้าของหรือ admin
+  const compOffIds = new Set((subjectCurricula || []).filter(row => row.uses_competency === false).map(row => row.id));
+  const usesComp = subjectUsesCompetency(currentSubject, compOffIds);
   document.getElementById("btn-add-unit-vicha").style.display = canEditStructure ? "inline-block" : "none";
-  document.getElementById("btn-add-unit-competency").style.display = canEditStructure ? "inline-block" : "none";
+  document.getElementById("btn-add-unit-competency").style.display = (canEditStructure && usesComp) ? "inline-block" : "none";
   document.getElementById("btn-add-member").style.display = canEditSubject && !kindergarten ? "inline-block" : "none";
   elSelAddMember.style.display = canEditSubject && !kindergarten ? "block" : "none";
 
@@ -2189,22 +2195,35 @@ function renderStructure() {
   elUnitsComp.innerHTML = "";
   const vicha = units.filter(u => u.kind === "วิชา");
   const comp = units.filter(u => u.kind === "สมรรถนะหลัก");
+  const compOffIds = new Set((subjectCurricula || []).filter(row => row.uses_competency === false).map(row => row.id));
+  const usesComp = subjectUsesCompetency(currentSubject, compOffIds);
+  const showCompSection = usesComp || comp.length > 0;
+  const compSection = document.getElementById("structure-competency-section");
+  const compOffNote = document.getElementById("units-competency-off-note");
+  if (compSection) compSection.hidden = !showCompSection;
+  if (compOffNote) compOffNote.hidden = usesComp || comp.length === 0;
+  const btnAddComp = document.getElementById("btn-add-unit-competency");
+  if (btnAddComp) btnAddComp.style.display = (canEditStructureOf() && usesComp) ? "inline-block" : "none";
   const bar = document.getElementById("manage-half-bar");
   bar.hidden = !primaryManage();
   if (primaryManage()) {
     const vichaCount = vicha.filter(unit => halfCount(unitCollections(unit), manageHalf)).length;
     const compCount = comp.filter(unit => halfCount(unitCollections(unit), manageHalf)).length;
+    const compSummary = showCompSection
+      ? ` · สมรรถนะหลัก ${compCount} ด้าน · ${comp.reduce((sum, unit) => sum + halfCount(unitCollections(unit), manageHalf), 0)} ครั้ง`
+      : "";
     renderPrimaryHalfBar(bar, manageHalf,
-      `${manageHalf} · คะแนนวิชา ${vichaCount} หน่วย · ${vicha.reduce((sum, unit) => sum + halfCount(unitCollections(unit), manageHalf), 0)} ครั้ง · ` +
-      `สมรรถนะหลัก ${compCount} ด้าน · ${comp.reduce((sum, unit) => sum + halfCount(unitCollections(unit), manageHalf), 0)} ครั้ง`,
+      `${manageHalf} · คะแนนวิชา ${vichaCount} หน่วย · ${vicha.reduce((sum, unit) => sum + halfCount(unitCollections(unit), manageHalf), 0)} ครั้ง${compSummary}`,
       half => { manageHalf = half; renderStructure(); loadExamControl(); });
   }
 
   if (vicha.length === 0) elUnitsVicha.innerHTML = "<div class='hint' style='margin-bottom:10px'>ยังไม่มีหน่วยใหญ่</div>";
   for (const u of vicha) elUnitsVicha.appendChild(renderUnit(u));
 
-  if (comp.length === 0) elUnitsComp.innerHTML = "<div class='hint' style='margin-bottom:10px'>ยังไม่มีด้านสมรรถนะหลัก</div>";
-  for (const u of comp) elUnitsComp.appendChild(renderUnit(u));
+  if (showCompSection) {
+    if (comp.length === 0) elUnitsComp.innerHTML = "<div class='hint' style='margin-bottom:10px'>ยังไม่มีด้านสมรรถนะหลัก</div>";
+    for (const u of comp) elUnitsComp.appendChild(renderUnit(u));
+  }
 }
 
 function renderUnit(unit) {

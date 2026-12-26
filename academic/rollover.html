@@ -272,7 +272,7 @@
       <a href="rollover.html">ขึ้นปีใหม่</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261224-6"></script>
+    <script src="../app-shell.js?v=20261226-1"></script>
     <script>
       (function(){
         var navLinks = document.querySelectorAll('.nav a');
@@ -406,12 +406,13 @@
 </div>
 
 <script type="module">
-import { isRegularStudent,
+import { isRegularStudent, isKindergartenSubject,
   sb, requireAuth, signOut, getProfile, isAcademicHead, checkDepartment,
   getActiveYear, setActiveYear, distinctYears, listSelectableYears, saveAcademicYear,
   getSetting, setSetting, GRADE_ORDER, PRE_SCHOOL_GRADE, nextGrade, promoteClassroom,
-  getStudentPlacements, fetchAllRows, fetchAllRowsByIds
-} from "../supabase-client.js?v=20261226-2";
+  getStudentPlacements, fetchAllRows, fetchAllRowsByIds,
+  loadIslamicCurriculumIds, loadUntrackedCurriculumIds, gradeUsesCompetency
+} from "../supabase-client.js?v=20261226-3";
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
 const session = await requireAuth();
@@ -1947,14 +1948,31 @@ async function copyGradeWeightsToYear(sourceYear, newYear, addLog) {
     : "  ✓ คัดลอกอัตราส่วนคะแนนแล้ว (ค่าที่ตั้งไว้ล่วงหน้าในปีใหม่จะไม่ถูกทับ)");
 }
 
+async function sourceYearUsesBasicCompetency(sourceYear){
+  const [subjectResult,offIds,islamicIds]=await Promise.all([
+    fetchAllRows(()=>sb.from("subjects").select("id,grade_level,curriculum_id,level").eq("year",sourceYear)),
+    loadUntrackedCurriculumIds("uses_competency"),
+    loadIslamicCurriculumIds()
+  ]);
+  if(subjectResult.error){
+    logTechError("sourceYearUsesBasicCompetency.read",subjectResult.error);
+    throw new Error("อ่านรายวิชาปีต้นทางไม่สำเร็จ");
+  }
+  const subjects=(subjectResult.data||[]).filter(row=>!isKindergartenSubject(row)&&/^[ปม]\./.test(row.grade_level||""));
+  const grades=[...new Set(subjects.map(row=>row.grade_level))];
+  if(!grades.length)return true;
+  return grades.some(grade=>gradeUsesCompetency(subjects,grade,offIds,islamicIds));
+}
+
 // ---------- คัดลอกน้ำหนัก 3 แหล่ง + เกณฑ์แปลผลสมรรถนะไปปีใหม่ ----------
 async function copyCompetencySettingsToYear(sourceYear,newYear,addLog){
   addLog("• กำลังคัดลอกค่าตั้งสมรรถนะจากปี "+sourceYear+" ไปปี "+newYear+"...");
-  const [weightResult,levelResult,competencyResult,kgWeightResult]=await Promise.all([
+  const [weightResult,levelResult,competencyResult,kgWeightResult,needsBasicCompetency]=await Promise.all([
     sb.from("competency_source_weights").select("competency_id,subject_weight,activity_weight,routine_weight").eq("year",sourceYear),
     sb.from("competency_interpretation_levels").select("code,label,min_score,max_score,seq").eq("year",sourceYear).order("seq"),
     sb.from("core_competencies").select("id,name"),
-    sb.from("kg_competency_source_weights").select("competency_id,subject_weight,activity_weight,routine_weight").eq("year",sourceYear)
+    sb.from("kg_competency_source_weights").select("competency_id,subject_weight,activity_weight,routine_weight").eq("year",sourceYear),
+    sourceYearUsesBasicCompetency(sourceYear)
   ]);
   if(weightResult.error||levelResult.error||competencyResult.error||kgWeightResult.error){
     logTechError("copyCompetencySettingsToYear.read",weightResult.error||levelResult.error||competencyResult.error||kgWeightResult.error);
@@ -1963,7 +1981,7 @@ async function copyCompetencySettingsToYear(sourceYear,newYear,addLog){
   const weights=weightResult.data||[],levels=levelResult.data||[],competencies=competencyResult.data||[];
   const weightedIds=new Set(weights.map(row=>row.competency_id));
   const missing=competencies.filter(row=>!weightedIds.has(row.id)).map(row=>row.name);
-  if(!weights.length||missing.length||levels.length!==4){
+  if(needsBasicCompetency&&(!weights.length||missing.length||levels.length!==4)){
     const detail=[!weights.length?"ไม่มีน้ำหนัก":"",missing.length?"ขาดน้ำหนัก: "+missing.join(", "):"",levels.length!==4?"เกณฑ์แปลผล "+levels.length+"/4 ระดับ":""].filter(Boolean).join(" · ");
     throw new Error("ปี "+sourceYear+" ยังตั้งค่าสมรรถนะไม่ครบ — "+detail);
   }
@@ -1971,8 +1989,8 @@ async function copyCompetencySettingsToYear(sourceYear,newYear,addLog){
   const levelRows=levels.map(row=>({year:newYear,...row}));
   const kgWeightRows=(kgWeightResult.data||[]).map(row=>({year:newYear,...row}));
   const [weightCopyResult,levelCopyResult,kgWeightCopyResult]=await Promise.all([
-    sb.from("competency_source_weights").upsert(weightRows,{onConflict:"year,competency_id",ignoreDuplicates:true}),
-    sb.from("competency_interpretation_levels").upsert(levelRows,{onConflict:"year,code",ignoreDuplicates:true}),
+    weightRows.length ? sb.from("competency_source_weights").upsert(weightRows,{onConflict:"year,competency_id",ignoreDuplicates:true}) : {},
+    levelRows.length ? sb.from("competency_interpretation_levels").upsert(levelRows,{onConflict:"year,code",ignoreDuplicates:true}) : {},
     kgWeightRows.length ? sb.from("kg_competency_source_weights").upsert(kgWeightRows,{onConflict:"year,competency_id",ignoreDuplicates:true}) : {}
   ]);
   if(weightCopyResult.error||levelCopyResult.error||kgWeightCopyResult.error){
@@ -1980,7 +1998,9 @@ async function copyCompetencySettingsToYear(sourceYear,newYear,addLog){
     throw new Error("คัดลอกค่าตั้งสมรรถนะไปปีใหม่ไม่สำเร็จ");
   }
   addLog(kgWeightRows.length ? "  ✓ คัดลอกน้ำหนักอนุบาล "+kgWeightRows.length+" ด้าน" : "  · ปีต้นทางยังไม่ได้กำหนดน้ำหนักอนุบาล");
-  addLog("  ✓ คัดลอกน้ำหนัก "+weights.length+" ด้าน · เกณฑ์แปลผล 4 ระดับแล้ว (ค่าที่ตั้งไว้ล่วงหน้าในปีใหม่จะไม่ถูกทับ)");
+  addLog(needsBasicCompetency
+    ? "  ✓ คัดลอกน้ำหนัก "+weights.length+" ด้าน · เกณฑ์แปลผล 4 ระดับแล้ว (ค่าที่ตั้งไว้ล่วงหน้าในปีใหม่จะไม่ถูกทับ)"
+    : "  · ปีต้นทางไม่ใช้สมรรถนะ 6 ด้านในชั้นประถม/มัธยม คัดลอกเท่าที่ตั้งไว้");
 }
 
 // ---------- สรุปข้อความหลักสูตรสำหรับกล่องยืนยัน (E1.10) ----------
@@ -2417,11 +2437,12 @@ async function executeRollover({ resume = false } = {}) {
 
     // 1.6 ตรวจความครบของค่าตั้งสมรรถนะและอัตราส่วนคะแนนก่อนเริ่มเขียนแถวแรก
     if (needSettings) {
-      const [gwCheck, cwCheck, clCheck, ccCheck] = await Promise.all([
+      const [gwCheck, cwCheck, clCheck, ccCheck, needsBasicCompetency] = await Promise.all([
         sb.from("grade_weights").select("level").eq("year", src),
         sb.from("competency_source_weights").select("competency_id").eq("year", src),
         sb.from("competency_interpretation_levels").select("code").eq("year", src),
-        sb.from("core_competencies").select("id,name")
+        sb.from("core_competencies").select("id,name"),
+        sourceYearUsesBasicCompetency(src)
       ]);
       if (gwCheck.error || cwCheck.error || clCheck.error || ccCheck.error) {
         logTechError("step1.settingsCheck", gwCheck.error || cwCheck.error || clCheck.error || ccCheck.error);
@@ -2429,7 +2450,7 @@ async function executeRollover({ resume = false } = {}) {
       }
       const weightedIds = new Set((cwCheck.data || []).map(r => r.competency_id));
       const missingComp = (ccCheck.data || []).filter(r => !weightedIds.has(r.id)).map(r => r.name);
-      if (!(cwCheck.data || []).length || missingComp.length || (clCheck.data || []).length !== 4) {
+      if (needsBasicCompetency && (!(cwCheck.data || []).length || missingComp.length || (clCheck.data || []).length !== 4)) {
         const detail = [
           !(cwCheck.data || []).length ? "ไม่มีน้ำหนัก" : "",
           missingComp.length ? "ขาดน้ำหนัก: " + missingComp.join(", ") : "",

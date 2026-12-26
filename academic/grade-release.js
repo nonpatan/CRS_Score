@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds, isRegularStudent, isAutoPresentStudent, isAutoAbsentStudent, GRADE_ORDER,
   getActiveYear, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, isKindergartenSubject,
-  loadIslamicCurriculumIds, isIslamicSubject } from "../supabase-client.js?v=20261226-2";
+  loadIslamicCurriculumIds, isIslamicSubject, hasActiveCompetencyCurriculum } from "../supabase-client.js?v=20261226-3";
 import { gradeDate, gradeEscape, gradeRpc, installGradeStyles } from "./grade-lock.js?v=9";
 
 const today = () => toDateStr(bangkokNow());
@@ -550,7 +550,9 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
     }
     toggleBusy(true);
     let accepted;
+    let schoolUsesCompetency = true;
     try {
+      if (release) schoolUsesCompetency = await hasActiveCompetencyCurriculum();
       accepted = await window.crsAskConfirm({
         title:release ? "อนุมัติย้อนหลัง (ล็อกคะแนน)" : "อนุมัติผลและประกาศ",
         message:`ภาคเรียน ${term}/${year} · ผู้ปกครองเห็น ${gradeDate(date || release?.calendar?.start_date)}\n` +
@@ -558,11 +560,14 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
           (term === "2" ? "การอนุมัติภาค 2 มีผลล็อกคะแนนภาค 1 ของปีนี้ด้วย\n" : "") +
           examStatus(pendingExams),
         okLabel:release ? "อนุมัติย้อนหลัง" : "อนุมัติผลและประกาศ", danger:false,
-        checkbox:release ? { label:"บันทึกสมรรถนะใหม่ทุกห้องด้วย", checked:true } : null
+        checkbox:release && schoolUsesCompetency ? { label:"บันทึกสมรรถนะใหม่ทุกห้องด้วย", checked:true } : null
       });
+    } catch (error) {
+      showError(error);
+      return;
     } finally { toggleBusy(false); }
     find("approve")?.focus();
-    if (accepted) await execute("approve", date, !release || accepted.checked);
+    if (accepted) await execute("approve", date, !release || (schoolUsesCompetency && accepted.checked));
   }
 
   async function refresh() {

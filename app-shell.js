@@ -969,7 +969,7 @@ function syncFinanceKpiTones() {
     document.head.appendChild(style);
   }
 
-  const staffClient = () => import(new URL("supabase-client.js?v=20261222-2", appRootUrl).href);
+  const staffClient = () => import(new URL("supabase-client.js?v=20261226-3", appRootUrl).href);
   async function getStaffUser() {
     const { sb } = await staffClient();
     const { data: { session } } = await sb.auth.getSession();
@@ -1113,13 +1113,20 @@ function syncFinanceKpiTones() {
     return { moduleKey, current: page || MODULES[moduleKey].home };
   }
 
+  let academicUsesCompetency = true;
+  let syncAcademicCompetencyNav = () => {};
+  const menuItemLabel = (moduleKey, name, label) =>
+    moduleKey === "academic" && !academicUsesCompetency && name === "competency-entry.html" ? "กรอกผลกิจกรรม" : label;
+
   function staffMenuGroups(moduleKey) {
     const module = MODULES[moduleKey];
     const groups = module.moduleHome ? [{ label: "ภาพรวม", items: [module.moduleHome] }, ...module.groups] : module.groups;
     return groups.map(group => ({
       label: group.label,
       items: group.items.map(([name, label, metadata]) => ({
-        name, label, metadata,
+        name,
+        label: menuItemLabel(moduleKey, name, label),
+        metadata,
         href: moduleKey === "system" ? name : moduleKey + "/" + name,
         supply: group.supply,
         saraban: group.saraban
@@ -1143,6 +1150,37 @@ function syncFinanceKpiTones() {
   function saveStaffMenuCache(key, value) {
     try { sessionStorage.setItem(key, value); } catch { /* ยังใช้ผลในหน้านี้ได้ */ }
   }
+
+  async function loadAcademicCompetencyMenu(userId) {
+    const key = "crs.competency-menu:" + userId;
+    const saved = readStaffMenuCache(key);
+    if (saved === "1" || saved === "0") return { visible: saved === "1", failed: false };
+    try {
+      const client = await staffClient();
+      const visible = await client.hasActiveCompetencyCurriculum();
+      saveStaffMenuCache(key, visible ? "1" : "0");
+      return { visible, failed: false };
+    } catch {
+      return { visible: true, failed: true };
+    }
+  }
+
+  window.crsClearCompetencyMenuCache = nextVisible => {
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith("crs.competency-menu:") || (key.startsWith("crs.menu-visible:") && key.endsWith(":academic"))) {
+          sessionStorage.removeItem(key);
+        }
+      }
+    } catch { /* ข้ามเมื่อ sessionStorage ใช้งานไม่ได้ */ }
+    for (const key of [...staffGateChecks.keys()]) {
+      if (key.endsWith(":competencyMenu")) staffGateChecks.delete(key);
+    }
+    if (typeof nextVisible === "boolean") {
+      academicUsesCompetency = nextVisible;
+      syncAcademicCompetencyNav();
+    }
+  };
 
   function staffGate(userId, key, load) {
     const cacheKey = userId + ":" + key;
@@ -1208,7 +1246,19 @@ function syncFinanceKpiTones() {
     if (cached) {
       try {
         const stored = JSON.parse(cached);
-        if (Array.isArray(stored)) return new Set(items.filter(item => stored.includes(item.href)).map(item => item.href));
+        if (Array.isArray(stored)) {
+          const cachedSet = new Set(items.filter(item => stored.includes(item.href)).map(item => item.href));
+          if (moduleKey === "academic") {
+            const savedComp = readStaffMenuCache("crs.competency-menu:" + user.id);
+            if (savedComp === "0") {
+              academicUsesCompetency = false;
+              cachedSet.delete("academic/competency-core.html");
+            } else if (savedComp === "1") {
+              academicUsesCompetency = true;
+            }
+          }
+          return cachedSet;
+        }
       } catch { /* ตรวจสิทธิ์อีกครั้งเมื่อแคชอ่านไม่ได้ */ }
     }
 
@@ -1320,6 +1370,12 @@ function syncFinanceKpiTones() {
         return results.every(Boolean) ? item.href : null;
       }));
       visible = new Set(decisions.filter(Boolean));
+      if (moduleKey === "academic") {
+        const comp = await check("competencyMenu", () => loadAcademicCompetencyMenu(userId));
+        academicUsesCompetency = comp.visible;
+        if (comp.failed) complete = false;
+        if (!comp.visible) visible.delete("academic/competency-core.html");
+      }
     }
     if (!complete) incompleteMenuResults.add(visible);
     if (persistent && complete) saveStaffMenuCache(cacheKey, JSON.stringify([...visible]));
@@ -1752,7 +1808,7 @@ function syncFinanceKpiTones() {
           badge.className = "staff-pin-icon";
           badge.innerHTML = glyphs[item.href] ? icon(glyphs[item.href]) : moduleIcons[item.moduleKey] || dashboardIcon;
           const label = document.createElement("span");
-          label.textContent = item.label;
+          label.textContent = menuItemLabel(item.moduleKey, item.name, item.label);
           link.append(badge, label);
           cell.appendChild(link);
         } else {
@@ -1946,7 +2002,7 @@ function syncFinanceKpiTones() {
       if (!["index.html", "grade-edit-requests.html"].includes(current)) {
         const readCount = async () => {
           try {
-            const { sb } = await import(new URL("supabase-client.js?v=20261222-2", appRootUrl).href);
+            const { sb } = await import(new URL("supabase-client.js?v=20261226-3", appRootUrl).href);
             const { data } = await sb.auth.getSession();
             if (!data.session) return;
             const { gradeQueueCounts } = await import(new URL("academic/grade-lock.js?v=9", appRootUrl).href);
@@ -1983,8 +2039,25 @@ function syncFinanceKpiTones() {
       }
     }
 
+    syncAcademicCompetencyNav = () => {
+      if (moduleKey !== "academic") return;
+      for (const link of nav.querySelectorAll("a")) {
+        if (link.id === "btn-signout") continue;
+        const rawHref = (link.getAttribute("href") || "").trim();
+        if (!rawHref || rawHref.startsWith("#")) continue;
+        const pathname = new URL(link.href).pathname;
+        if (pathname.endsWith("/competency-core.html")) {
+          link.hidden = !academicUsesCompetency;
+        } else if (pathname.endsWith("/competency-entry.html")) {
+          const nextText = academicUsesCompetency ? "กรอกสมรรถนะ" : "กรอกผลกิจกรรม";
+          if (link.textContent !== nextText) link.textContent = nextText;
+        }
+      }
+    };
+
     void resolveMenuVisibility(moduleKey, { legacyPage: current }).then(async allowed => {
       if (!allowed.size) return;
+      syncAcademicCompetencyNav();
       if (moduleKey === "finance") {
         const { FINANCE_PAGES, applyRestrictedMenuAccess } = await staffClient();
         for (const link of nav.querySelectorAll("[data-finance-href]")) {

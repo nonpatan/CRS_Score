@@ -59,7 +59,7 @@ button:disabled { opacity:.55; cursor:default; } .primary,.save { background:var
 .badges { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; } .badge { border-radius:99px; padding:3px 9px; background:var(--teal-soft); color:var(--teal); font-size:13px; } .badge.amber { background:var(--amber-soft); color:var(--amber); } .badge.danger { background:var(--danger-soft); color:var(--danger); }
 .room-chips { display:flex; gap:7px; overflow-x:auto; padding:4px 0 12px; } .room-chips button { white-space:nowrap; background:var(--white); color:var(--ink); border:1px solid var(--line); }
 .room-chips button.active { background:var(--teal); color:var(--white); border-color:var(--teal); } .room-chips button.retake:not(.active) { background:var(--amber-soft); color:var(--amber); }
-.tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin-bottom:16px; border-bottom:1px solid var(--line); } .tabs button { background:transparent; color:var(--muted); white-space:normal; overflow-wrap:anywhere; border-radius:0; border-bottom:3px solid transparent; padding:8px 4px; }
+.tabs { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; margin-bottom:16px; border-bottom:1px solid var(--line); } .tabs button { background:transparent; color:var(--muted); white-space:normal; overflow-wrap:anywhere; border-radius:0; border-bottom:3px solid transparent; padding:8px 4px; }
 .tabs button.active { color:var(--teal); border-color:var(--teal); font-weight:600; }
 .unit { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:12px; } .unit-title { font-weight:600; background:var(--bg); margin:-12px -12px 8px; padding:6px 12px 6px 16px; border-bottom:1px solid var(--line); border-radius:9px 9px 0 0; box-shadow:inset 4px 0 0 var(--teal); }
 .primary-inactive-units { border:1px solid var(--line); border-radius:10px; padding:6px 10px; margin-top:12px; background:var(--bg); }
@@ -214,7 +214,7 @@ input[data-score-key] { scroll-margin-top:24px; scroll-margin-bottom:108px; }
 <div class="nav">
 <a href="entry.html">กรอกคะแนนระดับพื้นฐาน</a><a href="competency-manage.html">กำหนดกิจกรรม/กิจวัตร</a><a href="competency-core.html">กำหนดสมรรถนะหลัก</a><a href="competency-entry.html">กรอกสมรรถนะจากกิจกรรม/กิจวัตร</a><a href="attendance.html">เช็คชื่อระดับพื้นฐาน</a><a href="summary.html">สรุปผลการเรียน</a><a href="manage.html">จัดการโครงสร้าง</a><a href="students.html">นักเรียน</a><a href="retention.html">เรียนซ้ำชั้น</a><a href="warning.html">เฝ้าระวัง มส.</a><a href="rollover.html">ขึ้นปีใหม่</a><a href="#" id="btn-signout">ออกจากระบบ</a>
 </div>
-<script src="../app-shell.js?v=20261224-6"></script>
+<script src="../app-shell.js?v=20261226-1"></script>
 </header>
 <main class="academic-content">
 <section id="subjects-view">
@@ -243,7 +243,7 @@ input[data-score-key] { scroll-margin-top:24px; scroll-margin-bottom:108px; }
 <div id="toast" class="toast"></div>
 </main></div>
 <script type="module">
-import { clearMyExamCloseCache, sb, requireAuth, signOut, getProfile, getRosterForSubject, loadGradeWeights, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, loadSubjectData, computeSubjectResult, isKindergartenSubject, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, attendanceRoomLabel, computeEntryProgress, buildEntryRooms, diffScoreInputs, renderPrimaryHalfBar, loadIslamicCurriculumIds, subjectNameWithCurriculum } from "../supabase-client.js?v=20261226-2";
+import { clearMyExamCloseCache, sb, requireAuth, signOut, getProfile, getRosterForSubject, loadGradeWeights, getActiveYear, setActiveYear, distinctYears, GRADE_ORDER, loadSubjectData, computeSubjectResult, isKindergartenSubject, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, attendanceRoomLabel, computeEntryProgress, buildEntryRooms, diffScoreInputs, renderPrimaryHalfBar, loadIslamicCurriculumIds, subjectNameWithCurriculum, loadUntrackedCurriculumIds, subjectUsesCompetency } from "../supabase-client.js?v=20261226-3";
 const $ = id => document.getElementById(id);
 function escapeHtml(value) { return String(value ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 import { readGradeLock, gradeRowLocked, gradeLockError, renderGradeLockBanner, renderGradeLockRow } from "./grade-lock.js?v=9";
@@ -260,7 +260,7 @@ let allSubjects = [], memberships = new Map(), currentSubject = null, subjectDat
 let overviewUnits = new Map(), overviewRosters = new Map(), overviewExams = new Map();
 let roomFilter = "", tab = "วิชา", selection = null, showAll = false, view = "subjects", busy = false;
 const SCOPE_STORAGE_KEY = "crs.entry.scope";
-let curriculaCatalog = null, curriculaLoadError = false, curriculaLoadingPromise = null;
+let curriculaCatalog = null, curriculaLoadError = false, curriculaLoadingPromise = null, competencyOffIds = new Set();
 let selectedCurriculumKey = null, selectedGrade = null, savedSubjectsScrollY = 0;
 let overviewRequestVersion = 0, overviewQueueRunning = false, overviewPendingRender = false, overviewWaiters = [];
 let inputOriginal = new Map(), inputNext = new Map(), inputsLoadedFor = null;
@@ -543,9 +543,10 @@ async function ensureCurriculaLoaded({ force = false } = {}) {
   if (retryBtn) retryBtn.disabled = true;
   curriculaLoadingPromise = (async () => {
     try {
-      const { data, error } = await fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,active,seq"), ["seq", "id"]);
+      const { data, error } = await fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,active,seq,uses_competency"), ["seq", "id"]);
       if (error) throw new Error(error.message || "โหลดหลักสูตรไม่สำเร็จ");
       curriculaCatalog = (data || []).slice().sort((a,b) => (Number(a.seq ?? Infinity) - Number(b.seq ?? Infinity)) || String(a.id).localeCompare(String(b.id)));
+      competencyOffIds = new Set(curriculaCatalog.filter(row => row.uses_competency === false).map(row => row.id));
       curriculaLoadError = false;
       return true;
     } catch {
@@ -881,6 +882,10 @@ async function openSubject(id, push = true) {
       loadEntryLock(subject)
     ]);
     if (remarksResult.error) throw new Error(remarksResult.error.message);
+    if (!curriculaCatalog) {
+      try { competencyOffIds = await loadUntrackedCurriculumIds("uses_competency"); }
+      catch (err) { competencyOffIds = new Set(); showToast(err.message || "โหลดการตั้งค่าหลักสูตรไม่สำเร็จ", false); }
+    }
     entryLock = lock; currentSubject = data.subject; subjectData = data; students = roster; currentExamScores = data.examScores || [];
     currentGradeWeight = gradeWeights.find(
       row => row.year === currentSubject.year && row.level === currentSubject.level
@@ -919,14 +924,20 @@ function renderWorkspace() {
   $("subject-title").textContent = currentSubject.name;
   $("subject-student-count").textContent = students.length + " คน";
   $("subject-meta").textContent = [currentSubject.code, currentSubject.grade_level, currentSubject.term ? "ภาค " + currentSubject.term : "ทั้งปี", "ปี " + currentSubject.year, students.length + " คน"].filter(Boolean).join(" · ");
+  const hasCompUnits = (subjectData?.units || []).some(unit => unit.kind === "สมรรถนะหลัก");
+  const showCompTab = subjectUsesCompetency(currentSubject, competencyOffIds) || hasCompUnits;
+  const compTabBtn = $("subject-view").querySelector('[data-tab="สมรรถนะหลัก"]');
+  if (compTabBtn) compTabBtn.hidden = !showCompTab;
+  if (!showCompTab && tab === "สมรรถนะหลัก") { tab = "วิชา"; selection = null; }
   renderRooms(); $("subject-view").querySelectorAll("[data-tab]").forEach(button => button.classList.toggle("active", button.dataset.tab === tab));
   $("subject-view").querySelector('[data-tab="สอบ"]').textContent = isPrimaryEntry() ? "สอบ" : "สอบปลายภาค · ร.";
   const bar = $("entry-half-bar"); bar.hidden = !isPrimaryEntry();
   if (isPrimaryEntry()) {
     const p = progress();
     const comp = p.kinds["สมรรถนะหลัก"].flatMap(unit => unit.indicators).flatMap(ind => ind.collections);
+    const compText = showCompTab ? ` · สมรรถนะ ${comp.filter(coll => coll.state === "done").length}/${comp.length} ครั้ง` : "";
     renderPrimaryHalfBar(bar, entryHalf,
-      `${entryHalf} · เก็บแล้ว ${p.collectDone}/${p.collectTotal} ครั้ง · สมรรถนะ ${comp.filter(coll => coll.state === "done").length}/${comp.length} ครั้ง · สอบ${entryHalf} ${p.exam.filled}/${p.exam.total} คน`,
+      `${entryHalf} · เก็บแล้ว ${p.collectDone}/${p.collectTotal} ครั้ง${compText} · สอบ${entryHalf} ${p.exam.filled}/${p.exam.total} คน`,
       changeEntryHalf);
   }
   $("mobile-exam-details").replaceChildren(); $("mobile-exam-head").replaceChildren();
