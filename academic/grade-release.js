@@ -1,5 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds, isRegularStudent, isAutoPresentStudent, isAutoAbsentStudent, GRADE_ORDER,
-  getActiveYear, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, isKindergartenSubject } from "../supabase-client.js?v=20261214-13";
+  getActiveYear, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, isKindergartenSubject,
+  loadIslamicCurriculumIds, isIslamicSubject } from "../supabase-client.js?v=20261224-5";
 import { gradeDate, gradeEscape, gradeRpc, installGradeStyles } from "./grade-lock.js?v=9";
 
 const today = () => toDateStr(bangkokNow());
@@ -113,7 +114,9 @@ function inReleasePeriod(subject, term, value, external = false) {
 }
 
 async function loadPrecheckEvidence({ year, term, scopedSubjects }, cancelled) {
-  const subjects = new Map(scopedSubjects.map(row => [row.id, row]));
+  const islamicIds = await loadIslamicCurriculumIds();
+  if (cancelled()) return;
+  const subjects = new Map(scopedSubjects.filter(row => !isIslamicSubject(row, islamicIds)).map(row => [row.id, row]));
   const ids = [...subjects.keys()];
   const bySubject = (table, columns) => read(fetchAllRowsByIds(chunk =>
     sb.from(table).select(columns).in("subject_id", chunk), ids));
