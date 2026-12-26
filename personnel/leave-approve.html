@@ -140,10 +140,11 @@ import {
   createLeaveRequestStatsLoader, markLeaveNotices, mergeLeaveDutyParts, summarizeSubstitutes, leaveCheckText,
   leaveDutyTime, thaiShortDateText, evalThaiDateStr, leaveNoTimetableMessage, loadLeaveRequestDuties, listStaffPicker,
   bangkokNow, toDateStr, leaveAnswerBy
-} from "../supabase-client.js?v=20261226-1";
+} from "../supabase-client.js?v=20261226-2";
 import {
   html, valueOf, userError, fieldError, makeToast, openFileTab, signaturePng, signaturePath, uploadAndSave
 } from "../general-affairs/saraban-core.js?v=20261215-2";
+import { worksheetLabel, openWorksheet } from "./leave-worksheet.js?v=20261226-1";
 
 const el = id => document.getElementById(id);
 el("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
@@ -250,7 +251,8 @@ function syncDuties(card, row, today) {
   const wrap = card.querySelector("[data-duties]");
   const names = duties.map(item => staffNames.get(item.substitute_staff_id) || "บุคลากร");
   const overdue = row.status === "รอคนแทน" && leaveAnswerBy(row.start_date, today).overdue;
-  const signature = JSON.stringify([row.status, row.no_timetable_dates, duties, names, overdue]);
+  const canOpenWorksheet = typeof roles !== "undefined" && Boolean(roles?.head || roles?.director);
+  const signature = JSON.stringify([row.status, row.no_timetable_dates, duties, duties.map(item => item.worksheet_path || null), names, overdue, canOpenWorksheet]);
   if (wrap.dataset.signature === signature) return;
   wrap.dataset.signature = signature;
   const open = wrap.querySelector("details")?.open;
@@ -269,6 +271,9 @@ function syncDuties(card, row, today) {
         <td data-label="รายการ">${html(item.kind)} · ${html(item.title)}${item.kind === "คาบสอน" && item.check_periods == null && item.periods != null ? ` · ${html(Number(item.periods))} คาบ` : ""}
           ${item.check_periods != null ? `<small>${html(leaveCheckText(item.check_periods, item.title))}</small>` : ""}
           ${item.worksheet_note ? `<small>ใบงาน · ${html(item.worksheet_note)}</small>` : ""}
+          ${item.worksheet_path ? (canOpenWorksheet
+            ? `<div class="actions"><button type="button" data-open-worksheet="${html(item.worksheet_path)}">เปิดใบงาน (${html(worksheetLabel(item.worksheet_path))})</button></div>`
+            : "<small>มีไฟล์ใบงาน</small>") : ""}
           ${row.status === "อนุญาต" && item.coverage_skipped ? "<small>ฝ่ายบุคคลจัดไว้ก่อนแล้ว</small>" : ""}
           ${row.status === "อนุญาต" && item.kind === "คาบสอน" && !item.subject_id ? "<small>ไม่ลงหน้าจัดคนแทน (ไม่มีรหัสวิชา)</small>" : ""}</td>
         <td data-label="ห้อง">${html(item.rooms || "–")}</td>
@@ -497,6 +502,15 @@ signatureInput.addEventListener("change", async () => {
   }
 });
 
+async function openWorksheetButton(button) {
+  button.disabled = true;
+  try {
+    await openWorksheet(sb, button.dataset.openWorksheet);
+  } catch (error) {
+    toast(userError(error, "เปิดใบงานไม่ได้ กรุณาลองอีกครั้ง"), false);
+  } finally { button.disabled = false; }
+}
+
 async function openAttachment(row, button) {
   let tab;
   button.disabled = true;
@@ -585,6 +599,7 @@ list.addEventListener("click", event => {
   const card = button.closest("article");
   if (button.hasAttribute("data-retry-stats")) void fillStats(card);
   if (button.hasAttribute("data-attachment")) void openAttachment(card.row, button);
+  if (button.hasAttribute("data-open-worksheet")) void openWorksheetButton(button);
   if (button.dataset.action) void takeAction(card, button);
 });
 tabs.addEventListener("click", event => {

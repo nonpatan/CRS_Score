@@ -6893,7 +6893,7 @@ export function leaveCheckText(checkPeriods, dutyName) {
 }
 
 export function mergeLeaveDutyParts(items) {
-  const fields = ["substitute_staff_id", "sub_status", "responded_at", "decline_note", "worksheet_note", "coverage_skipped"];
+  const fields = ["substitute_staff_id", "sub_status", "responded_at", "decline_note", "worksheet_note", "worksheet_path", "coverage_skipped"];
   const mergeChecks = (first, second) => {
     const bySubject = new Map();
     for (const row of [...(first || []), ...(second || [])]) {
@@ -7025,7 +7025,7 @@ export function leaveWaitingText(people, headSkipped, nameOf, startDate, today) 
 export async function loadLeaveRequestDuties(ids) {
   if (!ids.length) return [];
   return leaveData(await fetchAllRowsByIds(requestIds => sb.from("staff_leave_request_duties")
-    .select("id,request_id,duty_date,item_key,kind,title,rooms,start_time,end_time,periods,subject_id,substitute_staff_id,sub_status,responded_at,decline_note,worksheet_note,coverage_skipped,check_periods")
+    .select("id,request_id,duty_date,item_key,kind,title,rooms,start_time,end_time,periods,subject_id,substitute_staff_id,sub_status,responded_at,decline_note,worksheet_note,worksheet_path,coverage_skipped,check_periods")
     .in("request_id", requestIds), ids)) || [];
 }
 

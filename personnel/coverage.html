@@ -293,7 +293,7 @@ import {
   buildCoverageRow, createCoverageAssignment, updateCoverageAssignment,
   deleteCoverageAssignment, saveDutyRosterEntry, removeDutyRosterEntry,
   COVERAGE_DUTY_NOTE, isCoverageDutyRow, bangkokNow, toDateStr
-} from "../supabase-client.js?v=20261226-1";
+} from "../supabase-client.js?v=20261226-2";
 import { loadTimetableForDate, staffDaySchedule, subjectPeriodsFromSchedule, coverageTeachingSchedule, busyStaffIds } from "../academic/timetable-fet.js?v=20261224-1";
 
 const session = await requireAuth();
@@ -747,7 +747,7 @@ if (session) {
         const base = row.arrangement === "แลกคาบ"
           ? "แลกคาบกับ " + name + periodsText
           : name + periodsText;
-        return base + (row.worksheet_note ? " · มีใบงานที่ฝากไว้" : "");
+        return base + ((row.worksheet_note || row.worksheet_paths?.length) ? " · มีใบงานที่ฝากไว้" : "");
       };
       const taskWhoHtml = task => {
         if (task.key.startsWith("บูรณาการ:")) {
@@ -900,10 +900,12 @@ if (session) {
                   substituteOptions(entry.staff.id, saved?.substitute_staff_id || "",
                     new Set([...excluded].filter(id => id !== saved?.substitute_staff_id)), item.scheduleSlots || []) + "</select>" +
                 (arrangement === "สอนแทน"
-                  ? "<details class='worksheet-more'" + (saved?.worksheet_note ? " open" : "") + "><summary>+ ใบงานที่ฝากไว้</summary>" +
+                  ? "<details class='worksheet-more'" + ((saved?.worksheet_note || saved?.worksheet_paths?.length) ? " open" : "") + "><summary>+ ใบงานที่ฝากไว้</summary>" +
                     "<input type='text' class='worksheet' data-id='" + esc(rowId) +
                     "' placeholder='ใบงานที่ครูฝากไว้ (ไม่บังคับ)' value='" +
-                    esc(saved?.worksheet_note || "") + "' style='margin-top:8px'></details>"
+                    esc(saved?.worksheet_note || "") + "' style='margin-top:8px'>" +
+                    (saved?.worksheet_paths?.length ? "<div class='field-note'>มีไฟล์ใบงานจากใบลา " + saved.worksheet_paths.length + " ไฟล์ · คนแทนเปิดได้ที่หน้าการทำงานของฉัน</div>" : "") +
+                    "</details>"
                   : "<div class='field-note'>แลกคาบกับครูคนนี้แล้ว ไม่นับเป็นคาบที่ต้องสอนชด</div>") +
                 (saved && arrangement === "สอนแทน" && sub && !sub.user_id
                   ? "<div class='item-foot'><span class='chip nologin'>ไม่มีบัญชีล็อกอิน — กดในระบบไม่ได้</span></div>"
@@ -1189,16 +1191,17 @@ if (session) {
       const found = findItem(button.closest(".coverage-row")?.dataset.key);
       if (!saved || !found) return;
       const who = day.staffById.get(saved.substitute_staff_id)?.full_name || "ครูคนนี้";
+      const hasWorksheet = Boolean(saved.worksheet_note || saved.worksheet_paths?.length);
       if (!await window.crsAskConfirm({
         title: "ลบคนแทนวิชา",
         message: "จะลบ 1 แถว: " + found.item.label + " · " + who +
           " · " + (saved.arrangement || "สอนแทน") +
           (saved.periods == null ? "" : " " + saved.periods + " คาบ") +
-          (saved.worksheet_note ? " · ใบงานที่ฝากไว้จะถูกลบด้วย" : "") +
+          (hasWorksheet ? " · ใบงานที่ฝากไว้จะถูกลบด้วย" : "") +
           (saved.arrangement === "แลกคาบ"
             ? " จำนวนคาบแลกในสรุปจะลดลง"
             : " สิทธิ์เช็คชื่อและยอดรายงานที่มาจากแถวนี้จะหายไป"),
-        okLabel: "ลบคนแทน", requireText: saved.worksheet_note ? found.item.label : null,
+        okLabel: "ลบคนแทน", requireText: hasWorksheet ? found.item.label : null,
         danger: true
       })) return;
       busy = true;

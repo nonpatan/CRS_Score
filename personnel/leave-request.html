@@ -88,7 +88,17 @@ button:disabled { opacity:.55; cursor:wait; }
 .duty-check-field input { text-align:center; }
 .duty-check-field input[aria-invalid="true"] { border-color:var(--danger); }
 .check-count { font-variant-numeric:tabular-nums; }
-.error-summary, .duty-line select, .duty-check-field input, #replace-title { scroll-margin-top:100px; scroll-margin-bottom:90px; }
+.error-summary, .duty-line select, .duty-line textarea, .duty-check-field input, #replace-title { scroll-margin-top:100px; scroll-margin-bottom:90px; }
+.worksheet-box { margin-top:8px; }
+.worksheet-box label { margin:0 0 4px; }
+.worksheet-box textarea { min-height:76px; height:auto; }
+.worksheet-attached { display:flex; justify-content:space-between; align-items:center; gap:8px; background:var(--teal-soft); color:var(--teal); border-radius:8px; padding:4px 6px 4px 12px; margin-top:8px; font-size:15px; font-weight:500; }
+.worksheet-attached span { min-width:0; overflow-wrap:anywhere; }
+.worksheet-attached button { min-height:44px; padding:8px 10px; border:0; border-radius:8px; background:none; color:var(--danger); font:inherit; font-weight:600; cursor:pointer; flex:none; }
+.inbox-quote { background:var(--bg); border-radius:8px; padding:10px 12px; margin-top:6px; }
+.inbox-quote p:last-child { margin-bottom:0; }
+.inbox-quote .actions { margin-top:8px; }
+.sub-people .actions { margin-top:6px; }
 @media (min-width:768px) {
   .duty-period { display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); gap:0 12px; align-items:center; }
   .duty-period > :not(label):not(select) { grid-column:2; }
@@ -187,13 +197,14 @@ summary { min-height:44px; padding-block:8px; cursor:pointer; }
       </fieldset>
       <fieldset id="duty-field" hidden>
         <legend>ภาระระหว่างลา</legend>
-        <p class="hint">เลือกคนแทนให้ครบทุกรายการที่บังคับ</p>
+        <p class="hint">แต่ละคาบเลือกคนแทน แล้วเขียนว่าให้นักเรียนทำอะไร หรือแนบไฟล์ก็ได้</p>
         <p id="duty-count" class="hint" role="status" aria-atomic="true"></p>
         <p id="duty-progress" class="hint" role="status"></p>
         <div class="actions"><button type="button" id="retry-duties" hidden>ลองโหลดภาระอีกครั้ง</button></div>
         <div id="duty-content">
           <p id="duty-warning" class="warn" hidden></p>
           <p id="duty-picker-warning" class="warn" hidden></p>
+          <p id="duty-merge-alert" class="warn" role="alert" hidden></p>
           <div id="duty-items"></div>
         </div>
         <p id="duty-fill-live" class="sr-only" role="status" aria-atomic="true"></p>
@@ -223,15 +234,19 @@ summary { min-height:44px; padding-block:8px; cursor:pointer; }
 </div>
 <script type="module">
 import {
-  sb, requireAuth, signOut, myStaffId, fetchAllRows, getAcademicYears,
+  sb, requireAuth, signOut, myStaffId, fetchAllRows, getAcademicYears, getSetting,
   bangkokNow, toDateStr, addDaysStr, thaiShortDateText, evalThaiDateStr,
   createLeaveRequestStatsLoader, leaveRequestNumber, leaveRequestDates, leaveOverlaps,
   LEAVE_PORTIONS, LEAVE_OPEN_STATUSES, markLeaveNotices, listStaffPicker, loadLeaveRequestDuties,
   groupLeaveDuties, leaveDutyLabel, leaveDutyTime, leaveNoTimetableMessage, mergeLeaveDutyParts,
   summarizeSubstitutes, leaveAnswerBy, leaveWaitingText, substituteOptionsFor, defaultLeaveChecks, leaveCheckText
-} from "../supabase-client.js?v=20261226-1";
+} from "../supabase-client.js?v=20261226-2";
 import { html, valueOf, userError, fieldError, makeToast, uploadAndSave } from "../general-affairs/saraban-core.js?v=20261215-2";
 import { busyStaffIds, loadTimetableForDate } from "../academic/timetable-fet.js?v=20261224-1";
+import {
+  WORKSHEET_BUCKET, WORKSHEET_ACCEPT, worksheetExt, worksheetMime,
+  worksheetFileError, worksheetNoteError, worksheetLabel, openWorksheet
+} from "./leave-worksheet.js?v=20261226-1";
 
 const el = id => document.getElementById(id);
 el("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
@@ -247,7 +262,7 @@ let busy = false, previewVersion = 0, previewTimer, lastStart = "";
 let picker, inbox = [], removedNotice, activeView = "own", responding = false;
 let dutyBlocks = [], dutyItems = [], dutyOptions = new Map(), dutyChoices = new Map();
 let dutyChecks = new Map();
-let dutyReady = false, dutyDays = [], dutyAttempted = false;
+let dutyReady = false, dutyDays = [], dutyAttempted = false, worksheetRequired = false;
 let replacing = null, refreshVersion = 0, inboxVersion = 0, refreshTimer;
 let inboxRenderedOn = "";
 
@@ -272,7 +287,24 @@ const isSplit = (block, choices) => (block.parts || []).some(part => choices.has
 const dutyRows = (block, choices) => isSplit(block, choices) ? dutyParts(block) : [block];
 const dutyChoice = (item, saved) => ({
   date:item.duty_date, item_key:item.item_key,
-  substitute_staff_id:saved?.substitute_staff_id || "", worksheet_note:saved?.worksheet_note || ""
+  substitute_staff_id:saved?.substitute_staff_id || "",
+  worksheet_note:saved?.worksheet_note || "",
+  worksheet_path:saved?.worksheet_path || null,
+  worksheet_file:saved?.worksheet_file || null
+});
+const hasWorksheetFile = choice => Boolean(choice?.worksheet_file || choice?.worksheet_path);
+const worksheetDisplayName = choice => choice?.worksheet_file
+  ? choice.worksheet_file.name
+  : choice?.worksheet_path ? `ใบงาน (${worksheetLabel(choice.worksheet_path)})` : "";
+const isWorksheetRequired = (item, choice, enforce) =>
+  Boolean(enforce && item.kind === "คาบสอน" && item.subject_id && choice?.substitute_staff_id);
+const worksheetEmpty = choice => !choice?.worksheet_note?.trim() && !hasWorksheetFile(choice);
+const worksheetChoiceClean = (choice, uploadedPaths = new Map()) => ({
+  date:choice.date,
+  item_key:choice.item_key,
+  substitute_staff_id:choice.substitute_staff_id,
+  worksheet_note:choice.worksheet_note,
+  worksheet_path:choice.worksheet_file ? (uploadedPaths.get(choice.worksheet_file) ?? null) : (choice.worksheet_path || null)
 });
 const periodLabel = item => `คาบที่ ${item.periodNumber} · ${leaveDutyTime(item)}${item.check || Number(item.periods) === 1 ? "" : ` · ${Number(item.periods)} คาบ`}`;
 const dutyBlockLabel = item => leaveDutyLabel(item.check ? { ...item, periods:item.parts?.length || null } : item);
@@ -412,16 +444,57 @@ function dutyCheckError(block, values, choices) {
   return "";
 }
 
-function dutyPayload(block, choices, values) {
+function dutyPayload(block, choices, values, uploadedPaths = new Map()) {
   const seen = new Set();
   return dutyRows(block, choices).map(item => {
-    const choice = dutyChoice(item, choices.get(dutyKey(item)));
+    const raw = dutyChoice(item, choices.get(dutyKey(item)));
+    const choice = worksheetChoiceClean(raw, uploadedPaths);
     if (!block.check) return choice;
     const staffId = choice.substitute_staff_id;
     const entries = seen.has(staffId) ? {} : values?.[staffId] || {};
     seen.add(staffId);
     return { ...choice, check_periods:Object.fromEntries(Object.entries(entries).filter(([, n]) => n > 0)) };
   });
+}
+
+async function uploadWorksheetFiles(entries, onProgress) {
+  const unique = new Map();
+  for (const entry of entries) {
+    if (entry.file && !unique.has(entry.file)) unique.set(entry.file, entry);
+  }
+  const queue = [...unique.values()];
+  const pathMap = new Map();
+  const uploadedPaths = [];
+  if (!queue.length) return { pathMap, uploadedPaths };
+  let next = 0, started = 0, failure = null;
+  async function worker() {
+    while (!failure && next < queue.length) {
+      const { file, label } = queue[next++];
+      started++;
+      onProgress(`กำลังอัปโหลดใบงาน ${started} จาก ${queue.length}…`);
+      const ext = worksheetExt(file);
+      const path = `${staffId}/${crypto.randomUUID()}.${ext}`;
+      try {
+        const { error } = await sb.storage.from(WORKSHEET_BUCKET).upload(path, file, {
+          contentType: worksheetMime(file), upsert: false
+        });
+        if (error) throw error;
+        pathMap.set(file, path);
+        uploadedPaths.push(path);
+      } catch (error) {
+        if (!failure) failure = { label, error };
+        return;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(2, queue.length) }, worker));
+  if (failure) {
+    if (uploadedPaths.length) void sb.storage.from(WORKSHEET_BUCKET).remove(uploadedPaths).catch(() => {});
+    const err = new Error(`อัปโหลดใบงานของ ${failure.label} ไม่สำเร็จ กรุณาลองอีกครั้ง`);
+    err.worksheetUploadFailed = true;
+    throw err;
+  }
+  return { pathMap, uploadedPaths };
 }
 
 function getPicker() {
@@ -465,7 +538,7 @@ async function loadDutyOptions(items, isCurrent) {
   return { options, warning:missing ? "โหลดข้อมูลคนไม่อยู่หรือคนติดสอนไม่ครบ กรุณาตรวจสอบกับคนแทนก่อนส่ง" : "" };
 }
 
-function dutyFields(blocks, items, choices, options, prefix, saved = new Map(), checks = new Map()) {
+function dutyFields(blocks, items, choices, options, prefix, saved = new Map(), checks = new Map(), enforceWorksheet = false) {
   const indexes = new Map(items.map((item, index) => [dutyKey(item), index]));
   const blockIndexes = new Map(blocks.map((block, index) => [dutyKey(block), index]));
   const own = prefix === "duty-select";
@@ -485,7 +558,12 @@ function dutyFields(blocks, items, choices, options, prefix, saved = new Map(), 
         const substitute = choice?.substitute_staff_id || "";
         if (saved.get(key)?.sub_status === "รับ") return `<div class="duty-line">
           <p>${html(split ? periodLabel(item) : dutyBlockLabel(item))} · ${html(staffName(substitute))} · รับแล้ว ✓</p>
-          ${choice.worksheet_note ? `<p class="hint">ใบงานที่ฝาก · ${html(choice.worksheet_note)}</p>` : ""}</div>`;
+          ${choice.worksheet_note ? `<p class="hint">ใบงานที่ฝาก · ${html(choice.worksheet_note)}</p>` : ""}
+          ${choice.worksheet_path ? `<p class="hint">มีไฟล์ใบงาน (${html(worksheetLabel(choice.worksheet_path))})</p>` : ""}</div>`;
+        const reqWork = isWorksheetRequired(item, choice, enforceWorksheet);
+        const hasFile = hasWorksheetFile(choice);
+        const fileName = worksheetDisplayName(choice);
+        const label = dutyFieldLabel(item);
         return `<div class="duty-line${split ? " duty-period" : ""}" data-duty-line>
           ${split ? "" : `<p id="${id}-title"><strong>${html(dutyBlockLabel(item))}</strong>
             ${item.optional ? '<br><span class="chip">ไม่บังคับ · ยังไม่ผูกวิชา</span>' : ""}</p>`}
@@ -498,9 +576,19 @@ function dutyFields(blocks, items, choices, options, prefix, saved = new Map(), 
           </select>
           <p class="error" id="${id}-error" hidden></p>
           ${own ? `<div class="actions" data-fill-actions hidden><button type="button" data-fill="${position}">ใช้คนนี้กับรายการที่ยังว่างทั้งหมด</button></div>` : ""}
-          ${item.kind === "คาบสอน" ? `<details ${choice?.worksheet_note ? "open" : ""}><summary>ใบงานที่ฝาก (ถ้ามี)</summary>
-            <label class="sr-only" for="${id}-worksheet">ใบงานที่ฝาก ${html(dutyFieldLabel(item))}</label>
-            <textarea id="${id}-worksheet" rows="2" maxlength="300" data-worksheet="${position}">${html(choice?.worksheet_note)}</textarea></details>` : ""}
+          ${item.kind === "คาบสอน" ? `<div class="worksheet-box" data-worksheet-box="${position}">
+            <label for="${id}-worksheet" data-worksheet-label>${reqWork ? "งานที่ฝาก *" : "งานที่ฝาก (ไม่บังคับ)"}<span class="sr-only"> ${html(label)}</span></label>
+            <textarea id="${id}-worksheet" rows="2" maxlength="300" data-worksheet="${position}"${reqWork ? ' aria-required="true"' : ""} aria-describedby="${id}-worksheet-error">${html(choice?.worksheet_note)}</textarea>
+            <p class="error" id="${id}-worksheet-error" hidden></p>
+            <input type="file" id="${id}-worksheet-file" class="sr-only" accept="${WORKSHEET_ACCEPT}" data-worksheet-file="${position}" aria-label="${html("แนบไฟล์ใบงาน " + label)}" aria-describedby="${id}-worksheet-file-error">
+            <div class="actions"><button type="button" data-worksheet-pick="${position}">${hasFile ? "เปลี่ยนไฟล์" : "แนบไฟล์"}</button></div>
+            <div class="worksheet-attached" data-worksheet-attached${hasFile ? "" : " hidden"}>
+              <span data-worksheet-name>${hasFile ? "✓ " + html(fileName) : ""}</span>
+              <button type="button" data-worksheet-remove="${position}" aria-label="${html("เอาไฟล์ใบงานของ " + label + " ออก")}">เอาออก</button>
+            </div>
+            <p class="error" id="${id}-worksheet-file-error" role="alert" hidden></p>
+            ${own ? `<div class="actions" data-copy-worksheet-actions hidden><button type="button" data-copy-worksheet="${position}">ใช้งานนี้กับทุกคาบที่ยังว่าง</button></div>` : ""}
+          </div>` : ""}
         </div>`;
       };
       const hint = help ? '<p class="hint">ให้คนอื่นช่วยบางคาบได้ ระบบจะขอคนเดิมใหม่เฉพาะคาบที่เหลือ</p>' : "";
@@ -514,12 +602,92 @@ function dutyFields(blocks, items, choices, options, prefix, saved = new Map(), 
     }).join("")}</div></fieldset>`).join("");
 }
 
-function toggleDutyBlock(block, choices) {
+function syncWorksheetBox(fields, position, item, choice, enforceWorksheet) {
+  const box = fields.querySelector(`[data-worksheet-box="${position}"]`);
+  if (!box) return;
+  const reqWork = isWorksheetRequired(item, choice, enforceWorksheet);
+  const label = box.querySelector("[data-worksheet-label]");
+  if (label) {
+    const sr = label.querySelector(".sr-only");
+    label.firstChild.textContent = reqWork ? "งานที่ฝาก *" : "งานที่ฝาก (ไม่บังคับ)";
+    if (sr && sr.parentNode !== label) label.append(sr);
+  }
+  const textarea = box.querySelector("[data-worksheet]");
+  if (textarea) {
+    if (reqWork) textarea.setAttribute("aria-required", "true");
+    else textarea.removeAttribute("aria-required");
+  }
+  const hasFile = hasWorksheetFile(choice);
+  const pick = box.querySelector("[data-worksheet-pick]");
+  if (pick) pick.textContent = hasFile ? "เปลี่ยนไฟล์" : "แนบไฟล์";
+  const attached = box.querySelector("[data-worksheet-attached]");
+  if (attached) attached.hidden = !hasFile;
+  const name = box.querySelector("[data-worksheet-name]");
+  if (name) name.textContent = hasFile ? "✓ " + worksheetDisplayName(choice) : "";
+}
+
+function updateCopyWorksheetButtons(fields, items, choices, editedPosition = null) {
+  for (const action of fields.querySelectorAll("[data-copy-worksheet-actions]")) action.hidden = true;
+  if (editedPosition == null) return;
+  const item = items[editedPosition];
+  if (!item || item.kind !== "คาบสอน") return;
+  const choice = choices.get(dutyKey(item));
+  if (worksheetNoteError(choice?.worksheet_note, hasWorksheetFile(choice))) return;
+  const hasBlankOther = items.some((other, idx) =>
+    idx !== editedPosition && other.kind === "คาบสอน" && worksheetEmpty(choices.get(dutyKey(other))));
+  if (!hasBlankOther) return;
+  const action = fields.querySelector(`[data-worksheet-box="${editedPosition}"] [data-copy-worksheet-actions]`);
+  if (action) action.hidden = false;
+}
+
+function handleWorksheetFileChange(input, fields, items, choices, enforceWorksheet, own) {
+  const position = Number(input.dataset.worksheetFile);
+  const file = input.files?.[0];
+  input.value = "";
+  if (!file) return false;
+  const item = items[position], key = dutyKey(item);
+  const pick = fields.querySelector(`[data-worksheet-pick="${position}"]`);
+  const err = worksheetFileError(file);
+  if (err) {
+    fieldError(input, input.id + "-error", err);
+    pick?.focus();
+    return false;
+  }
+  fieldError(input, input.id + "-error", "");
+  const choice = choices.get(key) || dutyChoice(item);
+  choice.worksheet_file = file;
+  choice.worksheet_path = null;
+  choices.set(key, choice);
+  syncWorksheetBox(fields, position, item, choice, enforceWorksheet);
+  if (own) updateCopyWorksheetButtons(fields, items, choices, position);
+  pick?.focus();
+  return true;
+}
+
+function handleWorksheetRemove(button, fields, items, choices, enforceWorksheet, own) {
+  const position = Number(button.dataset.worksheetRemove);
+  const item = items[position], key = dutyKey(item);
+  const choice = choices.get(key) || dutyChoice(item);
+  choice.worksheet_file = null;
+  choice.worksheet_path = null;
+  choices.set(key, choice);
+  const input = fields.querySelector(`[data-worksheet-file="${position}"]`);
+  if (input) {
+    input.value = "";
+    fieldError(input, input.id + "-error", "");
+  }
+  syncWorksheetBox(fields, position, item, choice, enforceWorksheet);
+  if (own) updateCopyWorksheetButtons(fields, items, choices, position);
+  fields.querySelector(`[data-worksheet-pick="${position}"]`)?.focus();
+}
+
+function toggleDutyBlock(block, choices, onAlert) {
   const parts = dutyParts(block);
   if (!isSplit(block, choices)) {
     const whole = choices.get(dutyKey(block));
     for (const part of parts) choices.set(dutyKey(part), dutyChoice(part, whole));
     choices.delete(dutyKey(block));
+    onAlert?.("");
     return `แบ่งเป็น ${parts.length} คาบแล้ว`;
   }
   const selected = parts.map(part => dutyChoice(part, choices.get(dutyKey(part))));
@@ -527,19 +695,32 @@ function toggleDutyBlock(block, choices) {
   const substitute_staff_id = selected.every(choice => choice.substitute_staff_id === first) ? first : "";
   const notes = [...new Set(selected.map(choice => choice.worksheet_note.trim()).filter(Boolean))].join(" · ");
   const worksheet_note = notes.slice(0, 300).replace(/[\uD800-\uDBFF]$/, "");
-  choices.set(dutyKey(block), dutyChoice(block, { substitute_staff_id, worksheet_note }));
+  const files = [];
+  for (const choice of selected) {
+    const ref = choice.worksheet_file || choice.worksheet_path || null;
+    if (ref && !files.includes(ref)) files.push(ref);
+  }
+  const kept = files[0] || null;
+  const worksheet_path = typeof kept === "string" ? kept : null;
+  const worksheet_file = kept && typeof kept !== "string" ? kept : null;
+  const dropped = files.length > 1 ? files.length - 1 : 0;
+  const alert = dropped ? `เก็บไฟล์ใบงานของ ${dutyBlockLabel(block)} ไว้ไฟล์เดียว · อีก ${dropped} ไฟล์ถูกเอาออก` : "";
+  choices.set(dutyKey(block), dutyChoice(block, { substitute_staff_id, worksheet_note, worksheet_path, worksheet_file }));
   for (const part of parts) choices.delete(dutyKey(part));
-  return `รวมเป็นคนเดียวแล้ว${notes.length > 300 ? " · ตัดใบงานให้เหลือไม่เกิน 300 ตัวอักษร" : ""}`;
+  onAlert?.(alert);
+  return `รวมเป็นคนเดียวแล้ว${notes.length > 300 ? " · ตัดใบงานให้เหลือไม่เกิน 300 ตัวอักษร" : ""}${alert ? " · " + alert : ""}`;
 }
 
-function handleDutyToggle(event, fields, blocks, choices, render, status, checks, prefix) {
+function handleDutyToggle(event, fields, blocks, choices, render, status, checks, prefix, alertId) {
   const button = event.target.closest("[data-duty-toggle]");
   if (!button || busy) return false;
   const index = Number(button.dataset.dutyToggle);
   const before = checks ? blocks.map(block => dutyPeople(block, choices)) : [];
-  const message = toggleDutyBlock(blocks[index], choices);
+  let mergeAlert = "";
+  const message = toggleDutyBlock(blocks[index], choices, text => { mergeAlert = text; });
   const changed = checks && updateDutyChecks(fields, blocks, choices, checks, before, prefix);
   render();
+  if (alertId) setMessage(alertId, mergeAlert);
   const first = fields.querySelector(`[data-duty-block="${index}"] select`);
   first?.focus({ preventScroll:true });
   first?.scrollIntoView({ block:"center" });
@@ -559,7 +740,7 @@ function readDutyField(event, items, choices) {
   return true;
 }
 
-function validateDutyFields(fields, items, prefix, attempted, focus = false, blocks = [], choices, checks) {
+function validateDutyFields(fields, items, prefix, attempted, focus = false, blocks = [], choices, checks, enforceWorksheet = false) {
   const selects = [...fields.querySelectorAll("[data-sub-choice]")];
   const missing = selects.filter(select => select.hasAttribute("aria-required") && !select.value);
   const required = selects.filter(select => select.hasAttribute("aria-required")).length;
@@ -570,6 +751,20 @@ function validateDutyFields(fields, items, prefix, attempted, focus = false, blo
     fieldError(select, select.id + "-error", message);
     select.classList.toggle("required-error", !!message);
   }
+  const missingWorksheets = [];
+  items.forEach((item, index) => {
+    if (item.kind !== "คาบสอน") return;
+    const textarea = fields.querySelector?.(`[data-worksheet="${index}"]`);
+    if (!textarea) return;
+    const choice = choices?.get(dutyKey(item));
+    const reqWork = isWorksheetRequired(item, choice, enforceWorksheet);
+    syncWorksheetBox(fields, index, item, choice, enforceWorksheet);
+    const err = reqWork ? worksheetNoteError(choice?.worksheet_note, hasWorksheetFile(choice)) : "";
+    const message = attempted ? err : "";
+    fieldError(textarea, textarea.id + "-error", message);
+    textarea.classList.toggle("required-error", !!message);
+    if (err) missingWorksheets.push({ textarea, item });
+  });
   const blockErrors = [];
   blocks.forEach((block, index) => {
     if (!block.check) return;
@@ -589,31 +784,34 @@ function validateDutyFields(fields, items, prefix, attempted, focus = false, blo
     }
     if (error) blockErrors.push({ id:inputs[0]?.id, message:dutyFieldLabel(block) + " · " + error });
   });
-  const showSummary = attempted && (missing.length > 0 || blockErrors.length > 0);
+  const showSummary = attempted && (missing.length > 0 || missingWorksheets.length > 0 || blockErrors.length > 0);
   el(prefix + "-summary").hidden = !showSummary;
   if (showSummary) {
     el(prefix + "-summary-text").textContent = [
       missing.length ? `ยังไม่ได้เลือกคนแทน ${missing.length} รายการ` : "",
+      missingWorksheets.length ? `ขาดงานที่ฝาก ${missingWorksheets.length} คาบ` : "",
       blockErrors.length ? `ตรวจคาบเช็คชื่อ ${blockErrors.length} ก้อน` : ""
     ].filter(Boolean).join(" · ");
     el(prefix + "-summary-links").innerHTML = missing.map(select => {
       const item = items[Number(select.dataset.subChoice)];
       return `<a href="#${select.id}">${html(dutyDate(item.duty_date) + " · " + dutyFieldLabel(item))}</a>`;
-    }).join("") + blockErrors.map(({ id, message }) => id
+    }).join("") + missingWorksheets.map(({ textarea, item }) =>
+      `<a href="#${textarea.id}">${html(dutyDate(item.duty_date) + " · " + dutyFieldLabel(item))}</a>`
+    ).join("") + blockErrors.map(({ id, message }) => id
       ? `<a href="#${id}">${html(message)}</a>` : `<p>${html(message)}</p>`).join("");
     if (focus) el(prefix + "-summary").focus();
   }
-  return !missing.length && !blockErrors.length;
+  return !missing.length && !missingWorksheets.length && !blockErrors.length;
 }
 
 function showDutyValidation(focus = false) {
-  return validateDutyFields(el("duty-items"), dutyItems, "duty", dutyAttempted, focus, dutyBlocks, dutyChoices, dutyChecks);
+  return validateDutyFields(el("duty-items"), dutyItems, "duty", dutyAttempted, focus, dutyBlocks, dutyChoices, dutyChecks, worksheetRequired);
 }
 
 function renderDutyFields() {
   dutyItems = dutyBlocks.flatMap(block => dutyRows(block, dutyChoices));
   const fields = el("duty-items");
-  fields.innerHTML = dutyBlocks.length ? dutyFields(dutyBlocks, dutyItems, dutyChoices, dutyOptions, "duty-select", new Map(), dutyChecks)
+  fields.innerHTML = dutyBlocks.length ? dutyFields(dutyBlocks, dutyItems, dutyChoices, dutyOptions, "duty-select", new Map(), dutyChecks, worksheetRequired)
     : '<p class="hint">ช่วงนี้ไม่มีคาบสอน เวร หรืองานครูประจำชั้น ส่งถึงหัวหน้าฝ่ายบุคคลได้เลย</p>';
   for (const select of fields.querySelectorAll("[data-sub-choice]")) {
     readDutyField({ target:select }, dutyItems, dutyChoices);
@@ -679,9 +877,20 @@ function validateDates(row, submitting = false) {
   return badStart ? start : badEnd ? end : null;
 }
 
+function referenceDate() {
+  return editing ? evalThaiDateStr(editing.submitted_at) : toDateStr(bangkokNow());
+}
+
 function needsSubstitute(config, startDate) {
-  const referenceDate = editing ? evalThaiDateStr(editing.submitted_at) : toDateStr(bangkokNow());
-  return Boolean(config?.requires_substitute || (config?.substitute_if_advance && startDate > referenceDate));
+  return Boolean(config?.requires_substitute || (config?.substitute_if_advance && startDate > referenceDate()));
+}
+
+function needsAdvanceAttachment(config, startDate) {
+  return Boolean(config?.attach_if_advance && startDate && startDate > referenceDate());
+}
+
+function hasAttachmentConfig(config) {
+  return config?.attach_from_days != null || Boolean(config?.attach_if_advance);
 }
 
 function updateFields() {
@@ -695,14 +904,22 @@ function updateFields() {
   const halfDay = portion.value !== "full";
   el("end-field").hidden = halfDay;
   end.required = !halfDay;
-  const hasAttachment = config?.attach_from_days != null;
+  const hasAttachment = hasAttachmentConfig(config);
+  const advanceAttachment = needsAdvanceAttachment(config, start.value);
   el("attachment-field").hidden = !hasAttachment;
   const certificate = config?.code === "ลาป่วย";
-  el("attachment-label").textContent = certificate ? "ใบรับรองแพทย์ หรือใบนัดแพทย์" : "เอกสารประกอบการลา";
-  const attachmentHelp = hasAttachment
-    ? `${certificate ? "ไปตามนัดหมอ แนบใบนัดได้ · ลา" : config.code}ตั้งแต่ ${config.attach_from_days} วันทำการต้องแนบ${certificate ? "ใบรับรองแพทย์" : "เอกสาร"} · PDF, JPG หรือ PNG ไม่เกิน 10 MB`
-    : "";
-  setMessage("attachment-help", attachmentHelp);
+  if (advanceAttachment) {
+    el("attachment-label").textContent = "ใบนัดแพทย์ *";
+    attachment.setAttribute("aria-required", "true");
+    setMessage("attachment-help", "ลาป่วยที่ยื่นก่อนวันลาต้องแนบใบนัด · คนแทนไม่เห็นไฟล์นี้");
+  } else {
+    attachment.removeAttribute("aria-required");
+    el("attachment-label").textContent = certificate ? "ใบรับรองแพทย์ หรือใบนัดแพทย์" : "เอกสารประกอบการลา";
+    const attachmentHelp = config?.attach_from_days != null
+      ? `${certificate ? "ไปตามนัดหมอ แนบใบนัดได้ · ลา" : config.code}ตั้งแต่ ${config.attach_from_days} วันทำการต้องแนบ${certificate ? "ใบรับรองแพทย์" : "เอกสาร"} · PDF, JPG หรือ PNG ไม่เกิน 10 MB`
+      : hasAttachment ? "PDF, JPG หรือ PNG ไม่เกิน 10 MB" : "";
+    setMessage("attachment-help", attachmentHelp);
+  }
   el("attachment-existing").hidden = !hasAttachment || !editing?.attachment_path;
 }
 
@@ -805,7 +1022,8 @@ function renderList() {
           ${person.declined ? `<span class="chip err">ไม่สะดวก ${person.declined}</span>` : ""}</summary>
         <ul>${person.items.map(item => `<li>${html(thaiShortDateText(item.duty_date) + " · " + leaveDutyLabel(item))}
           <span class="hint">· ${html(subStatus(item.sub_status))}${item.worksheet_note ? ` · ใบงาน ${html(item.worksheet_note)}` : ""}</span>
-          ${item.check_periods != null ? `<span class="hint"> · ${html(leaveCheckText(item.check_periods, item.title))}</span>` : ""}</li>`).join("")}</ul>
+          ${item.check_periods != null ? `<span class="hint"> · ${html(leaveCheckText(item.check_periods, item.title))}</span>` : ""}
+          ${item.worksheet_path ? `<div class="actions"><button type="button" data-open-worksheet="${html(item.worksheet_path)}">เปิดใบงาน (${html(worksheetLabel(item.worksheet_path))})</button></div>` : ""}</li>`).join("")}</ul>
       </details>${person.note ? `<p class="hint">เหตุผลที่ไม่สะดวก · ${html(person.note)}</p>` : ""}`).join("")}</div>` : ""}
       <div class="actions">
         ${row.status === "ส่งกลับแก้" && !el("request-card").hidden ? '<button type="button" data-edit>แก้และยื่นใหม่</button>' : ""}
@@ -832,7 +1050,7 @@ function setEditing(row) {
   dutyChecks = new Map();
   dutyChoices = new Map((row?.duties || []).map(item => [dutyKey(item), dutyChoice(item, item)]));
   el("duty-items").replaceChildren();
-  for (const id of ["duty-warning", "duty-picker-warning", "duty-count"]) setMessage(id, "");
+  for (const id of ["duty-warning", "duty-picker-warning", "duty-merge-alert", "duty-count"]) setMessage(id, "");
   form.reset();
   lastStart = row?.start_date || "";
   type.value = row?.leave_type || types[0]?.code || "";
@@ -891,7 +1109,7 @@ function renderInbox(today = toDateStr(bangkokNow())) {
           <span${ended ? ' class="inactive"' : ""}>${html(leaveDutyLabel(item))}</span>
           ${item.check_periods != null ? `<div>${html(leaveCheckText(item.check_periods, item.title))}</div>` : ""}
           <span class="hint">${html(subStatus(item.sub_status))}${item.decline_note ? ` · ${html(item.decline_note)}` : ""}</span>
-          ${item.worksheet_note ? `<span class="hint">ใบงานที่ฝาก · ${html(item.worksheet_note)}</span>` : ""}</li>`).join("")}</ul></div>`).join("")}
+          ${item.worksheet_note || (item.worksheet_path && !ended) ? `<div class="inbox-quote"><p class="hint">งานที่ฝาก</p>${item.worksheet_note ? `<p>${html(item.worksheet_note)}</p>` : ""}${item.worksheet_path && !ended ? `<div class="actions"><button type="button" data-open-worksheet="${html(item.worksheet_path)}">เปิดใบงาน (${html(worksheetLabel(item.worksheet_path))})</button></div>` : ""}</div>` : ""}</li>`).join("")}</ul></div>`).join("")}
       ${pending ? `<p class="warn">${html(leaveAnswerBy(row.start_date, today).text)}</p><div class="actions">
         <button type="button" class="primary" data-answer="รับ">รับแทนทั้งหมด ${pending} รายการ</button>
         <button type="button" data-answer="ไม่สะดวก">ไม่สะดวก</button>
@@ -955,8 +1173,8 @@ async function submit(event) {
   setMessage("save-error", "");
   const firstInvalid = !config ? type : dateField || (!row.reason ? reason : null);
   if (firstInvalid) return firstInvalid.focus();
-  let subs = null;
-  if (needsSubstitute(config, row.start_date)) {
+  const withSubs = needsSubstitute(config, row.start_date);
+  if (withSubs) {
     if (!dutyReady) {
       setMessage("save-error", "กรุณารอให้โหลดภาระระหว่างลาสำเร็จก่อนยื่นใบลา");
       if (!el("retry-duties").hidden) el("retry-duties").focus();
@@ -964,14 +1182,17 @@ async function submit(event) {
     }
     dutyAttempted = true;
     if (!showDutyValidation(true)) return;
-    subs = dutyBlocks.flatMap(block => dutyPayload(block, dutyChoices, dutyChecks.get(dutyKey(block))));
   }
 
-  const attach = config.attach_from_days != null;
+  const attach = hasAttachmentConfig(config);
   const file = attach ? attachment.files[0] : null;
   const existing = attach ? editing?.attachment_path : null;
   if (file && (!attachmentTypes[file.type] || !file.size || file.size > 10 * 1024 * 1024)) {
     fieldError(attachment, "attachment-error", "เลือกไฟล์ PDF, JPG หรือ PNG ที่มีขนาดไม่เกิน 10 MB");
+    return attachment.focus();
+  }
+  if (needsAdvanceAttachment(config, row.start_date) && !file && !existing) {
+    fieldError(attachment, "attachment-error", "กรุณาแนบใบนัดแพทย์");
     return attachment.focus();
   }
   const original = editing;
@@ -982,6 +1203,7 @@ async function submit(event) {
   for (const fieldset of form.querySelectorAll("fieldset")) fieldset.disabled = true;
   el("progress").textContent = "กำลังตรวจจำนวนวันลา…";
   let focusField;
+  let uploadedWorksheets = [];
   try {
     row.leave_days = await workingDays(row);
     if (row.leave_days <= 0) {
@@ -989,22 +1211,38 @@ async function submit(event) {
       focusField = start;
       return;
     }
-    if (attach && row.leave_days >= Number(config.attach_from_days) && !file && !existing) {
+    if (config.attach_from_days != null && row.leave_days >= Number(config.attach_from_days) && !file && !existing) {
       fieldError(attachment, "attachment-error", `กรุณาแนบ${config.code === "ลาป่วย" ? "ใบรับรองแพทย์" : "เอกสารประกอบการลา"}`);
       focusField = attachment;
       return;
     }
+    const fileEntries = withSubs ? dutyBlocks.flatMap(block => dutyRows(block, dutyChoices)).flatMap(item => {
+      const choice = dutyChoices.get(dutyKey(item));
+      return choice?.worksheet_file && choice.substitute_staff_id
+        ? [{ file:choice.worksheet_file, label:dutyFieldLabel(item) }] : [];
+    }) : [];
+    const { pathMap, uploadedPaths } = await uploadWorksheetFiles(fileEntries, msg => {
+      el("progress").textContent = msg;
+    });
+    uploadedWorksheets = uploadedPaths;
+    const subs = withSubs
+      ? dutyBlocks.flatMap(block => dutyPayload(block, dutyChoices, dutyChecks.get(dutyKey(block)), pathMap))
+      : null;
     const path = file ? `${staffId}/${crypto.randomUUID()}.${attachmentTypes[file.type]}` : existing || null;
     const save = () => {
-      el("progress").textContent = file ? "ขั้น 2 จาก 2 · กำลังยื่นใบลา…" : "กำลังยื่นใบลา…";
+      el("progress").textContent = "กำลังยื่นใบลา…";
       return sb.rpc("leave_request_save", {
         p_id: original?.id || null, p_leave_type: row.leave_type, p_day_portion: row.day_portion,
         p_start: row.start_date, p_end: row.end_date, p_reason: row.reason, p_contact: row.contact || null,
         p_attachment_path: path, p_subs: subs
       });
     };
-    if (file) el("progress").textContent = "ขั้น 1 จาก 2 · กำลังอัปโหลดเอกสาร…";
+    if (file) el("progress").textContent = "กำลังอัปโหลดเอกสาร…";
     const saved = file ? await uploadAndSave(sb, "staff-leave-files", path, file, file.type, save) : valueOf(await save());
+    uploadedWorksheets = [];
+    const keptPaths = new Set((subs || []).map(item => item.worksheet_path).filter(Boolean));
+    const obsoletePaths = [...new Set((original?.duties || []).map(item => item.worksheet_path).filter(p => p && !keptPaths.has(p)))];
+    if (obsoletePaths.length) void sb.storage.from(WORKSHEET_BUCKET).remove(obsoletePaths).catch(() => {});
     highlight = saved.id;
     const submittedAt = original?.submitted_at ?? new Date().toISOString();
     rows = [{ ...row, ...saved, submitted_at: submittedAt, no_timetable_dates:saved.needs_substitute ? dutyDays : [] },
@@ -1020,7 +1258,10 @@ async function submit(event) {
     toast(`ยื่นใบลา ${leaveRequestNumber(saved)} แล้ว · ${next}`);
     focusRow(saved.id);
   } catch (error) {
-    setMessage("save-error", userError(error, "ยื่นใบลาไม่สำเร็จ กรุณาตรวจรายการของคุณก่อนลองอีกครั้ง"));
+    if (uploadedWorksheets.length) void sb.storage.from(WORKSHEET_BUCKET).remove(uploadedWorksheets).catch(() => {});
+    setMessage("save-error", error?.worksheetUploadFailed
+      ? error.message
+      : userError(error, "ยื่นใบลาไม่สำเร็จ กรุณาตรวจรายการของคุณก่อนลองอีกครั้ง"));
   } finally {
     busy = false;
     form.removeAttribute("aria-busy");
@@ -1036,31 +1277,38 @@ function closeReplacement() {
   replacing = null;
 }
 
-function replacementChanges(blocks, initial, choices, saved, checks, initialChecks) {
+function replacementChanges(blocks, initial, choices, saved, checks, initialChecks, uploadedPaths = new Map()) {
   const differs = (before, after) => before.substitute_staff_id !== after.substitute_staff_id ||
-    (after.substitute_staff_id && before.worksheet_note !== after.worksheet_note.trim());
+    (after.substitute_staff_id && (
+      before.worksheet_note.trim() !== after.worksheet_note.trim() ||
+      (before.worksheet_path || null) !== (after.worksheet_path || null) ||
+      Boolean(after.worksheet_file)
+    ));
   return blocks.flatMap(block => {
     const rows = dutyRows(block, choices);
     const wasSplit = isSplit(block, initial);
     const split = rows[0] !== block;
     if (block.check) {
       const key = dutyKey(block);
-      const before = dutyPayload(block, initial, initialChecks.get(key));
-      const after = dutyPayload(block, choices, checks.get(key));
-      const changed = wasSplit !== split || after.some((choice, index) => differs(before[index], choice) ||
-        JSON.stringify(before[index].check_periods) !== JSON.stringify(choice.check_periods));
-      return changed ? after : [];
+      const before = dutyRows(block, initial).map(item => dutyChoice(item, initial.get(dutyKey(item))));
+      const afterRaw = rows.map(item => dutyChoice(item, choices.get(dutyKey(item))));
+      const beforePayload = dutyPayload(block, initial, initialChecks.get(key));
+      const afterPayload = dutyPayload(block, choices, checks.get(key), uploadedPaths);
+      const changed = wasSplit !== split || afterRaw.some((choice, index) => differs(before[index], choice) ||
+        JSON.stringify(beforePayload[index].check_periods) !== JSON.stringify(afterPayload[index].check_periods));
+      return changed ? afterPayload : [];
     }
     if (wasSplit !== split) {
       const changed = dutyParts(block).some(part => differs(
         dutyChoice(part, initial.get(dutyKey(wasSplit ? part : block))),
         dutyChoice(part, choices.get(dutyKey(split ? part : block)))
       ));
-      return changed ? rows.map(item => dutyChoice(item, choices.get(dutyKey(item)))) : [];
+      return changed ? rows.map(item => worksheetChoiceClean(dutyChoice(item, choices.get(dutyKey(item))), uploadedPaths)) : [];
     }
     return rows.flatMap(item => {
       const key = dutyKey(item), choice = dutyChoice(item, choices.get(key));
-      return saved.get(key)?.sub_status !== "รับ" && differs(dutyChoice(item, initial.get(key)), choice) ? [choice] : [];
+      return saved.get(key)?.sub_status !== "รับ" && differs(dutyChoice(item, initial.get(key)), choice)
+        ? [worksheetChoiceClean(choice, uploadedPaths)] : [];
     });
   });
 }
@@ -1083,6 +1331,7 @@ async function openReplacement(card, row) {
     <h3 id="replace-title" tabindex="-1">เปลี่ยนคนแทน · ${html(leaveRequestNumber(row))}</h3>
     <p class="hint" role="status" id="replace-progress">กำลังโหลดรายการคนแทน…</p>
     <p class="warn" id="replace-warning" hidden></p>
+    <p class="warn" id="replace-merge-alert" role="alert" hidden></p>
     <p class="error" id="replace-error" role="alert" hidden></p>
     <div id="replace-summary" class="error-summary" tabindex="-1" aria-labelledby="replace-summary-text" hidden>
       <strong id="replace-summary-text"></strong><div id="replace-summary-links"></div>
@@ -1110,6 +1359,8 @@ async function openReplacement(card, row) {
     if (!current()) return;
     const saved = new Map(fresh.map(item => [dutyKey(item), item]));
     const initial = new Map(fresh.map(item => [dutyKey(item), dutyChoice(item, item)]));
+    const replaceEnforceWorksheet = typeof worksheetRequired !== "undefined" && worksheetRequired && fresh.every(item =>
+      item.kind !== "คาบสอน" || !item.subject_id || !worksheetNoteError(item.worksheet_note, Boolean(item.worksheet_path)));
     const blocks = (preview.items || []).filter(block =>
       dutyRows(block, initial).some(item => saved.get(dutyKey(item))?.sub_status !== "รับ") ||
       hasDutyCheckFields(block, dutyPeople(block, initial)));
@@ -1124,23 +1375,42 @@ async function openReplacement(card, row) {
     setMessage("replace-progress", blocks.length ? "" : "ไม่มีรายการที่เปลี่ยนคนแทนได้");
     const fields = el("replace-fields");
     let items, attempted = false;
-    const validate = focus => validateDutyFields(fields, items, "replace", attempted, focus, blocks, choices, checks);
+    const validate = focus => validateDutyFields(fields, items, "replace", attempted, focus, blocks, choices, checks, replaceEnforceWorksheet);
     const render = () => {
       items = blocks.flatMap(block => dutyRows(block, choices));
-      fields.innerHTML = dutyFields(blocks, items, choices, options, "replace-select", saved, checks);
+      fields.innerHTML = dutyFields(blocks, items, choices, options, "replace-select", saved, checks, replaceEnforceWorksheet);
       for (const select of fields.querySelectorAll("[data-sub-choice]")) readDutyField({ target:select }, items, choices);
       if (blocks.length) validate();
     };
     render();
     el("replace-summary-links").addEventListener("click", focusDutyError);
     fields.addEventListener("click", event => {
-      if (handleDutyToggle(event, fields, blocks, choices, render, "replace-toggle-live", checks, "replace-select") ||
+      if (handleDutyToggle(event, fields, blocks, choices, render, "replace-toggle-live", checks, "replace-select", "replace-merge-alert") ||
           stepDutyCheck(event, blocks, checks)) {
+        validate();
+        setMessage("replace-error", "");
+        return;
+      }
+      const pick = event.target.closest("[data-worksheet-pick]");
+      if (pick && !busy) {
+        fields.querySelector(`[data-worksheet-file="${pick.dataset.worksheetPick}"]`)?.click();
+        return;
+      }
+      const remove = event.target.closest("[data-worksheet-remove]");
+      if (remove && !busy) {
+        handleWorksheetRemove(remove, fields, items, choices, replaceEnforceWorksheet, false);
         validate();
         setMessage("replace-error", "");
       }
     });
     const updateField = event => {
+      if (event.target.matches("[data-worksheet-file]")) {
+        if (handleWorksheetFileChange(event.target, fields, items, choices, replaceEnforceWorksheet, false)) {
+          validate();
+          setMessage("replace-error", "");
+        }
+        return;
+      }
       if (readCheckField(event.target, blocks, checks)) {
         validate();
         setMessage("replace-error", "");
@@ -1151,6 +1421,8 @@ async function openReplacement(card, row) {
       if (event.target.matches("[data-sub-choice]")) {
         if (updateDutyChecks(fields, blocks, choices, checks, before, "replace-select"))
           setMessage("replace-toggle-live", "ปรับคาบเช็คชื่อตามคนแทนใหม่แล้ว");
+        validate();
+      } else if (attempted) {
         validate();
       }
       setMessage("replace-error", "");
@@ -1163,24 +1435,46 @@ async function openReplacement(card, row) {
       if (busy) return;
       attempted = true;
       if (!validate(true)) return;
-      const changes = replacementChanges(blocks, initial, choices, saved, checks, initialChecks);
-      if (!changes.length) {
+      const previewChanges = replacementChanges(blocks, initial, choices, saved, checks, initialChecks);
+      if (!previewChanges.length) {
         setMessage("replace-error", "กรุณาเปลี่ยนคนแทน ใบงาน หรือคาบเช็คชื่อก่อนบันทึก");
         return;
       }
       busy = true;
       const controls = [...el("replace-box").querySelectorAll("select,textarea,button,input")];
       for (const control of controls) control.disabled = true;
-      setMessage("replace-progress", "กำลังบันทึกคนแทน…");
+      let uploadedWorksheets = [];
       try {
+        const changedKeys = new Set(previewChanges.map(item => item.date + "|" + item.item_key));
+        const fileEntries = items.flatMap(item => {
+          const key = dutyKey(item);
+          const choice = choices.get(key);
+          return changedKeys.has(key) && choice?.worksheet_file && choice.substitute_staff_id
+            ? [{ file:choice.worksheet_file, label:dutyFieldLabel(item) }] : [];
+        });
+        const { pathMap, uploadedPaths } = await uploadWorksheetFiles(fileEntries, msg => setMessage("replace-progress", msg));
+        uploadedWorksheets = uploadedPaths;
+        const changes = replacementChanges(blocks, initial, choices, saved, checks, initialChecks, pathMap);
+        setMessage("replace-progress", "กำลังบันทึกคนแทน…");
         const result = valueOf(await sb.rpc("leave_request_set_substitutes", { p_id:row.id, p_subs:changes }));
+        uploadedWorksheets = [];
+        const keptPaths = new Set();
+        for (const [, choice] of choices) {
+          const resolved = choice.worksheet_file ? pathMap.get(choice.worksheet_file) : choice.worksheet_path;
+          if (resolved) keptPaths.add(resolved);
+        }
+        const obsoletePaths = [...new Set(fresh.map(item => item.worksheet_path).filter(p => p && !keptPaths.has(p)))];
+        if (obsoletePaths.length) void sb.storage.from(WORKSHEET_BUCKET).remove(obsoletePaths).catch(() => {});
         closeReplacement();
         row.status = result.status;
         await loadRows().catch(() => setMessage("list-status", "บันทึกสำเร็จแล้ว โหลดรายการคนแทนไม่สำเร็จ กรุณาโหลดหน้าใหม่"));
         focusRow(row.id);
         toast("บันทึกคนแทนแล้ว");
       } catch (error) {
-        setMessage("replace-error", userError(error, "บันทึกคนแทนไม่สำเร็จ กรุณาลองอีกครั้ง"));
+        if (uploadedWorksheets.length) void sb.storage.from(WORKSHEET_BUCKET).remove(uploadedWorksheets).catch(() => {});
+        setMessage("replace-error", error?.worksheetUploadFailed
+          ? error.message
+          : userError(error, "บันทึกคนแทนไม่สำเร็จ กรุณาลองอีกครั้ง"));
         setMessage("replace-progress", "");
       } finally {
         busy = false;
@@ -1194,7 +1488,21 @@ async function openReplacement(card, row) {
   }
 }
 
+async function handleOpenWorksheet(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await openWorksheet(sb, button.dataset.openWorksheet);
+  } catch (error) {
+    toast(userError(error, "เปิดใบงานไม่ได้ กรุณาลองอีกครั้ง"), false);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 el("inbox-list").addEventListener("click", async event => {
+  const openBtn = event.target.closest("[data-open-worksheet]");
+  if (openBtn) { void handleOpenWorksheet(openBtn); return; }
   const button = event.target.closest("[data-answer]");
   if (!button || responding) return;
   const card = button.closest("article");
@@ -1242,9 +1550,19 @@ el("retry-duties").addEventListener("click", queuePreview);
 el("duty-summary-links").addEventListener("click", focusDutyError);
 el("duty-items").addEventListener("input", event => {
   if (readCheckField(event.target, dutyBlocks, dutyChecks)) showDutyValidation();
-  if (event.target.matches("[data-worksheet]")) readDutyField(event, dutyItems, dutyChoices);
+  if (event.target.matches("[data-worksheet]")) {
+    readDutyField(event, dutyItems, dutyChoices);
+    updateCopyWorksheetButtons(el("duty-items"), dutyItems, dutyChoices, Number(event.target.dataset.worksheet));
+    if (dutyAttempted) showDutyValidation();
+  }
 });
 el("duty-items").addEventListener("change", event => {
+  if (event.target.matches("[data-worksheet-file]")) {
+    if (handleWorksheetFileChange(event.target, el("duty-items"), dutyItems, dutyChoices, worksheetRequired, true)) {
+      showDutyValidation();
+    }
+    return;
+  }
   const before = dutyBlocks.map(block => dutyPeople(block, dutyChoices));
   if (!readDutyField(event, dutyItems, dutyChoices) || !event.target.matches("[data-sub-choice]")) return;
   for (const action of el("duty-items").querySelectorAll("[data-fill-actions]")) action.hidden = true;
@@ -1254,14 +1572,49 @@ el("duty-items").addEventListener("change", event => {
   showDutyValidation();
 });
 el("duty-items").addEventListener("click", event => {
-  if (handleDutyToggle(event, el("duty-items"), dutyBlocks, dutyChoices, renderDutyFields, "duty-fill-live", dutyChecks, "duty-select")) return;
+  if (handleDutyToggle(event, el("duty-items"), dutyBlocks, dutyChoices, renderDutyFields, "duty-fill-live", dutyChecks, "duty-select", "duty-merge-alert")) return;
   if (stepDutyCheck(event, dutyBlocks, dutyChecks)) { showDutyValidation(); return; }
+  const pick = event.target.closest("[data-worksheet-pick]");
+  if (pick && !busy) {
+    el("duty-items").querySelector(`[data-worksheet-file="${pick.dataset.worksheetPick}"]`)?.click();
+    return;
+  }
+  const remove = event.target.closest("[data-worksheet-remove]");
+  if (remove && !busy) {
+    handleWorksheetRemove(remove, el("duty-items"), dutyItems, dutyChoices, worksheetRequired, true);
+    showDutyValidation();
+    return;
+  }
+  const copyBtn = event.target.closest("[data-copy-worksheet]");
+  if (copyBtn && !busy) {
+    const sourceIndex = Number(copyBtn.dataset.copyWorksheet);
+    const source = dutyChoices.get(dutyKey(dutyItems[sourceIndex]));
+    let copied = 0;
+    dutyItems.forEach((item, idx) => {
+      if (idx === sourceIndex || item.kind !== "คาบสอน") return;
+      const key = dutyKey(item);
+      const target = dutyChoices.get(key) || dutyChoice(item);
+      if (!worksheetEmpty(target)) return;
+      target.worksheet_note = source?.worksheet_note || "";
+      target.worksheet_file = source?.worksheet_file || null;
+      target.worksheet_path = source?.worksheet_path || null;
+      dutyChoices.set(key, target);
+      const textarea = el("duty-items").querySelector(`[data-worksheet="${idx}"]`);
+      if (textarea) textarea.value = target.worksheet_note;
+      syncWorksheetBox(el("duty-items"), idx, item, target, worksheetRequired);
+      copied++;
+    });
+    updateCopyWorksheetButtons(el("duty-items"), dutyItems, dutyChoices, null);
+    setMessage("duty-fill-live", copied ? `คัดลอกงานให้ ${copied} คาบที่ยังว่างแล้ว` : "ไม่มีคาบที่ยังว่าง");
+    showDutyValidation();
+    return;
+  }
   const button = event.target.closest("[data-fill]");
   if (!button) return;
   const choice = dutyChoices.get(dutyKey(dutyItems[Number(button.dataset.fill)]));
   const before = dutyBlocks.map(block => dutyPeople(block, dutyChoices));
   let filled = 0;
-  for (const select of el("duty-items").querySelectorAll('[aria-required="true"]')) {
+  for (const select of el("duty-items").querySelectorAll('[data-sub-choice][aria-required="true"]')) {
     if (select.value) continue;
     select.value = choice.substitute_staff_id;
     if (select.value) {
@@ -1298,6 +1651,8 @@ for (const input of [type, portion, start, end]) {
 reason.addEventListener("input", () => fieldError(reason, "reason-error"));
 attachment.addEventListener("change", () => fieldError(attachment, "attachment-error"));
 list.addEventListener("click", async event => {
+  const openBtn = event.target.closest("[data-open-worksheet]");
+  if (openBtn) { void handleOpenWorksheet(openBtn); return; }
   const card = event.target.closest("article");
   const row = rows.find(item => "leave-" + item.id === card?.id);
   if (!row || busy) return;
@@ -1334,12 +1689,13 @@ list.addEventListener("click", async event => {
 async function init() {
   session = await requireAuth();
   if (!session) return;
-  const [id, director, available, years] = await Promise.all([
+  const [id, director, available, years, reqWork] = await Promise.all([
     myStaffId(), sb.rpc("is_project_approver").then(valueOf), sb.from("leave_types").select("*").eq("active", true).order("sort_order").order("code"),
-    getAcademicYears()
+    getAcademicYears(), getSetting("leave_worksheet_required").then(value => value === "true").catch(() => false)
   ]);
   staffId = id;
   types = valueOf(available) || [];
+  worksheetRequired = reqWork;
   loadStats = createLeaveRequestStatsLoader(years, types);
   type.innerHTML = types.map(row => `<option value="${html(row.code)}">${html(row.code)}</option>`).join("");
   const gate = director ? "ใบลาของผู้อำนวยการยังยื่นผ่านระบบไม่ได้" :
