@@ -231,6 +231,33 @@
   .subject-chip { font-size: 13px; border-radius: 99px; padding: 2px 8px; background: var(--amber-soft); color: var(--amber); }
   .subject-chip.bad { background: var(--danger-soft); color: var(--danger); }
   .subject-chip.good { background: var(--teal-soft); color: var(--teal); }
+  .subject-chip.wait { background: var(--white); border: 1px solid var(--line); color: var(--muted); }
+  .primary-student-card .subject-chip { white-space: nowrap; }
+  .primary-criteria-box { margin-top: 12px; padding: 12px 16px; border-radius: 8px; background: var(--bg); font-size: 14px; }
+  .primary-criteria-box ol { margin: 4px 0 0; padding-left: 20px; }
+  .primary-criteria-box p { margin: 6px 0 0; color: var(--muted); }
+  .primary-section h3 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+  .primary-criteria { list-style: none; margin: 0; padding: 0; }
+  .primary-criteria > li { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .primary-criteria > li:last-child { border-bottom: 0; padding-bottom: 0; }
+  .primary-crit-line { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; font-weight: 500; }
+  .primary-crit-line .badge { white-space: nowrap; flex-shrink: 0; }
+  .primary-crit-sub { margin: 4px 0 0; padding: 0 0 0 18px; color: var(--muted); font-size: 14px; }
+  .primary-crit-sub li { margin-bottom: 2px; overflow-wrap: anywhere; }
+  .primary-crit-sub b { color: var(--ink); font-weight: 600; }
+  .primary-passed-subjects { margin: 6px 0 0 18px; }
+  .primary-passed-subjects > summary { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 0; color: var(--teal); font-weight: 500; font-size: 14px; cursor: pointer; }
+  .primary-passed-subjects > summary::-webkit-details-marker { display: none; }
+  .primary-passed-subjects > summary::before { content: "▸"; margin-right: 6px; }
+  .primary-passed-subjects[open] > summary::before { content: "▾"; }
+  .primary-passed-subjects > summary:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+  .primary-opt { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+  .primary-opt:last-child { border-bottom: 0; }
+  .primary-opt small { grid-column: 1 / -1; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  .primary-opt-tag { font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .primary-opt-tag.yes { color: var(--teal); font-weight: 600; }
+  .primary-todo { margin: 0; padding-left: 20px; font-size: 15px; }
+  .primary-load-error { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-soft); display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
   .student-head .badge { font-size: 13px; padding: 3px 8px; }
   .student-head .name { font-size: 15px; }
   .student-head .meta { font-size: 12px; }
@@ -256,6 +283,8 @@
     .student-head .print-letter-btn { grid-column: 6; grid-row: 1; }
     .student-head .invite-toggle { font-size: 13px; }
     .student-head .print-letter-btn { font-size: 13px; }
+    .primary-student-card .student-head { grid-template-columns: minmax(150px, 1fr) 170px minmax(0, 1.3fr) 56px; }
+    .primary-student-card .row-toggle { grid-column: 4; grid-row: 1; }
   }
   @media (max-width: 899px) {
     .student-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px; gap: 8px; cursor: pointer; }
@@ -361,6 +390,13 @@ import {
   bindDatePickOnly, DATE_PICK_ONLY_NOTE, TIME_PICK_ONLY_NOTE
 } from "../supabase-client.js?v=20261226-4";
 
+import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems } from "./trait-items.js?v=1";
+import {
+  filterPrimarySubjectsForPromotion, extendPrimaryPromotion,
+  buildPrimaryCriteriaRules, primaryOverallDisplayLabel,
+  traitLevelLabel, formatPrimarySubjectName, GRADE6_DOCUMENT_CHECKS
+} from "./primary-promotion.js?v=1";
+
 document.head.insertAdjacentHTML("beforeend", `<style>${SCHOOL_LETTER_CSS}</style>`);
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
@@ -389,6 +425,7 @@ let reportYear = "";
 let printing = false;
 let schoolName = "";
 let schoolAddress = "";
+let loadSeq = 0;
 
 elMeetDate.value = addDaysStr(toDateStr(bangkokNow()), 7);
 elMeetTime.value = "09:00";
@@ -699,15 +736,39 @@ function decorateRetentionReport(rows, grade) {
       return "<span class='badge " + item.tone + "'>" + item.label + "</span>";
     }));
 }
-function decoratePrimaryReport(rows) {
+function decoratePrimaryReport(rows, grade) {
   const categories = ["ส่งคณะกรรมการ", "รอผล", "ผ่านเกณฑ์เลื่อนชั้น"];
-  const items = categories.map((label, index) => ({ filter: "primary-" + index, label, tone: index === 2 ? "good" : "mid", count: rows.filter(row => row.promotion.overall === label).length }));
-  elResult.firstElementChild.insertAdjacentHTML("beforeend", reportKpiHtml(items));
+  const items = categories.map((key, index) => ({
+    filter: "primary-" + index,
+    label: primaryOverallDisplayLabel(key, grade),
+    tone: index === 2 ? "good" : "mid",
+    count: rows.filter(row => row.promotion.overall === key).length
+  }));
+  const summaryLine = elResult.firstElementChild.querySelector(".summary-line");
+  if (summaryLine) summaryLine.insertAdjacentHTML("afterend", reportKpiHtml(items));
+  else elResult.firstElementChild.insertAdjacentHTML("beforeend", reportKpiHtml(items));
   // หน้าประถมเดิมไม่มีหนังสือติดตาม คงการซ่อนแผงและไม่เพิ่มการออกหนังสือ
   mountLetterSettings("", false);
-  decorateStudentRows(rows.map(row => "primary-" + categories.indexOf(row.promotion.overall)), rows.map(row =>
-    "<span class='subject-chip'>วิชาไม่ผ่าน " + row.promotion.failedSubjects.length + " วิชา</span>"), rows.map(row =>
-    "<span class='badge " + (row.promotion.overall === "ผ่านเกณฑ์เลื่อนชั้น" ? "good" : "mid") + "'>" + row.promotion.overall + "</span>"));
+  decorateStudentRows(
+    rows.map(row => "primary-" + categories.indexOf(row.promotion.overall)),
+    rows.map(row => (row.promotion.chips || []).map(chip =>
+      "<span class='subject-chip" + (chip.tone === "wait" ? " wait" : "") + "'>" + escapeHtml(chip.text) + "</span>"
+    ).join("")),
+    rows.map(row =>
+      "<span class='badge " + (row.promotion.overall === "ผ่านเกณฑ์เลื่อนชั้น" ? "good" : "mid") + "'>" +
+      escapeHtml(row.promotion.overallLabel || row.promotion.overall) + "</span>"
+    )
+  );
+}
+
+function showPrimaryLoadError(message) {
+  elLetterSettings.remove();
+  elEmptyHint.style.display = "none";
+  elResult.innerHTML =
+    "<div class='card primary-load-error' role='alert'>" +
+      "<span>" + escapeHtml(message) + " จึงยังไม่แสดงรายงาน</span>" +
+      "<button type='button' class='report-control' data-retry-report>ลองโหลดอีกครั้ง</button>" +
+    "</div>";
 }
 
 function showEmpty(msg) {
@@ -720,6 +781,7 @@ function showEmpty(msg) {
 // ---------- เลือกชั้น: หาปีการศึกษาที่มีวิชาของชั้นนี้จริง (ฟิลด์ปีการศึกษาไม่บังคับกรอก
 // ตอนสร้างวิชา บางชั้นอาจยังกรอกไม่ครบ — ดึงเฉพาะปีที่มีข้อมูลจริงมาให้เลือก กันเลือกปีมั่ว) ----------
 elGrade.addEventListener("change", async () => {
+  const seq = ++loadSeq;
   const grade = elGrade.value;
   const meetingDisplay = isPrimaryGrade(grade) ? "none" : "grid";
   elLetterSettings.querySelector("#meeting-fields").style.display = meetingDisplay;
@@ -731,6 +793,7 @@ elGrade.addEventListener("change", async () => {
     return;
   }
   const { data, error } = await sb.from("subjects").select("year").eq("grade_level", grade);
+  if (seq !== loadSeq) return; // สลับชั้นไปแล้ว ห้ามให้ปีของชั้นเก่าทับ
   if (error) { elYear.innerHTML = "<option value=''>โหลดปีการศึกษาไม่สำเร็จ</option>"; return; }
   const years = [...new Set((data || []).map(s => s.year).filter(Boolean))].sort().reverse();
   elYear.innerHTML = "";
@@ -753,10 +816,12 @@ elYear.addEventListener("change", () => { setActiveYear(elYear.value); loadRepor
 
 // ---------- โหลดรายงานของชั้น+ปีการศึกษาที่เลือก ----------
 async function loadReport() {
+  const seq = ++loadSeq;
   const grade = elGrade.value;
   const year = elYear.value;
-  document.querySelector("h1").textContent = isPrimaryGrade(grade) ? "เกณฑ์เลื่อนชั้นประถม" : "เกณฑ์เรียนซ้ำชั้น";
-  document.querySelector("h1 + p").textContent = isPrimaryGrade(grade)
+  const primary = isPrimaryGrade(grade);
+  document.querySelector("h1").textContent = primary ? "เกณฑ์เลื่อนชั้นประถม" : "เกณฑ์เรียนซ้ำชั้น";
+  document.querySelector("h1 + p").textContent = primary
     ? "แสดงเกณฑ์เลื่อนชั้นและข้อมูลผ่อนผันเพื่อให้คณะกรรมการพิจารณา"
     : "เลือกชั้นและปีการศึกษา เพื่อดูว่านักเรียนคนไหนเข้าเกณฑ์ต้องเรียนซ้ำชั้น";
   if (!grade || !year) { showEmpty("เลือกชั้นและปีการศึกษาเพื่อดูรายงาน"); return; }
@@ -776,29 +841,47 @@ async function loadReport() {
   // รวมผลทุกวิชาของนักเรียนทุกคนในชั้น+ปี (ตรรกะกลาง ใช้ร่วมกับ summary.html แท็บผลการเรียนรายคน)
   // ไม่ส่ง term = เกณฑ์เรียนซ้ำชั้นคิดรวมทั้งปีเสมอ (พฤติกรรมเดิม)
   let catalog;
+  let catalogRows;
   let studentResults;
   let issuedLetters;
   try {
     const islamicIds = await loadIslamicCurriculumIds();
-    const { data: allCatalogRows, error: catalogErr } = await sb
-      .from("subjects").select("id,name,code,term,subject_type,curriculum_id").eq("grade_level", grade).eq("year", year);
-    const catalogRows = (allCatalogRows || []).filter(subject => !isIslamicSubject(subject, islamicIds));
+    if (seq !== loadSeq) return;
+    const { data: allCatalogRows, error: catalogErr } = primary
+      ? await sb.from("subjects").select("id,name,code,term,subject_type,curriculum_id,grade_level,course_type").eq("grade_level", grade).eq("year", year)
+      : await sb.from("subjects").select("id,name,code,term,subject_type,curriculum_id").eq("grade_level", grade).eq("year", year);
+    if (seq !== loadSeq) return;
+    if (primary && catalogErr) throw new Error("โหลดสารบบวิชาไม่สำเร็จ: " + catalogErr.message);
+    catalogRows = (allCatalogRows || []).filter(subject => !isIslamicSubject(subject, islamicIds));
     const integratedIds = catalogRows.filter(s => s.subject_type === "บูรณาการ").map(s => s.id);
-    const { data: linkRows } = integratedIds.length
+    const { data: linkRows, error: linkErr } = integratedIds.length
       ? await sb.from("integration_members").select("member_subject_id").in("integrated_subject_id", integratedIds)
-      : { data: [] };
+      : { data: [], error: null };
+    if (seq !== loadSeq) return;
+    if (primary && linkErr) throw new Error("โหลดข้อมูลวิชาบูรณาการไม่สำเร็จ: " + linkErr.message);
     catalog = catalogErr ? [] : pickCountableSubjects(catalogRows, linkRows || []);
-    [studentResults, issuedLetters] = await Promise.all([
-      computeStudentSubjectResults({ grade, year }),
-      loadIssuedLetters(year, "เรียนซ้ำชั้น", grade)
-    ]);
+    if (primary) {
+      studentResults = await computeStudentSubjectResults({ grade, year });
+      issuedLetters = [];
+    } else {
+      [studentResults, issuedLetters] = await Promise.all([
+        computeStudentSubjectResults({ grade, year }),
+        loadIssuedLetters(year, "เรียนซ้ำชั้น", grade)
+      ]);
+    }
+    if (seq !== loadSeq) return;
   } catch (e) {
+    if (seq !== loadSeq) return;
+    if (primary) { showPrimaryLoadError(e.message || "โหลดข้อมูลไม่สำเร็จ"); return; }
     showEmpty(e.message); return;
   }
   if (studentResults.size === 0) { showEmpty("ยังไม่มีนักเรียนลงทะเบียนวิชาใดๆ ของชั้น/ปีการศึกษานี้"); return; }
-  if (isPrimaryGrade(grade)) {
-    try { await renderPrimaryReport(studentResults, catalog, grade, year); }
-    catch (error) { showEmpty(error.message); }
+  if (primary) {
+    try { await renderPrimaryReport(studentResults, catalog, catalogRows, grade, year, seq); }
+    catch (error) {
+      if (seq !== loadSeq) return;
+      showPrimaryLoadError(error.message || "โหลดข้อมูลไม่สำเร็จ");
+    }
     return;
   }
   issuedLettersByStudent = new Map((issuedLetters || []).map(letter => [String(letter.student_id), letter]));
@@ -885,30 +968,80 @@ async function loadPrimaryActivities(studentIds, year) {
   return byStudent;
 }
 
-async function renderPrimaryReport(studentResults, catalog, grade, year) {
+async function loadPrimaryTraitResults(studentIds, year) {
+  const { data, error } = await fetchAllRowsByIds(
+    chunk => sb.from("student_trait_results")
+      .select("id,student_id,trait_id,term,level")
+      .eq("year", year)
+      .in("student_id", chunk),
+    studentIds, "id"
+  );
+  if (error) throw new Error("โหลดผลคุณลักษณะไม่สำเร็จ: " + error.message);
+  const byStudent = new Map(studentIds.map(id => [id, []]));
+  for (const row of data || []) {
+    if (!byStudent.has(row.student_id)) byStudent.set(row.student_id, []);
+    byStudent.get(row.student_id).push(row);
+  }
+  return byStudent;
+}
+
+async function renderPrimaryReport(studentResults, catalog, catalogRows, grade, year, seq) {
   const ids = [...studentResults.keys()];
-  const [dailyRows, activitiesByStudent] = await Promise.all([
-    loadPrimaryDailyAttendance(ids, year), loadPrimaryActivities(ids, year)
+  const [dailyRows, activitiesByStudent, traitItems, literacyIds, traitResultsByStudent] = await Promise.all([
+    loadPrimaryDailyAttendance(ids, year),
+    loadPrimaryActivities(ids, year),
+    loadTraitItems(year),
+    loadLiteracyCurriculumIds(),
+    loadPrimaryTraitResults(ids, year)
   ]);
+  if (seq !== loadSeq) return;
+  const usesLiteracy = gradeUsesLiteracy(catalogRows, grade, literacyIds);
+  let hasElectives = false;
   const rows = [...studentResults.values()].map(entry => {
     const studentId = entry.student.id;
-    const coverage = retentionCoverage(catalog, entry.subjects.map(item => item.subject));
-    const promotion = computePrimaryPromotion(entry.subjects,
-      computePrimaryDailyAttendance(studentId, dailyRows), activitiesByStudent.get(studentId) || [], coverage);
-    return { ...entry, coverage, promotion };
+    const filtered = filterPrimarySubjectsForPromotion(entry.subjects, catalog, grade);
+    if (filtered.hasElectives) hasElectives = true;
+    const coverage = retentionCoverage(filtered.countableCatalog, filtered.countableSubjects.map(item => item.subject));
+    const base = computePrimaryPromotion(
+      filtered.countableSubjects,
+      computePrimaryDailyAttendance(studentId, dailyRows),
+      activitiesByStudent.get(studentId) || [],
+      coverage
+    );
+    const promotion = extendPrimaryPromotion(base, {
+      countableSubjects: filtered.countableSubjects,
+      excludedSubjects: filtered.excludedSubjects,
+      coverage,
+      grade,
+      usesLiteracy,
+      traitItems,
+      traitRows: traitResultsByStudent.get(studentId) || []
+    });
+    return {
+      ...entry,
+      countableSubjects: filtered.countableSubjects,
+      excludedSubjects: filtered.excludedSubjects,
+      coverage,
+      promotion
+    };
   });
   const rank = { "ส่งคณะกรรมการ": 0, "รอผล": 1, "ผ่านเกณฑ์เลื่อนชั้น": 2 };
   rows.sort((a, b) => rank[a.promotion.overall] - rank[b.promotion.overall] ||
     String(a.student.student_no || "").localeCompare(String(b.student.student_no || "")));
   const counts = Object.fromEntries(Object.keys(rank).map(key => [key, rows.filter(row => row.promotion.overall === key).length]));
+  const passLabel = primaryOverallDisplayLabel("ผ่านเกณฑ์เลื่อนชั้น", grade);
+  const criteriaRules = buildPrimaryCriteriaRules({ usesLiteracy, grade, hasElectives });
   const head = "ชั้น " + escapeHtml(grade) + " ปีการศึกษา " + escapeHtml(year) +
-    " · ผ่านเกณฑ์เลื่อนชั้น " + counts["ผ่านเกณฑ์เลื่อนชั้น"] +
+    " · " + escapeHtml(passLabel) + " " + counts["ผ่านเกณฑ์เลื่อนชั้น"] +
     " · ส่งคณะกรรมการ " + counts["ส่งคณะกรรมการ"] + " · รอผล " + counts["รอผล"];
+  const rulesBox = "<div class='primary-criteria-box'><b>เกณฑ์ที่ใช้ · ต้องผ่านครบ " + criteriaRules.length + " ข้อ</b><ol>" +
+    criteriaRules.map(rule => "<li>" + escapeHtml(rule) + "</li>").join("") +
+    "</ol><p>ระบบแสดงข้อมูลประกอบ คณะกรรมการของโรงเรียนเป็นผู้พิจารณา · การผ่านรายตัวชี้วัดครูตรวจเอง ระบบไม่ได้เก็บ</p></div>";
   elEmptyHint.style.display = "none";
-  elResult.innerHTML = "<div class='card'><div class='summary-line'>" + head +
-    "</div><div class='result-note'>ระบบแสดงข้อมูลประกอบ คณะกรรมการของโรงเรียนเป็นผู้พิจารณา</div></div>" +
+  elResult.innerHTML = "<div class='card primary-report-summary'><div class='summary-line'>" + head +
+    "</div>" + rulesBox + "</div>" +
     rows.map(renderPrimaryStudentRow).join("");
-  decoratePrimaryReport(rows);
+  decoratePrimaryReport(rows, grade);
 }
 
 function integratedZeroHint(item) {
@@ -921,41 +1054,159 @@ function integratedZeroHint(item) {
 function renderPrimaryStudentRow(row) {
   const { student: stu, subjects, coverage, promotion } = row;
   const attendance = promotion.attendance;
-  const statusBadge = status => "<span class='badge " + (status === "ผ่าน" ? "good" : "mid") + "'>" + status + "</span>";
-  const subjectRows = subjects.map(item => {
-    const status = !isSubjectResultDecided(item) ? "รอผล" : item.result.grade >= 1 ? "ผ่าน" : "ไม่ผ่าน";
-    return "<div class='score-row'><span>" + escapeHtml(item.subject.name) +
-      "</span><span class='val'>" + statusBadge(status) +
-      (status === "รอผล" ? " ยังไม่ครบ" : " เกรด " + item.result.grade + " (" + item.result.percentScore.toFixed(1) + "%)" + integratedZeroHint(item)) + "</span></div>";
+  const countableSubjects = row.countableSubjects || promotion.countableSubjects || subjects || [];
+  const excludedSubjects = row.excludedSubjects || promotion.excludedSubjects || [];
+  const grade6 = Boolean(promotion.grade6);
+  const usesLiteracy = Boolean(promotion.usesLiteracy);
+  const statusBadge = status => {
+    if (status === "ผ่าน") return "<span class='badge good'>✓ ผ่าน</span>";
+    if (status === "ไม่ผ่าน") return "<span class='badge mid'>✗ ไม่ผ่าน</span>";
+    return "<span class='badge mid'>… รอผล</span>";
+  };
+  const subjectLabel = item => escapeHtml(formatPrimarySubjectName(item.subject));
+  const formatSubjectDetail = item => {
+    const decided = isSubjectResultDecided(item);
+    if (!decided) return "ยังไม่ครบ";
+    return "เกรด " + item.result.grade + " (" + Number(item.result.percentScore).toFixed(1) + "%)" + integratedZeroHint(item);
+  };
+
+  const failedAndPendingSubjects = countableSubjects.filter(item => !isSubjectResultDecided(item) || item.result.grade < 1);
+  const passedSubjects = countableSubjects.filter(item => isSubjectResultDecided(item) && item.result.grade >= 1);
+  const subjectHeading = promotion.subjectStatus === "ไม่ผ่าน"
+    ? "2. รายวิชา ไม่ผ่าน " + promotion.failedSubjects.length + " จาก " + countableSubjects.length + " วิชา"
+    : "2. รายวิชา ผ่าน " + passedSubjects.length + " จาก " + countableSubjects.length + " วิชา";
+  const failedPendingHtml = failedAndPendingSubjects.map(item => {
+    const status = !isSubjectResultDecided(item) ? "รอผล" : "ไม่ผ่าน";
+    return "<li><b>" + subjectLabel(item) + "</b> " +
+      (status === "รอผล" ? "รอผล (ยังไม่ครบ)" : formatSubjectDetail(item)) + "</li>";
   }).join("");
-  const activityRows = promotion.activities.map(item => "<div class='score-row'><span>" + escapeHtml(item.name) +
-    "</span><span class='val'>" + statusBadge(item.passed === null ? "รอผล" : item.passed ? "ผ่าน" : "ไม่ผ่าน") + "</span></div>").join("");
-  const concessionHtml = !promotion.concessions ? "" :
-    "<div class='section'><div class='section-title'>ข้อมูลประกอบการผ่อนผันตามข้อ 1.4</div>" +
-    "<div class='result-note'>ก. เวลาเรียน: ขาด " + attendance.missedDays + " วัน · ลาป่วย " + attendance.sickLeaveCount +
-      " · ลากิจ " + attendance.personalLeaveCount + " — เหตุจำเป็นหรือไม่ คณะกรรมการตัดสิน</div>" +
-    "<div class='result-note'>ข. วิชาที่ไม่ผ่านและอาจสอนซ่อมเสริม: " + (promotion.failedSubjects.length
-      ? promotion.failedSubjects.map(item => escapeHtml(item.subject.name) + " เกรด " + item.result.grade + " (" + item.result.percentScore.toFixed(1) + "%)" + integratedZeroHint(item)).join(" · ")
-      : "ไม่มี") + "</div>" +
-    "<div class='result-note'>ค. ภาษาไทย คณิต วิทย์ สังคมฯ: " + promotion.essentials.map(item =>
-      escapeHtml(item.label) + " " + (item.status === "ผ่าน" ? "✓" : item.status === "ไม่ผ่าน" ? "✗" : "?") +
-      " " + item.status).join(" · ") + "</div></div>";
-  return "<div class='card student-card'><div class='student-head'><div class='student-identity'><span class='name'>" +
+  const excludedHtml = excludedSubjects.map(item =>
+    "<li><b>" + subjectLabel(item) + "</b> " + formatSubjectDetail(item) +
+    " — แสดงให้เห็น แต่ไม่นับในเกณฑ์จบ</li>"
+  ).join("");
+  const passedDetailsHtml = passedSubjects.length
+    ? "<details class='primary-passed-subjects'><summary>ผ่านแล้ว " + passedSubjects.length + " วิชา</summary>" +
+      "<ul class='primary-crit-sub'>" + passedSubjects.map(item =>
+        "<li><b>" + subjectLabel(item) + "</b> " + formatSubjectDetail(item) + "</li>"
+      ).join("") + "</ul></details>"
+    : "";
+
+  const passedActivityCount = (promotion.activities || []).filter(item => item.passed === true).length;
+  const activityItemsHtml = (promotion.activities || []).length
+    ? "<ul class='primary-crit-sub'>" + promotion.activities.map(item => {
+        const st = item.passed === null ? "รอผล" : item.passed ? "ผ่าน" : "ไม่ผ่าน";
+        const sym = st === "ผ่าน" ? "✓" : st === "ไม่ผ่าน" ? "✗" : "…";
+        return "<li><b>" + escapeHtml(item.name) + "</b> " + sym + " " + st + "</li>";
+      }).join("") + "</ul>"
+    : "<ul class='primary-crit-sub'><li>ยังไม่มีรายการกิจกรรมที่ลงทะเบียน</li></ul>";
+
+  const renderTraitSubItems = (criterion, isLiteracy) => {
+    if (!criterion) return "";
+    if (criterion.missingCatalog) {
+      return "<ul class='primary-crit-sub'><li>" + escapeHtml(criterion.message) + "</li></ul>";
+    }
+    const lines = [];
+    if (!isLiteracy && criterion.failedItems?.length) {
+      for (const item of criterion.failedItems) {
+        lines.push("<li><b>" + escapeHtml(item.name) + "</b>: กลางปี " + escapeHtml(traitLevelLabel(item.midLevel)) +
+          " · ปลายปี " + escapeHtml(traitLevelLabel(item.endLevel)) + "</li>");
+      }
+    }
+    for (const item of criterion.zeroHalfItems || []) {
+      if (!isLiteracy && item.status === "ไม่ผ่าน") continue;
+      const prefix = isLiteracy ? (item.name ? escapeHtml(item.name) + ": " : "") : "<b>" + escapeHtml(item.name) + "</b>: ";
+      lines.push("<li>" + prefix + "กลางปี " + escapeHtml(traitLevelLabel(item.midLevel)) +
+        " · ปลายปี " + escapeHtml(traitLevelLabel(item.endLevel)) + "</li>");
+    }
+    if (criterion.pendingMidOnlyCount > 0) {
+      lines.push("<li>มีผลกลางปีแล้ว ยังไม่มีผลปลายปี" + (isLiteracy ? "" : " (" + criterion.pendingMidOnlyCount + " ข้อ)") + "</li>");
+    }
+    if (criterion.pendingNoResultCount > 0) {
+      lines.push("<li>ยังไม่มีผล" + (isLiteracy ? "" : " (" + criterion.pendingNoResultCount + " ข้อ)") + "</li>");
+    }
+    if (criterion.status === "ไม่ผ่าน") {
+      lines.push("<li>ซ่อมเสริมแล้วให้ครูประจำชั้นประเมินใหม่ในหน้าคุณลักษณะ</li>");
+    }
+    return lines.length ? "<ul class='primary-crit-sub'>" + lines.join("") + "</ul>" : "";
+  };
+
+  const literacyItemHtml = usesLiteracy && promotion.literacy
+    ? "<li><div class='primary-crit-line'><span>4. อ่าน คิดวิเคราะห์ และเขียน</span>" +
+      statusBadge(promotion.literacy.status) + "</div>" + renderTraitSubItems(promotion.literacy, true) + "</li>"
+    : "";
+  const traitNum = usesLiteracy ? 5 : 4;
+  const traitsCriterion = promotion.traits;
+  const traitsItemHtml = traitsCriterion
+    ? "<li><div class='primary-crit-line'><span>" + traitNum + ". คุณลักษณะ " +
+      traitsCriterion.passedCount + " จาก " + traitsCriterion.totalCount + " ข้อ</span>" +
+      statusBadge(traitsCriterion.status) + "</div>" + renderTraitSubItems(traitsCriterion, false) + "</li>"
+    : "";
+
+  const optTag = status => "<span class='primary-opt-tag" + (status === "เข้าเงื่อนไข" ? " yes" : "") + "'>" + escapeHtml(status) + "</span>";
+  const cd = promotion.concessionDetails;
+  const concessionHtml = !promotion.concessions ? "" : (() => {
+    const optA = cd?.a || { status: promotion.timeStatus === "ผ่าน" ? "ไม่เกี่ยว" : "เข้าเงื่อนไข", reason: "" };
+    const optB = cd?.b || { status: promotion.failedSubjects.length ? "เข้าเงื่อนไข" : "ไม่เกี่ยว", reason: "" };
+    const optC = cd?.c || { status: "ตรวจเอง", reason: "" };
+    const aAttendanceLine = "ขาด " + attendance.missedDays + " วัน · ลาป่วย " + attendance.sickLeaveCount +
+      " · ลากิจ " + attendance.personalLeaveCount + " — เหตุจำเป็นหรือไม่ คณะกรรมการตัดสิน";
+    const aDetail = optA.status === "ไม่เกี่ยว"
+      ? escapeHtml(optA.reason || "เวลาเรียนผ่านแล้ว") + " (" + aAttendanceLine + ")"
+      : (optA.reason ? escapeHtml(optA.reason) + " · " : "") + aAttendanceLine;
+    const failedSubjectsLine = promotion.failedSubjects.length
+      ? promotion.failedSubjects.map(item =>
+          subjectLabel(item) + " เกรด " + item.result.grade + " (" + Number(item.result.percentScore).toFixed(1) + "%)" + integratedZeroHint(item)
+        ).join(" · ")
+      : "ไม่มี";
+    const bDetail = optB.status === "ไม่เกี่ยว"
+      ? escapeHtml(optB.reason || "ไม่มีรายวิชาที่ไม่ผ่าน")
+      : (optB.reason ? escapeHtml(optB.reason) + " · " : "") + failedSubjectsLine;
+    const cDetail = (promotion.essentials || []).map(item =>
+      escapeHtml(item.label) + " " + (item.status === "ผ่าน" ? "✓" : item.status === "ไม่ผ่าน" ? "✗" : "?") + " " + escapeHtml(item.status)
+    ).join(" · ");
+    return "<div class='section primary-section'><h3>" +
+      (grade6 ? "ข้อมูลประกอบสำหรับคณะกรรมการ" : "เงื่อนไขที่คณะกรรมการให้เลื่อนชั้นได้") + "</h3>" +
+      (grade6 ? "<div class='result-note'>ข้อ ก–ค เป็นเงื่อนไขของการเลื่อนชั้น การจบ ป.6 ให้ตรวจระเบียบของโรงเรียน</div>" : "") +
+      "<div class='primary-opt'><span>ก. เวลาเรียนไม่ถึงเพราะเหตุจำเป็น และข้ออื่นผ่านครบ</span>" + optTag(optA.status) + "<small>" + aDetail + "</small></div>" +
+      "<div class='primary-opt'><span>ข. สอนซ่อมเสริมรายวิชาได้ และข้ออื่นผ่านครบ</span>" + optTag(optB.status) + "<small>" + bDetail + "</small></div>" +
+      "<div class='primary-opt'><span>ค. ไทย คณิต วิทย์ สังคม ผ่าน</span>" + optTag(optC.status) + "<small>" + cDetail + "</small></div>" +
+      "</div>";
+  })();
+
+  const grade6ChecklistHtml = grade6
+    ? "<div class='section primary-section'><h3>ตรวจจากเอกสารก่อนให้จบ</h3><ul class='primary-todo'>" +
+      GRADE6_DOCUMENT_CHECKS.map(item => "<li>" + escapeHtml(item) + "</li>").join("") +
+      "</ul></div>"
+    : "";
+
+  const verdictText = promotion.verdictLabel ||
+    (promotion.overall === "ส่งคณะกรรมการ"
+      ? (grade6 ? "ไม่ผ่านเกณฑ์จบเฉพาะปีนี้ — ส่งคณะกรรมการพิจารณา" : "ไม่ผ่านเกณฑ์เลื่อนชั้น — ส่งคณะกรรมการพิจารณา")
+      : (promotion.overallLabel || promotion.overall));
+
+  return "<div class='card student-card primary-student-card'><div class='student-head'><div class='student-identity'><span class='name'>" +
     escapeHtml(stu.name) + "</span><span class='meta'>รหัสประจำตัว " + escapeHtml(stu.student_no) +
     (stu.classroom ? " · " + escapeHtml(stu.classroom) : "") + "</span></div></div>" +
-    "<div class='section'><div class='section-title'>เกณฑ์เลื่อนชั้นตามข้อ 1.3</div>" +
-    "<div class='score-row'><span>1. เวลาเรียนทั้งปี " + attendance.percent.toFixed(1) + "% (ขาด " + attendance.missedDays +
-      " วัน จาก " + PRIMARY_SCHOOL_DAYS + "; เกณฑ์ไม่เกิน " + PRIMARY_MAX_MISSED_DAYS + " วัน)</span><span>" + statusBadge(promotion.timeStatus) + "</span></div>" +
-    "<div class='result-note'>ขาด " + attendance.absentCount + " · ลาป่วย " + attendance.sickLeaveCount +
-      " · ลากิจ " + attendance.personalLeaveCount + (attendance.below80 ? " · เวลาเรียนไม่ถึง 80%" : "") + "</div>" +
-    "<div class='score-row'><span>2. ผ่านทุกรายวิชา</span><span>" + statusBadge(promotion.subjectStatus) + "</span></div>" +
-    (coverage.ready ? "" : "<div class='warn-note'>" + escapeHtml(coverage.reason) + "</div>") + subjectRows +
-    "<div class='result-note'>อ่าน คิดวิเคราะห์ และเขียน ประเมินรวมในรายวิชา</div>" +
-    "<div class='score-row'><span>3. กิจกรรมพัฒนาผู้เรียน</span><span>" + statusBadge(promotion.activityStatus) + "</span></div>" +
-    (activityRows || "<div class='result-note'>ยังไม่มีรายการกิจกรรมที่ลงทะเบียน</div>") + "</div>" +
-    concessionHtml + "<div class='section'><div class='result-line'><span>สรุป</span><span class='badge " +
-    (promotion.overall === "ผ่านเกณฑ์เลื่อนชั้น" ? "good" : "mid") + "'>" +
-    (promotion.overall === "ส่งคณะกรรมการ" ? "ไม่ผ่านเกณฑ์เลื่อนชั้น — ส่งคณะกรรมการพิจารณา" : promotion.overall) +
+    "<div class='section primary-section'><h3>" + (grade6 ? "เกณฑ์จบเฉพาะปีนี้" : "เกณฑ์เลื่อนชั้น") + "</h3>" +
+    "<ol class='primary-criteria'>" +
+    "<li><div class='primary-crit-line'><span>1. เวลาเรียนทั้งปี " + attendance.percent.toFixed(1) + "% (ขาด " + attendance.missedDays +
+      " วัน จาก " + PRIMARY_SCHOOL_DAYS + "; เกณฑ์ไม่เกิน " + PRIMARY_MAX_MISSED_DAYS + " วัน)</span>" + statusBadge(promotion.timeStatus) + "</div>" +
+      "<ul class='primary-crit-sub'><li>ขาด " + attendance.absentCount + " วัน · ลาป่วย " + attendance.sickLeaveCount +
+      " · ลากิจ " + attendance.personalLeaveCount + " (ลานับครึ่งวัน)" + (attendance.below80 ? " · เวลาเรียนไม่ถึง 80%" : "") + "</li></ul></li>" +
+    "<li><div class='primary-crit-line'><span>" + subjectHeading + "</span>" + statusBadge(promotion.subjectStatus) + "</div>" +
+      (coverage.ready ? "" : "<div class='warn-note'>" + escapeHtml(coverage.reason) + "</div>") +
+      ((failedPendingHtml || excludedHtml) ? "<ul class='primary-crit-sub'>" + failedPendingHtml + excludedHtml + "</ul>" : "") +
+      passedDetailsHtml +
+      (usesLiteracy ? "" : "<ul class='primary-crit-sub'><li>อ่าน คิดวิเคราะห์ และเขียน ประเมินรวมในรายวิชา</li></ul>") + "</li>" +
+    "<li><div class='primary-crit-line'><span>3. กิจกรรมพัฒนาผู้เรียน " + passedActivityCount + " จาก " + (promotion.activities || []).length +
+      " รายการ</span>" + statusBadge(promotion.activityStatus) + "</div>" + activityItemsHtml + "</li>" +
+    literacyItemHtml +
+    traitsItemHtml +
+    "</ol></div>" +
+    concessionHtml +
+    grade6ChecklistHtml +
+    "<div class='section'><div class='result-line'><span>สรุป</span><span class='badge " +
+    (promotion.overall === "ผ่านเกณฑ์เลื่อนชั้น" ? "good" : "mid") + "'>" + escapeHtml(verdictText) +
     "</span></div></div></div>";
 }
 
@@ -1112,6 +1363,11 @@ elResult.addEventListener("change", event => {
 });
 
 elResult.addEventListener("click", async event => {
+  const retryButton = event.target.closest("[data-retry-report]");
+  if (retryButton) {
+    loadReport();
+    return;
+  }
   const button = event.target.closest("[data-print-student]");
   if (!button || printing) return;
   const row = reportRows.find(item => String(item.stu.id) === button.dataset.printStudent);
