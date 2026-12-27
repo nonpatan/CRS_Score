@@ -83,6 +83,7 @@
   .staff-meta { display: block; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
   .chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 160px; }
   .chip { font-size: 13px; font-weight: 600; padding: 2px 8px; border-radius: 99px; line-height: 1.35; }
+  .staff-row .chip, .status-line .chip { min-height:0; align-self:center; }
   .chip.off, .chip.nojibble { background: var(--bg); color: var(--muted); }
   .chip.exempt, .chip.late, .chip.linked { background: var(--teal-soft); color: var(--teal); }
   .chip.unlinked { background: var(--amber-soft); color: var(--amber); }
@@ -119,6 +120,27 @@
   .permanent-warning { margin: 8px 0 0; }
   .status-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
   .status-box { padding: 12px; border-radius: 8px; background: var(--bg); color: var(--muted); }
+  .account-box { border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .account-box h3 { margin:0 0 4px; font-size:16px; line-height:1.4; }
+  .account-box > .primary { width:100%; margin-top:12px; }
+  .account-box p { overflow-wrap:anywhere; }
+  .account-box .field { margin:12px 0 0; }
+  .account-box :is(input,textarea), #staff-account { min-height:46px; width:100%; font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:8px; color:var(--ink); background:var(--white); }
+  .account-box input[aria-invalid="true"] { border-color:var(--danger) !important; }
+  .account-box fieldset { margin:0; padding:0; border:0; }
+  .account-error { color:var(--danger); font-size:14px; margin:6px 0 0; }
+  .account-error:empty, .account-progress:empty { margin:0; }
+  .account-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .account-actions .primary { flex:1 1 150px; }
+  .account-link { display:inline-flex; align-items:center; background:none; color:var(--teal); padding:0 4px; min-height:44px; text-decoration:underline; text-underline-offset:3px; }
+  .password-input { position:relative; }
+  .account-box .password-input input { padding-right:52px; }
+  .password-toggle { position:absolute; inset:1px 1px auto auto; display:grid; place-items:center; width:44px; padding:0; color:var(--teal); background:transparent; }
+  .password-toggle[aria-pressed="true"] { background:var(--teal-soft); }
+  .account-result { background:var(--teal-soft); border-color:transparent; }
+  .account-result dl { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 12px; margin:10px 0 0; padding:12px; border-radius:8px; background:var(--white); }
+  .account-result dt { color:var(--muted); }
+  .account-result dd { margin:0; font-weight:600; overflow-wrap:anywhere; }
   .inline { display: flex; align-items: center; gap: 8px; min-height: 44px; }
   .inline input[type="checkbox"] { width: 20px; height: 20px; }
   .inline label { margin: 0; }
@@ -244,6 +266,7 @@
 import { sb, requireAuth, signOut, checkDepartment, syncJibble, getLastSyncLog,
          applyPersonnelMenuAccess, personnelAccessDeniedHtml, getProfile,
          getStaffPositions } from "../supabase-client.js?v=20261227-3";
+  import { invokeStaffAccount, PASSWORD_TOO_LONG, passwordError, passwordToggle, randomStaffPassword, setFieldError, togglePassword } from "./staff-account.js?v=20261227-2";
 
 const session = await requireAuth();
 if (session) {
@@ -291,7 +314,7 @@ if (session) {
     try {
       const [staffRes, profileRes, loadedPositions, mapRes] = await Promise.all([
         sb.from("staff").select("*").order("full_name"),
-        sb.from("profiles").select("id,email,name").order("email"),
+        sb.from("profiles").select("id,email,name,role").order("email"),
         getStaffPositions(true),
         sb.from("staff_position_map").select("staff_id,position_code")
       ]);
@@ -363,6 +386,8 @@ if (session) {
   let activeFilter = "active";
   let selectedId = null;
   let panelMode = "empty";
+  let accountFlow = null;
+  let savingStaff = false;
   let sheetReturnFocus = null;
   let sheetReturnId = null;
   const mobileSheet = window.matchMedia("(max-width: 820px)");
@@ -393,6 +418,11 @@ if (session) {
   }
 
   function hasPendingChanges() {
+    if (accountFlow?.result) return !accountFlow.result.copied;
+    if (accountFlow) {
+      const email = el("account-email");
+      return !!el("account-password")?.value || !!(email && email.value !== accountFlow.initialEmail);
+    }
     if (panelMode === "edit") return isDirty();
     if (panelMode !== "add") return false;
     return !!el("new-prefix").value.trim() || !!el("new-name").value.trim() || !el("new-exempt").checked ||
@@ -411,6 +441,73 @@ if (session) {
     return esc(String(name || "").replace(/^(นางสาว|นาย|นาง)\s*/, "").trim().charAt(0) || "?");
   }
 
+  // ---------- สร้างบัญชีและตั้งรหัสผ่าน ----------
+  function accountAction(staff) {
+    if (!isAdminUser) return null;
+    if (!staff.user_id) return staff.is_active ? "create" : null;
+    const profile = profiles.find(p => p.id === staff.user_id);
+    return profile?.role === "teacher" && staff.user_id !== session.user.id ? "reset" : null;
+  }
+
+  function accountHtml(staff) {
+    const profile = profiles.find(p => p.id === staff.user_id);
+    const action = accountFlow?.action ?? accountAction(staff);
+    const creating = action === "create";
+    const label = creating ? "รหัสผ่านเริ่มต้น" : "รหัสผ่านใหม่";
+    if (accountFlow?.result) return `
+      <div class="account-box account-result">
+        <h3 id="account-result-title" role="status" tabindex="-1">${creating ? "✓ สร้างบัญชีแล้ว" : "✓ ตั้งรหัสผ่านใหม่แล้ว"}</h3>
+        <p class="field-note">ส่งข้อมูลนี้ให้เจ้าตัว รหัสผ่านจะแสดงในกล่องนี้ครั้งเดียว</p>
+        <dl><dt>อีเมล</dt><dd id="account-result-email"></dd><dt>รหัสผ่าน</dt><dd id="account-result-password"></dd></dl>
+        ${accountFlow.result.loginDisabled ? '<p class="banner warn">บัญชีนี้ยังถูกปิดล็อกอิน <a class="account-link" href="../handover.html">เปิดหน้าส่งมอบงานครู</a></p>' : ""}
+        <div class="account-actions">
+          <button type="button" class="plain" data-account-action="finish">เสร็จแล้ว</button>
+          <button type="button" class="primary" id="account-copy" data-account-action="copy">คัดลอกข้อความส่งครู</button>
+        </div>
+        <p id="account-copy-status" class="field-note" role="status"></p>
+        <textarea id="account-copy-text" aria-label="ข้อความส่งครู" readonly rows="5" hidden></textarea>
+      </div>`;
+    if (accountFlow) return `
+      <form class="account-box" id="account-form" method="post" novalidate>
+        <h3>${creating ? "สร้างบัญชีให้ " + esc(staff.full_name) : "ตั้งรหัสผ่านใหม่"}</h3>
+        <p class="field-note">${creating ? "สร้างบัญชีสิทธิ์ครูและผูกกับคนนี้ทันที" : `${profile?.email ? esc(profile.email) + " · " : ""}รหัสเดิมจะใช้ไม่ได้อีก`}</p>
+        <fieldset id="account-fields">
+          ${creating ? `<div class="field">
+            <label for="account-email">อีเมลที่ใช้ล็อกอิน</label>
+            <input id="account-email" type="email" value="${esc(staff.email ?? "")}" autocomplete="off" required aria-describedby="account-email-help account-email-error">
+            <p id="account-email-help" class="field-note">ใช้อีเมลจากทะเบียนหรือแก้เป็นอีเมลอื่น</p>
+            <p id="account-email-error" class="account-error" role="alert"></p>
+            <button type="button" class="account-link" id="account-link-existing" data-account-action="link" hidden>ผูกบัญชีเดิมกับคนนี้</button>
+            <a class="account-link" id="account-email-permissions" href="../permissions.html" hidden>เปิดหน้าจัดการสิทธิ์</a>
+          </div>` : ""}
+          <div class="field">
+            <label for="account-password">${label}</label>
+            <div class="password-input"><input id="account-password" type="password" autocomplete="new-password" required aria-describedby="account-password-help account-password-error">${passwordToggle(label, "account-password")}</div>
+            <p id="account-password-help" class="field-note">อย่างน้อย 8 ตัวอักษร</p>
+            <p id="account-password-error" class="account-error" role="alert"></p>
+            <button type="button" class="account-link" data-account-action="generate">สุ่มรหัสให้</button>
+          </div>
+          <div class="account-actions">
+            <button type="button" class="plain" data-account-action="dismiss">ยกเลิก</button>
+            <button type="submit" class="primary" id="account-submit">${creating ? "สร้างบัญชี" : "ตั้งรหัสผ่าน"}</button>
+          </div>
+        </fieldset>
+        <p id="account-progress" class="account-progress field-note" role="status"></p>
+        <p id="account-request-error" class="account-error" role="alert"></p>
+        <a class="account-link" id="account-request-permissions" href="../permissions.html" hidden>เปิดหน้าจัดการสิทธิ์</a>
+      </form>`;
+
+    const status = staff.user_id ? "✓ มีบัญชีแล้ว" : "ยังไม่มีบัญชี";
+    return `<div class="status-line"><span class="chip ${staff.user_id ? "linked" : "unlinked"}">${status}</span>
+      ${profile?.email ? `<span class="staff-meta">${esc(profile.email)}</span>` : ""}
+      ${profile?.role === "pending" ? '<span class="chip unlinked">รออนุมัติ</span> <a class="account-link" href="../permissions.html">จัดการสิทธิ์</a>' : ""}</div>
+      ${action ? `<div class="account-box">
+        ${creating ? '<h3>ยังล็อกอินเข้าระบบไม่ได้</h3><p class="field-note">สร้างบัญชีให้ แล้วส่งอีเมลกับรหัสผ่านให้เจ้าตัว</p>' : ""}
+        <button type="button" class="${creating ? "primary" : "plain"}" id="account-open" data-account-action="${action}">${creating ? "สร้างบัญชีให้คนนี้" : "ตั้งรหัสผ่านใหม่"}</button>
+      </div>` : ""}
+      ${!isAdminUser ? '<p class="status-box">การสร้างบัญชีและตั้งรหัสผ่านทำได้เฉพาะผู้ดูแลระบบ</p>' : ""}`;
+  }
+
   function renderDetail() {
     const s = panelMode === "edit" ? staffList.find(row => row.id === selectedId) : null;
     if (panelMode === "edit" && !s) { panelMode = "empty"; selectedId = null; }
@@ -418,7 +515,7 @@ if (session) {
     el("detail-empty").hidden = !empty;
     el("detail-head").hidden = empty;
     el("detail-body").hidden = empty;
-    el("detail-foot").hidden = panelMode !== "edit";
+    el("detail-foot").hidden = panelMode !== "edit" || !!accountFlow;
     el("add-form").hidden = panelMode !== "add";
     el("editor-host").innerHTML = "";
     if (empty) { el("btn-save").removeAttribute("data-save"); return; }
@@ -433,18 +530,18 @@ if (session) {
       <div><h2 tabindex="-1">${esc(s.full_name)}</h2><div class="detail-meta">${esc(s.jibble_code || "ไม่มีรหัส Jibble")}${s.email ? " · " + esc(s.email) : ""}</div></div>
       <button type="button" class="plain detail-close" data-close-sheet>ปิด</button>`;
     el("editor-host").innerHTML = `<div data-editor="${esc(s.id)}">
-      <fieldset>
+      <fieldset${accountFlow ? " inert" : ""}>
         <div class="field"><label for="staff-prefix">คำนำหน้า</label>
           <input id="staff-prefix" type="text" data-f="prefix" list="staff-prefix-options" value="${esc(s.prefix ?? "")}" aria-describedby="staff-prefix-help staff-prefix-error">
           <div id="staff-prefix-help" class="field-note">ใช้ในเอกสารพิมพ์ เช่น ปพ.6 หนังสือเตือน · ว่างได้</div>
           <div id="staff-prefix-error" class="field-note prefix-error" role="alert" hidden>กรอกคำนำหน้าได้ไม่เกิน 40 ตัวอักษร</div>
         </div>
       </fieldset>
-      <fieldset><legend class="section">ตำแหน่ง · เลือกได้หลายอัน</legend>
+      <fieldset${accountFlow ? " inert" : ""}><legend class="section">ตำแหน่ง · เลือกได้หลายอัน</legend>
         <div class="position-options">${positionOptionsHtml(selectedCodes)}</div>
         <div class="field-note">ไม่มีตำแหน่งที่ต้องการ? เพิ่มได้ที่หน้า <a href="hr-settings.html">ตั้งค่างานบุคคล</a></div>
       </fieldset>
-      <fieldset><legend class="section">การลงเวลา</legend>
+      <fieldset${accountFlow ? " inert" : ""}><legend class="section">การลงเวลา</legend>
         <div class="mode-options">
           <label class="mode-option"><input type="radio" name="mode-${esc(s.id)}" value="normal"${s.exempt ? "" : " checked"}><span>ลงเวลาตามปกติ</span></label>
           <label class="mode-option"><input type="radio" name="mode-${esc(s.id)}" value="exempt" data-f="exempt"${s.exempt ? " checked" : ""}><span>อนุโลม ไม่ต้องลงเวลา · ถือว่ามาทุกวันทำงาน</span></label>
@@ -459,13 +556,15 @@ if (session) {
             </div></div></details>
       </fieldset>
       <fieldset><legend class="section">บัญชีล็อกอิน</legend>
-        <div class="status-line"><span class="chip ${s.user_id ? "linked" : "unlinked"}">${s.user_id ? "ผูกแล้ว" : "ยังไม่ผูก"}</span>
-          <span class="field-note">${s.user_id ? "เจ้าตัวเปิดดูข้อมูลการทำงานของตัวเองได้" : "เจ้าตัวยังดูข้อมูลของตัวเองไม่ได้"}</span></div>
-        <div class="field"><label for="staff-account">บัญชีล็อกอินของคนนี้</label>
-          <select id="staff-account" data-f="user_id"><option value="">— ไม่ผูกบัญชี —</option>
-            ${profiles.map(p => `<option value="${esc(p.id)}"${p.id === s.user_id ? " selected" : ""}>${esc(p.email || p.name || p.id)}</option>`).join("")}</select></div>
+        ${accountHtml(s)}
+        <details${accountFlow ? " hidden" : ""}><summary id="account-picker">${s.user_id ? "เปลี่ยนบัญชีที่ผูก" : "มีบัญชีอยู่แล้ว เลือกมาผูก"}</summary>
+          <div class="field"><label for="staff-account">บัญชีล็อกอินของคนนี้</label>
+            <select id="staff-account" data-f="user_id"><option value="">— ไม่ผูกบัญชี —</option>
+              ${s.user_id && !profiles.some(p => p.id === s.user_id) ? `<option value="${esc(s.user_id)}" selected>บัญชีที่ผูกอยู่</option>` : ""}
+              ${profiles.filter(p => p.role !== "guardian" || p.id === s.user_id).map(p => `<option value="${esc(p.id)}"${p.id === s.user_id ? " selected" : ""}>${esc(p.email || p.name || p.id)}</option>`).join("")}</select></div>
+        </details>
       </fieldset>
-      <fieldset><legend class="section">สถานะ</legend>
+      <fieldset${accountFlow ? " inert" : ""}><legend class="section">สถานะ</legend>
         ${s.jibble_person_id ? `<div class="status-box">${s.is_active ? "ยังทำงานอยู่" : "ออกแล้ว"} · สถานะมาจาก Jibble — ถ้าคนนี้ออก ให้กด Removed ที่ Jibble แล้วกดดึงรายชื่อ</div>` :
           `<div class="inline"><input id="staff-active" type="checkbox" data-f="is_active"${s.is_active ? " checked" : ""}>
             <label for="staff-active">ยังทำงานอยู่</label></div>`}
@@ -512,13 +611,29 @@ if (session) {
           <span class="chips">${chips.join("")}</span></button>`;
       }).join("");
     }
+    if (accountFlow && !forceDetail) return;
     if (forceDetail || !isDirty()) renderDetail();
     else updateDirtyUi();
   }
 
   async function confirmDiscard() {
+    if (accountFlow?.busy) return false;
     if (!hasPendingChanges()) return true;
     const name = panelMode === "edit" ? staffList.find(s => s.id === selectedId)?.full_name : "คนใหม่";
+    if (accountFlow) {
+      accountFlow.busy = true;
+      try {
+        return await window.crsAskConfirm({
+          title: "ปิดส่วนบัญชีล็อกอิน",
+          message: accountFlow.result
+            ? "ปิดแล้วจะดูรหัสผ่านนี้อีกไม่ได้"
+            : `ข้อมูลบัญชีที่กรอกไว้สำหรับ ${name} จะหายไป`,
+          okLabel: "ปิด", danger: true, enterConfirms: false,
+        });
+      } finally {
+        accountFlow.busy = false;
+      }
+    }
     return window.crsAskConfirm({ title:"ยังไม่ได้บันทึก", message:`การแก้ไขของ ${name} จะหายไป`,
       okLabel:"ทิ้งการแก้ไข", danger:true });
   }
@@ -564,6 +679,10 @@ if (session) {
 
   async function closeSheet() {
     if (!await confirmDiscard()) return;
+    if (accountFlow) {
+      finishAccount();
+      if (!mobileSheet.matches) return;
+    }
     if (panelMode === "edit" && isDirty()) render(true);
     if (panelMode === "add") resetNewForm();
     hideSheet();
@@ -583,6 +702,7 @@ if (session) {
     if (!button) return;
     if (panelMode === "edit" && selectedId === button.dataset.selectStaff) { showSheet(button); return; }
     if (!await confirmDiscard()) return;
+    if (accountFlow) clearAccount();
     if (panelMode === "add") resetNewForm();
     selectedId = button.dataset.selectStaff;
     panelMode = "edit";
@@ -592,6 +712,7 @@ if (session) {
   el("btn-new").addEventListener("click", async event => {
     const trigger = event.currentTarget;
     if (!await confirmDiscard()) return;
+    if (accountFlow) clearAccount();
     if (panelMode === "add") resetNewForm();
     selectedId = null; panelMode = "add"; render(true); showSheet(trigger);
   });
@@ -601,11 +722,13 @@ if (session) {
   el("detail-shade").addEventListener("click", closeSheet);
   document.addEventListener("keydown", event => {
     if (document.getElementById("crs-confirm-overlay")?.classList.contains("show")) return;
-    if (!mobileSheet.matches || !el("detail").classList.contains("open")) return;
-    if (event.key === "Escape") { event.preventDefault(); closeSheet(); return; }
+    const sheetOpen = mobileSheet.matches && el("detail").classList.contains("open");
+    if (event.key === "Escape" && (sheetOpen || accountFlow)) { event.preventDefault(); closeSheet(); return; }
+    if (!sheetOpen) return;
     if (event.key !== "Tab") return;
-    const focusables = [...el("detail").querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), summary')]
-      .filter(node => !node.closest("[hidden]"));
+    const focusables = [...el("detail").querySelectorAll('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary')]
+      .filter(node => !node.closest("[hidden], [inert]") &&
+        (!node.closest("details:not([open])") || node.matches("summary")));
     if (!focusables.length) return;
     const first = focusables[0], last = focusables[focusables.length - 1];
     if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -697,8 +820,251 @@ if (session) {
     render();
   }
 
+  async function openAccount(action) {
+    const staff = staffList.find(s => s.id === selectedId);
+    if (!staff || accountFlow || savingStaff || action !== accountAction(staff)) return;
+    if (!await confirmDiscard() || selectedId !== staff.id || accountFlow || savingStaff) return;
+    accountFlow = { staffId: staff.id, action, busy: false, duplicate: null, result: null };
+    render(true);
+    const email = el("account-email");
+    accountFlow.initialEmail = email?.value;
+    (email || el("account-password")).focus();
+  }
+
+  function clearAccount() {
+    const input = el("account-password");
+    if (input) input.value = "";
+    const displayed = el("account-result-password");
+    if (displayed) displayed.textContent = "";
+    const copy = el("account-copy-text");
+    if (copy) copy.value = "";
+    accountFlow.result = null;
+    accountFlow = null;
+  }
+
+  function finishAccount() {
+    clearAccount();
+    render(true);
+    (el("account-open") || el("account-picker"))?.focus();
+  }
+
+  function accountFieldError(field, message) {
+    setFieldError(el("account-" + field), el("account-" + field + "-error"), message);
+  }
+
+  function clearAccountEmailError() {
+    accountFlow.duplicate = null;
+    accountFieldError("email", "");
+    el("account-link-existing").hidden = true;
+    el("account-email-permissions").hidden = true;
+  }
+
+  function showDuplicate(account) {
+    clearAccountEmailError();
+    let message = "อีเมลนี้มีบัญชีอยู่แล้ว กรุณาใช้อีเมลอื่น";
+    if (account?.role === "guardian") {
+      message = "อีเมลนี้เป็นบัญชีผู้ปกครอง ใช้อีเมลอื่น";
+    } else if (account?.role === "pending") {
+      message = "บัญชีนี้ยังรออนุมัติ";
+      el("account-email-permissions").hidden = false;
+    } else if (account?.linkedStaffName != null) {
+      message = `อีเมลนี้ผูกกับ ${account.linkedStaffName} แล้ว กรุณาใช้อีเมลอื่น`;
+    } else if (account?.userId && ["teacher", "admin"].includes(account.role)) {
+      message = "อีเมลนี้มีบัญชีอยู่แล้ว ใช้อีเมลอื่นหรือผูกบัญชีเดิม";
+      accountFlow.duplicate = account;
+      el("account-link-existing").hidden = false;
+    }
+    accountFieldError("email", message);
+  }
+
+  function accountProgress(message) {
+    accountFlow.busy = !!message;
+    el("account-fields").disabled = !!message;
+    const close = el("detail-head").querySelector("[data-close-sheet]");
+    if (close) close.disabled = !!message;
+    el("account-progress").textContent = message;
+    el("account-submit").textContent = message || (accountFlow.action === "create" ? "สร้างบัญชี" : "ตั้งรหัสผ่าน");
+  }
+
+  async function confirmAccountAction(options) {
+    accountFlow.busy = true;
+    try {
+      return await window.crsAskConfirm({ ...options, enterConfirms: false });
+    } finally {
+      accountFlow.busy = false;
+    }
+  }
+
+  async function linkExistingAccount() {
+    const flow = accountFlow;
+    const account = flow?.duplicate;
+    if (!account || flow.busy) return;
+    const staff = staffList.find(s => s.id === flow.staffId);
+    if (!staff || !await confirmAccountAction({
+      title: "ผูกบัญชีเดิมกับคนนี้",
+      message: `ผูกบัญชี ${el("account-email").value.trim()} กับ ${staff.full_name}`,
+      okLabel: "ผูกบัญชี", danger: false,
+    })) return;
+    accountProgress("กำลังผูกบัญชี…");
+    try {
+      const { data, error } = await sb.from("staff").update({
+        user_id: account.userId, updated_at: new Date().toISOString(),
+      }).eq("id", flow.staffId).is("user_id", null).select("id");
+      if (error || data?.length !== 1) throw new Error();
+      staff.user_id = account.userId;
+      await loadAll();
+    } catch {
+      accountProgress("");
+      accountFieldError("email", "ผูกบัญชีไม่สำเร็จ กรุณาตรวจบัญชีที่ผูกอยู่แล้วลองใหม่");
+      return;
+    }
+    finishAccount();
+    toast("ผูกบัญชีแล้ว");
+  }
+
+  async function submitAccount(event) {
+    event.preventDefault();
+    const flow = accountFlow;
+    if (!flow || flow.busy || selectedId !== flow.staffId) return;
+    const staff = staffList.find(s => s.id === flow.staffId);
+    if (!staff) return;
+    const creating = flow.action === "create";
+    el("account-request-error").textContent = "";
+    el("account-request-permissions").hidden = true;
+    const emailInput = el("account-email");
+    const email = emailInput?.value.trim().toLowerCase();
+    if (creating) {
+      clearAccountEmailError();
+      if (!email || !emailInput.validity.valid || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(email)) {
+        return accountFieldError("email", "กรุณากรอกอีเมลให้ถูกต้อง");
+      }
+    }
+    const password = el("account-password").value;
+    const invalid = passwordError(password);
+    accountFieldError("password", invalid);
+    if (invalid) return;
+    if (!creating && !await confirmAccountAction({
+      title: "ตั้งรหัสผ่านใหม่",
+      message: `${staff.full_name}: รหัสเดิมจะใช้ไม่ได้ และทุกเครื่องที่ล็อกอินอยู่ต้องเข้าใหม่`,
+      okLabel: "ตั้งรหัสผ่าน", danger: true,
+    })) return;
+
+    accountProgress(creating ? "กำลังสร้าง…" : "กำลังตั้งรหัส…");
+    const result = await invokeStaffAccount(sb, { action: flow.action, staffId: flow.staffId, password, ...(creating ? { email } : {}) });
+    if (result.ok) {
+      if (creating) {
+        const current = staffList.find(s => s.id === flow.staffId);
+        if (current) current.user_id = result.userId;
+        if (!profiles.some(p => p.id === result.userId)) profiles.push({ id: result.userId, role: "teacher", email });
+      }
+      el("account-password").value = "";
+      flow.result = { email: result.email || email || profiles.find(p => p.id === staff.user_id)?.email || "", password, loginDisabled: result.loginDisabled };
+      flow.busy = false;
+      render(true);
+      el("account-result-email").textContent = flow.result.email;
+      el("account-result-password").textContent = flow.result.password;
+      el("account-result-title").focus();
+      if (creating) void loadAll();
+      return;
+    }
+
+    let uncertain = false;
+    if (creating && result.responseMissing) {
+      try {
+        const { data, error } = await sb.from("staff").select("user_id").eq("id", flow.staffId).maybeSingle();
+        uncertain = !!error || !data || !!data.user_id;
+        if (data?.user_id) await loadAll();
+      } catch {
+        uncertain = true;
+      }
+    }
+    accountProgress("");
+    el("account-submit").focus();
+    if (result.code === "email_exists") return showDuplicate(result.account);
+    if (result.code === "password_too_long") return accountFieldError("password", PASSWORD_TOO_LONG);
+    if (result.code === "weak_password" || result.code === "invalid_password") {
+      return accountFieldError("password", "รหัสผ่านไม่ผ่านข้อกำหนด กรุณาใช้รหัสอื่น");
+    }
+    if (result.code === "invalid_email") return accountFieldError("email", "กรุณากรอกอีเมลให้ถูกต้อง");
+
+    const messages = {
+      create_partial: "สร้างบัญชีได้แต่ผูกไม่สำเร็จ ตรวจที่จัดการสิทธิ์ แล้วเลือกผูกบัญชีเดิม",
+      create_rolled_back: "สร้างบัญชีไม่สำเร็จและย้อนรายการแล้ว กรุณาลองใหม่",
+      already_linked: "บุคลากรคนนี้ผูกบัญชีแล้ว กรุณาปิดฟอร์มแล้วตรวจบัญชี",
+      staff_inactive: "บุคลากรคนนี้ออกแล้ว จึงสร้างบัญชีให้ไม่ได้",
+      not_linked: "บุคลากรคนนี้ยังไม่ได้ผูกบัญชี",
+      self: "เปลี่ยนรหัสตัวเองได้ที่หน้าข้อมูลส่วนตัว",
+      role_not_allowed: "ตั้งรหัสใหม่ได้เฉพาะบัญชีครู",
+    };
+    if (result.responseMissing) {
+      // การพบ user_id หลังเน็ตหลุดยืนยันไม่ได้ว่ารหัสที่กรอกเป็นของบัญชีที่ผูกอยู่
+      el("account-request-error").textContent = uncertain || !creating
+        ? "ยังยืนยันผลไม่ได้ กรุณาตรวจบัญชีก่อนทำรายการอีกครั้ง"
+        : "ยังไม่ทราบผล ลองใหม่อีกครั้ง";
+    } else {
+      el("account-request-error").textContent = Object.hasOwn(messages, result.code)
+        ? messages[result.code] : "ทำรายการไม่สำเร็จ กรุณาลองใหม่";
+    }
+    if (result.code === "create_partial") el("account-request-permissions").hidden = false;
+  }
+
+  async function copyAccountResult() {
+    const flow = accountFlow;
+    if (!flow?.result || flow.busy) return;
+    const { email, password } = flow.result;
+    const login = new URL("../login.html", location.href);
+    const text = `เข้าสู่ระบบ CRS MIS\nอีเมล: ${email}\nรหัสผ่าน: ${password}\n${login.href}\nเปลี่ยนรหัสผ่านได้ที่หน้าข้อมูลส่วนตัว`;
+    const button = el("account-copy");
+    button.disabled = true;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (accountFlow !== flow) return;
+      flow.result.copied = true;
+      el("account-copy-status").textContent = "คัดลอกข้อความแล้ว";
+      el("account-copy-text").hidden = true;
+      el("account-copy-text").value = "";
+    } catch {
+      if (accountFlow !== flow) return;
+      el("account-copy-status").textContent = "คัดลอกอัตโนมัติไม่ได้ กรุณาเลือกข้อความด้านล่างแล้วคัดลอกเอง";
+      const manual = el("account-copy-text");
+      manual.hidden = false;
+      manual.value = text;
+      manual.focus();
+      manual.select();
+    } finally {
+      button.disabled = false;
+      if (accountFlow === flow && el("account-copy-text").hidden) button.focus();
+    }
+  }
+
+  el("detail").addEventListener("submit", event => {
+    if (event.target.id === "account-form") void submitAccount(event);
+  });
+  el("detail").addEventListener("click", async event => {
+    const toggle = event.target.closest("[data-password-toggle]");
+    if (toggle) { togglePassword(toggle); return; }
+    const action = event.target.closest("[data-account-action]")?.dataset.accountAction;
+    if (!action || accountFlow?.busy) return;
+    if (action === "create" || action === "reset") await openAccount(action);
+    if (action === "generate") {
+      const input = el("account-password");
+      input.value = randomStaffPassword();
+      accountFieldError("password", "");
+      if (input.type === "password") togglePassword(input.nextElementSibling);
+      input.focus();
+    }
+    if (action === "link") await linkExistingAccount();
+    if (action === "copy") await copyAccountResult();
+    if ((action === "finish" || action === "dismiss") && await confirmDiscard()) finishAccount();
+  });
+  el("detail").addEventListener("input", event => {
+    if (!accountFlow) return;
+    if (event.target.id === "account-email") clearAccountEmailError();
+    if (event.target.id === "account-password") accountFieldError("password", "");
+  });
+
   // ---------- เหตุการณ์ ----------
-  el("q").addEventListener("input", render);
+  el("q").addEventListener("input", () => render());
   el("detail").addEventListener("focusout", event => {
     if (event.target.matches('input[list="staff-prefix-options"]')) validatePrefix(event.target);
   });
@@ -707,9 +1073,15 @@ if (session) {
     const warning = ev.target.closest(".field")?.querySelector("[data-permanent-warning]");
     if (warning) warning.style.display = ev.target.value ? "" : "none";
   });
-  el("detail").addEventListener("click", ev => {
+  el("detail").addEventListener("click", async ev => {
     const btn = ev.target.closest("[data-save]");
-    if (btn) saveStaff(btn.dataset.save, btn);
+    if (!btn || savingStaff || accountFlow) return;
+    savingStaff = true;
+    try {
+      await saveStaff(btn.dataset.save, btn);
+    } finally {
+      savingStaff = false;
+    }
   });
 
   el("btn-sync")?.addEventListener("click", async () => {
