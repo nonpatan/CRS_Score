@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="CRS Staff">
+<meta name="theme-color" content="#04241d">
+<title>สแกนบัตรนักเรียน</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56;
+    --teal-soft:#e1f5ee; --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d;
+    --danger-soft:#fceaea; --amber:#8a5a00; --amber-soft:#fff4df;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--ink); font:16px/1.6 "Sarabun",sans-serif; }
+  .wrap { max-width:560px; margin:auto; }
+  body:not(.academic-shell) header { padding:16px; border-radius:12px; color:var(--white); background:linear-gradient(120deg,var(--teal),#04241d); }
+  body:not(.academic-shell) header h1 { margin:0; font-size:22px; }
+  body:not(.academic-shell) header p { margin:0 0 2px; }
+  body:not(.academic-shell) .academic-content { margin-top:0; }
+  .card { margin:12px 0 0; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--white); }
+  .card h2 { margin:0; font-size:21px; line-height:1.4; overflow-wrap:anywhere; }
+  .card p { margin:8px 0 0; }
+  .hint { color:var(--muted); }
+  .result { text-align:center; }
+  .scan-number { color:var(--teal); font-size:32px; line-height:1.3; font-weight:700; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+  .scan-photo { width:128px; max-width:100%; aspect-ratio:4/5; object-fit:cover; border-radius:12px; margin:0 auto 12px; display:block; background:var(--bg); }
+  #photo-status { margin-bottom:12px; }
+  dl { margin:14px 0 0; }
+  .result-row { display:flex; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px solid var(--line); text-align:left; }
+  dt { color:var(--muted); }
+  dd { margin:0; font-weight:600; text-align:right; overflow-wrap:anywhere; }
+  .badge { display:inline-flex; align-items:center; gap:6px; border-radius:99px; padding:4px 12px; font-weight:600; margin-bottom:14px; }
+  .badge.ok { color:var(--teal); background:var(--teal-soft); }
+  .badge.warn { color:var(--amber); background:var(--amber-soft); }
+  .badge.bad { color:var(--danger); background:var(--danger-soft); }
+  .badge svg { width:18px; height:18px; flex:none; }
+  button, .primary, .ghost {
+    min-height:44px; padding:8px 14px; border:1px solid var(--line); border-radius:8px;
+    font:inherit; font-weight:600; cursor:pointer; text-decoration:none; align-items:center; justify-content:center;
+  }
+  .primary { display:flex; width:100%; margin-top:12px; color:var(--white); background:var(--teal); }
+  .ghost { display:inline-flex; color:var(--teal); background:var(--teal-soft); }
+  button:disabled { opacity:.5; cursor:default; }
+  :focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  #preview { margin-top:12px; }
+  video { display:block; width:100%; max-height:50vh; aspect-ratio:4/3; object-fit:contain; border-radius:12px; background:#04241d; }
+  #close-camera { margin-top:8px; }
+  #scan-status:empty { display:none; }
+  #scan-status.error { color:var(--danger); }
+  .sr-only {
+    position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+    overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+  }
+</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261222-1">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <p id="public-brand">โรงเรียนเจริญศึกษา</p>
+    <h1>สแกนบัตรนักเรียน</h1>
+    <nav class="nav" id="staff-nav" hidden>
+      <a href="../dashboard.html">ภาพรวม</a>
+      <a href="index.html">ภาพรวมบริหารทั่วไป</a>
+      <a href="student-cards.html">พิมพ์บัตรนักเรียน</a>
+      <a href="card.html" aria-current="page">สแกนบัตรนักเรียน</a>
+      <a href="#" id="btn-signout">ออกจากระบบ</a>
+    </nav>
+  </header>
+  <main class="academic-content">
+    <section id="public-card" class="card result" hidden>
+      <h2>บัตรนักเรียน</h2>
+      <p id="public-code-line">รหัส <strong class="scan-number" id="public-code"></strong></p>
+      <p>เก็บได้โปรดส่งคืนโรงเรียน<br>ดูที่อยู่และเบอร์โทรหลังบัตร</p>
+      <a id="login" class="primary" hidden>เข้าสู่ระบบสำหรับบุคลากร</a>
+    </section>
+    <section id="scanner-panel" class="card" hidden>
+      <button type="button" id="open-camera" class="primary">เปิดกล้อง</button>
+      <div id="preview" hidden>
+        <video id="camera" playsinline muted aria-label="ภาพจากกล้องสำหรับสแกน QR"></video>
+        <button type="button" id="close-camera" class="ghost">ปิดกล้อง</button>
+      </div>
+    </section>
+    <section id="result" class="card result" hidden>
+      <div id="result-badge" class="badge" hidden>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path id="badge-icon"></path>
+        </svg>
+        <span id="badge-label"></span>
+      </div>
+      <div id="result-photo" hidden>
+        <div id="photo-frame"></div>
+        <p id="photo-status" class="hint"></p>
+      </div>
+      <h2 id="result-name"></h2>
+      <div id="result-number" class="scan-number" hidden></div>
+      <dl id="result-details" hidden>
+        <div class="result-row"><dt>ชั้น</dt><dd id="result-room"></dd></div>
+        <div class="result-row"><dt>สถานะ</dt><dd id="result-status"></dd></div>
+      </dl>
+      <p class="hint" id="result-help" hidden></p>
+      <a href="card.html" id="scan-another" class="primary" hidden>สแกนใบอื่น</a>
+    </section>
+    <p id="scan-announcement" class="sr-only" role="status" aria-atomic="true"></p>
+    <div id="feedback-card" class="card">
+      <p id="scan-status" role="status">กำลังตรวจข้อมูลบัตร…</p>
+      <button type="button" id="retry-lookup" class="ghost" hidden>ลองอีกครั้ง</button>
+    </div>
+  </main>
+</div>
+<script type="module">
+import { sb, requireAuth, signOut } from "../supabase-client.js?v=20261227-3";
+import {
+  CARD_CODE_PATTERN, STUDENT_PHOTO_BUCKET, publicStudentNo, createQrReader, createCardScanner
+} from "./student-card-core.js?v=20261227-5";
+
+const el = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const fromQr = params.has("c");
+const rawCode = params.get("c");
+const cardCode = CARD_CODE_PATTERN.test(rawCode) ? rawCode : "";
+const openButton = el("open-camera");
+const video = el("camera");
+let lookupBusy = false;
+let staffMenuEnabled = false;
+let photoRequest;
+let jsQRScript;
+
+function feedback(message = "", error = false, retry = false) {
+  const status = el("scan-status");
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle("error", error);
+  el("feedback-card").hidden = !message;
+  el("retry-lookup").hidden = !retry;
+}
+
+function showPublic(allowLogin) {
+  const studentNo = publicStudentNo(params);
+  el("public-code").textContent = studentNo;
+  el("public-code-line").hidden = !studentNo;
+  el("public-card").hidden = false;
+  if (allowLogin) {
+    const next = new URL("card.html", location.href);
+    next.searchParams.set("s", studentNo);
+    next.searchParams.set("c", rawCode);
+    const login = new URL("../login.html", location.href);
+    login.searchParams.set("next", next.pathname + next.search);
+    el("login").href = login.href;
+    el("login").hidden = false;
+  }
+  feedback();
+}
+
+function enableStaffMenu() {
+  if (staffMenuEnabled) return;
+  staffMenuEnabled = true;
+  el("public-brand").hidden = true;
+  el("staff-nav").hidden = false;
+  // โหลดเมนูกลางหลังยืนยันสิทธิ์บุคลากรเท่านั้น · หน้า QR สาธารณะไม่มีเมนูหรือด่าน redirect
+  const script = document.createElement("script");
+  script.src = "../app-shell.js?v=20261227-5";
+  document.head.append(script);
+  document.addEventListener("click", event => {
+    if (!event.target.closest("#btn-signout")) return;
+    event.preventDefault();
+    void signOut();
+  });
+}
+
+function resetResult() {
+  photoRequest = null;
+  el("scan-announcement").textContent = "";
+  el("result").hidden = true;
+  el("result-badge").hidden = true;
+  el("result-photo").hidden = true;
+  el("photo-frame").replaceChildren();
+  el("photo-status").textContent = "";
+  el("result-name").textContent = "";
+  el("result-number").textContent = "";
+  el("result-number").hidden = true;
+  el("result-details").hidden = true;
+  el("result-room").textContent = "";
+  el("result-status").textContent = "";
+  el("result-help").hidden = true;
+}
+
+function setBadge(tone, label, path) {
+  el("result-badge").className = "badge " + tone;
+  el("result-badge").hidden = false;
+  el("badge-label").textContent = label;
+  el("badge-icon").setAttribute("d", path);
+}
+
+async function showPhoto(path) {
+  const request = {};
+  photoRequest = request;
+  el("result-photo").hidden = false;
+  const status = el("photo-status");
+  if (!path) {
+    status.textContent = "ยังไม่มีรูปในระบบ";
+    return;
+  }
+  status.textContent = "กำลังโหลดรูปนักเรียน…";
+  try {
+    const { data, error } = await sb.storage.from(STUDENT_PHOTO_BUCKET).createSignedUrl(path, 3600);
+    if (error || !data?.signedUrl) throw error ?? new Error("ไม่พบลิงก์รูป");
+    if (photoRequest !== request) return;
+    const image = new Image();
+    image.className = "scan-photo";
+    image.alt = "รูปนักเรียน";
+    image.width = 128;
+    image.height = 160;
+    image.src = data.signedUrl;
+    await image.decode();
+    if (photoRequest !== request) return;
+    el("photo-frame").replaceChildren(image);
+    status.textContent = "";
+  } catch {
+    if (photoRequest === request) status.textContent = "โหลดรูปนักเรียนไม่สำเร็จ ลองสแกนอีกครั้ง";
+  }
+}
+
+function showResult(row) {
+  el("result").hidden = false;
+  el("scan-another").hidden = !fromQr;
+  let announcement;
+  if (row.state === "ใช้ได้") {
+    const studying = row.status === "กำลังศึกษา";
+    const label = studying ? "บัตรใช้ได้" : "บัตรใช้ได้ · " + (row.status || "ไม่พบสถานะ");
+    setBadge(studying ? "ok" : "warn", label, studying ? "m4 8 3 3 5-6" : "M8 3v6m0 3h.01");
+    el("result-name").textContent = row.name || "";
+    el("result-number").textContent = row.student_no || "";
+    el("result-number").hidden = false;
+    el("result-room").textContent = [row.grade_level, row.classroom].filter(Boolean).join("/") || "—";
+    el("result-status").textContent = row.status || "—";
+    el("result-details").hidden = false;
+    announcement = [label, row.name, row.student_no && "รหัส " + row.student_no].filter(Boolean).join(" · ");
+    void showPhoto(row.photo_path);
+  } else if (row.state === "ยกเลิก") {
+    announcement = "บัตรนี้ยกเลิกแล้ว";
+    setBadge("bad", announcement, "m5 5 6 6m0-6-6 6");
+    el("result-name").textContent = "มีการออกบัตรใบใหม่แทนใบนี้";
+    el("result-help").textContent = "เก็บบัตรใบนี้ไว้ แล้วส่งคืนฝ่ายบริหารทั่วไป";
+    el("result-help").hidden = false;
+  } else {
+    announcement = "ไม่พบบัตรนี้ในระบบ";
+    el("result-name").textContent = announcement;
+    el("result-help").textContent = "ลองสแกน QR จากบัตรอีกครั้ง";
+    el("result-help").hidden = false;
+  }
+  // ประกาศแบบเต็มโดยคงโฟกัสไว้ที่ปุ่มเดิม
+  feedback();
+  el("scan-announcement").textContent = announcement;
+}
+
+async function lookup(code) {
+  if (lookupBusy) return;
+  lookupBusy = true;
+  openButton.disabled = true;
+  resetResult();
+  feedback("กำลังตรวจข้อมูลบัตร…");
+  try {
+    const { data, error } = await sb.rpc("student_card_lookup", { p_code: code });
+    if (error?.code === "42501") {
+      if (fromQr) showPublic(false);
+      else feedback("หน้านี้สำหรับบัญชีบุคลากร", true);
+      return;
+    }
+    if (error) throw error;
+    const row = data?.[0];
+    if (!row || !["ใช้ได้", "ยกเลิก", "ไม่พบ"].includes(row.state)) throw new Error("ไม่พบผลตรวจบัตร");
+    enableStaffMenu();
+    showResult(row);
+  } catch {
+    feedback("ตรวจข้อมูลบัตรไม่สำเร็จ กรุณาลองอีกครั้ง", true, fromQr);
+  } finally {
+    lookupBusy = false;
+    openButton.disabled = false;
+    openButton.textContent = "สแกนใบอื่น";
+  }
+}
+
+function loadJsQR() {
+  if (typeof window.jsQR === "function") return Promise.resolve(window.jsQR);
+  jsQRScript ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "../shared/jsqr.js?v=1.4.0";
+    script.addEventListener("load", () => {
+      if (typeof window.jsQR === "function") resolve(window.jsQR);
+      else reject(new Error("โหลดตัวอ่าน QR ไม่สำเร็จ"));
+    }, { once: true });
+    script.addEventListener("error", () => reject(new Error("โหลดตัวอ่าน QR ไม่สำเร็จ")), { once: true });
+    document.head.append(script);
+  }).catch(error => { jsQRScript = null; throw error; });
+  return jsQRScript;
+}
+
+function cameraError(error) {
+  const restoreFocus = document.activeElement === el("close-camera");
+  finishCamera();
+  const message = ({
+    NotAllowedError: "กล้องถูกปฏิเสธ เปิดสิทธิ์กล้องสำหรับเว็บไซต์นี้ในการตั้งค่าเบราว์เซอร์ แล้วลองอีกครั้ง",
+    SecurityError: "เปิดกล้องไม่ได้ เปิดสิทธิ์กล้องสำหรับเว็บไซต์นี้ แล้วลองอีกครั้ง",
+    NotFoundError: "ไม่พบกล้องในอุปกรณ์ ลองเชื่อมต่อกล้องแล้วเปิดใหม่",
+    NotReadableError: "เปิดกล้องไม่ได้ ปิดแอปอื่นที่ใช้กล้องอยู่ แล้วลองอีกครั้ง"
+  })[error.name] || "เปิดหรืออ่านภาพจากกล้องไม่สำเร็จ ตรวจสิทธิ์กล้องในเบราว์เซอร์ แล้วลองอีกครั้ง";
+  openButton.textContent = "ลองเปิดกล้องอีกครั้ง";
+  feedback(message + " หรือใช้แอปกล้องของมือถือสแกน QR บนบัตร", true);
+  if (restoreFocus) openButton.focus();
+}
+
+const scanner = createCardScanner(video, {
+  createReader: () => createQrReader(loadJsQR),
+  getStream: options => navigator.mediaDevices.getUserMedia(options),
+  isHidden: () => document.hidden,
+  onPreview: () => feedback("เล็งกล้องไปที่ QR บนบัตรนักเรียน"),
+  onCode: code => {
+    const restoreFocus = document.activeElement === el("close-camera");
+    finishCamera();
+    void lookup(code).finally(() => {
+      if (restoreFocus && [document.body, el("close-camera")].includes(document.activeElement)) openButton.focus();
+    });
+  },
+  onInvalid: () => feedback("ไม่ใช่บัตรนักเรียนของโรงเรียน ลองเล็งไปที่ QR บนบัตรใบอื่น"),
+  onError: cameraError
+});
+window.crsHasUnsavedChanges = () => scanner.active || lookupBusy;
+
+function finishCamera() {
+  el("preview").hidden = true;
+  openButton.hidden = false;
+}
+
+function stopCamera(restoreFocus = false) {
+  if (!scanner.active) return;
+  scanner.stop();
+  finishCamera();
+  openButton.textContent = "เปิดกล้อง";
+  feedback();
+  if (restoreFocus) openButton.focus();
+}
+
+function startCamera() {
+  if (scanner.active || lookupBusy || document.hidden) return;
+  resetResult();
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    openButton.textContent = "ลองเปิดกล้องอีกครั้ง";
+    feedback("เปิดกล้องไม่ได้ ให้เปิดหน้านี้ผ่าน HTTPS และตรวจสิทธิ์กล้องในเบราว์เซอร์ หรือใช้แอปกล้องของมือถือสแกน QR บนบัตร", true);
+    return;
+  }
+  openButton.hidden = true;
+  el("preview").hidden = false;
+  el("close-camera").focus();
+  feedback("กำลังเปิดกล้อง…");
+  void scanner.start();
+}
+
+el("retry-lookup").addEventListener("click", () => location.reload());
+if (fromQr) {
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) {
+    sb.auth.onAuthStateChange(event => {
+      if (event === "SIGNED_OUT" && !window.crsLeavingConfirmed) setTimeout(() => location.reload(), 0);
+    });
+    await lookup(cardCode);
+  } else {
+    showPublic(true);
+  }
+} else if (await requireAuth()) {
+  try {
+    const { data, error } = await sb.rpc("is_staff");
+    if (error) throw error;
+    if (data === true) {
+      enableStaffMenu();
+      el("scanner-panel").hidden = false;
+      feedback();
+      openButton.addEventListener("click", startCamera);
+      el("close-camera").addEventListener("click", () => stopCamera(true));
+      document.addEventListener("visibilitychange", () => { if (document.hidden) stopCamera(); });
+      window.addEventListener("pagehide", () => stopCamera());
+    } else {
+      feedback("หน้านี้สำหรับบัญชีบุคลากร", true);
+    }
+  } catch {
+    feedback("ตรวจสิทธิ์บุคลากรไม่สำเร็จ กรุณาลองอีกครั้ง", true, true);
+  }
+}
+</script>
+</body>
+</html>

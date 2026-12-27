@@ -866,6 +866,13 @@ function syncFinanceKpiTones() {
           ]
         },
         {
+          label: "บัตรนักเรียน",
+          items: [
+            ["student-cards.html", "พิมพ์บัตรนักเรียน"],
+            ["card.html", "สแกนบัตรนักเรียน"]
+          ]
+        },
+        {
           label: "กำหนดค่า",
           items: [
             ["homeroom.html", "ครูประจำชั้น"],
@@ -891,6 +898,8 @@ function syncFinanceKpiTones() {
         "supply-stock.html": { title:"คลังวัสดุ", card:"#stock-workspace", steps:["ดูยอดคงเหลือ","รับเข้า จ่ายออก หรือตรวจนับ","ดูประวัติ"] },
         "assets.html": { title:"ทะเบียนครุภัณฑ์", card:"#asset-workspace", steps:["ค้นและเปิดทะเบียน","ลงทะเบียน","ติดตามซ่อมและตรวจสอบ"] },
         "asset.html": { title:"ครุภัณฑ์", card:"#asset-card", steps:["ดูข้อมูลครุภัณฑ์","แจ้งชำรุด"] },
+        "student-cards.html": { title:"พิมพ์บัตรนักเรียน", card:"#print-controls", steps:["เลือกห้องและนักเรียน","พิมพ์บัตร"] },
+        "card.html": { title:"สแกนบัตรนักเรียน", card:"#scanner-panel", steps:["เปิดกล้อง","ตรวจข้อมูลจากบัตร"] },
         "kg-growth.html": {
           title: "น้ำหนัก/ส่วนสูง (อนุบาล–ประถม)",
           description: "เลือกห้องและวันที่วัด ระบบแปลผลและบันทึกเมื่อออกจากช่อง",
@@ -1432,7 +1441,9 @@ function syncFinanceKpiTones() {
     const items = staffMenuGroups(moduleKey).flatMap(group => group.items).filter(item => !hrefs || hrefs.has(item.href));
     const user = knownUser ?? await getStaffUser();
     if (!user) return new Set();
-    const cacheKey = "crs.menu-visible:v2:" + user.id + ":" + moduleKey;
+    // เมนูบริหารทั่วไปมีรายการใหม่ ให้สร้างรายการตามสิทธิ์ใหม่ในแท็บที่เคยเปิด
+    const menuRevision = moduleKey === "general-affairs" ? "v3" : "v2";
+    const cacheKey = "crs.menu-visible:" + menuRevision + ":" + user.id + ":" + moduleKey;
     const persistent = legacyPage === undefined && !hrefs;
     const cached = legacyPage === undefined || moduleKey === "finance" ? readStaffMenuCache(cacheKey) : null;
     if (cached) {

@@ -1,0 +1,637 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="CRS Staff">
+<meta name="theme-color" content="#04241d">
+<title>พิมพ์บัตรนักเรียน</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink:#1f2a2e; --muted:#5f6b70; --line:#dfe4e3; --teal:#0f6e56;
+    --teal-soft:#e1f5ee; --bg:#f7f8f7; --white:#ffffff; --danger:#a32d2d;
+    --danger-soft:#fceaea; --amber:#8a5a00; --amber-soft:#fff4df;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--ink); font:16px/1.6 "Sarabun",sans-serif; }
+  .wrap { max-width:760px; margin:auto; }
+  .card { padding:16px; margin:0 0 16px; background:var(--white); border:1px solid var(--line); border-radius:12px; }
+  .card h2 { font-size:20px; margin:0 0 8px; }
+  fieldset { margin:0; padding:0; border:0; min-inline-size:0; }
+  .field { margin:0 0 14px; }
+  .field label { display:block; font-weight:600; }
+  select, input[type="tel"], textarea {
+    width:100%; min-height:44px; padding:8px 12px; border:1px solid var(--line);
+    border-radius:8px; font:inherit; color:var(--ink); background:var(--white);
+  }
+  select, summary { cursor:pointer; }
+  textarea { resize:vertical; }
+  input[readonly], textarea[readonly] { background:var(--bg); }
+  button {
+    min-height:44px; padding:8px 14px; border:1px solid var(--line); border-radius:8px;
+    font:inherit; font-weight:600; color:var(--ink); background:var(--white); cursor:pointer;
+  }
+  button.primary { width:100%; color:var(--white); background:var(--teal); }
+  button.ghost { color:var(--teal); background:var(--teal-soft); }
+  button.danger { color:var(--danger); background:var(--danger-soft); }
+  :focus-visible { outline:2px solid var(--teal); outline-offset:2px; }
+  button:disabled, select:disabled { opacity:.5; cursor:default; }
+  .hint, .empty { color:var(--muted); }
+  .hint { font-size:14px; }
+  .hint, .status { margin:8px 0 0; }
+  .status:empty { display:none; }
+  .status.error { color:var(--danger); }
+  .warning { padding:10px 12px; border-radius:8px; color:var(--amber); background:var(--amber-soft); }
+  .check { display:inline-flex; align-items:center; gap:8px; min-height:44px; cursor:pointer; }
+  .check input { inline-size:1.2em; block-size:1.2em; margin:0; flex:none; accent-color:var(--teal); }
+  .check:has(input:disabled) { cursor:default; }
+  #student-list { padding:0; margin:8px 0 0; list-style:none; }
+  .student-row {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px 12px;
+    padding:10px 0; border-top:1px solid var(--line);
+  }
+  .student-row .check { width:100%; overflow-wrap:anywhere; }
+  .student-row button { text-align:left; }
+  .student-no { display:block; color:var(--muted); font-weight:600; font-variant-numeric:tabular-nums; }
+  .badges { display:flex; grid-column:1/-1; flex-wrap:wrap; gap:6px; }
+  .badge { display:inline-flex; gap:5px; padding:2px 10px; border-radius:99px; font-size:14px; font-weight:600; }
+  .badge.ok { color:var(--teal); background:var(--teal-soft); }
+  .badge.wait { color:var(--amber); background:var(--amber-soft); }
+  .badge.blocked { color:var(--danger); background:var(--danger-soft); }
+  .badge svg { width:16px; align-self:center; flex:none; }
+  summary { display:list-item; padding:9px 0; min-height:44px; font-weight:700; }
+  .settings-fields { margin-top:8px; }
+  #replace-dialog { width:min(440px,calc(100% - 32px)); border:1px solid var(--line); border-radius:12px; padding:20px; color:var(--ink); }
+  #replace-dialog::backdrop { background:#04241d80; }
+  #replace-dialog h2 { margin:0 0 8px; font-size:20px; }
+  .dialog-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+
+  /* แบบ ก ฉบับพิมพ์ · จัดวางนอกจอให้วัดชื่อและถอดรหัสรูปก่อนเปิดกล่องพิมพ์ */
+  #print-area { position:fixed; left:-10000px; top:0; visibility:hidden; pointer-events:none; }
+  .print-sheet {
+    display:grid; width:210mm; height:296mm; grid-template-columns:repeat(2,85.6mm);
+    grid-template-rows:repeat(5,54mm); justify-content:center; align-content:center;
+  }
+  .print-card {
+    position:relative; width:85.6mm; height:54mm; overflow:hidden; outline:.1mm solid #9aa5a1;
+    background:var(--white); color:var(--ink); font:8pt/1.35 "Sarabun",sans-serif;
+  }
+  .print-card * { margin:0; }
+  .print-logo { display:block; border-radius:50%; background:var(--white); }
+  .print-heading { position:absolute; inset:0 0 auto; height:15mm; color:var(--white); background:linear-gradient(110deg,var(--teal),#04241d); }
+  .print-heading .print-logo { position:absolute; left:3mm; top:2mm; width:11mm; }
+  .print-school { position:absolute; left:16mm; right:3mm; top:2.4mm; font-size:11.5pt; line-height:1.3; }
+  .print-caption { position:absolute; left:16mm; top:8.2mm; }
+  .print-photo {
+    position:absolute; left:4mm; top:18.5mm; width:25mm; aspect-ratio:4/5;
+    border-radius:1.5mm; overflow:hidden;
+  }
+  .print-photo:empty { border:1px solid #9aa5a1; }
+  .print-photo img { display:block; width:100%; height:100%; object-fit:cover; }
+  .print-name { position:absolute; left:32mm; top:18mm; width:50mm; font-size:12pt; font-weight:700; }
+  .print-name span { display:block; }
+  .fit-line { display:inline-block; width:max-content; white-space:nowrap; }
+  .print-number { position:absolute; left:32mm; bottom:3.5mm; width:27mm; }
+  .print-number-label { color:var(--muted); }
+  .print-number b { color:var(--teal); font-size:24pt; line-height:1.2; font-variant-numeric:tabular-nums; }
+  .print-qr { position:absolute; right:2.5mm; bottom:2.5mm; width:22mm; aspect-ratio:1; }
+  .print-qr svg { display:block; width:100%; height:100%; shape-rendering:crispEdges; }
+  .print-back { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.6mm; padding:5mm; text-align:center; }
+  .print-back::before { content:""; position:absolute; inset:0 0 auto; height:3mm; background:var(--teal); }
+  .print-back .print-logo { width:15mm; flex:none; }
+  .print-back > b { font-size:10.5pt; }
+  .print-back .back-details, .print-back .back-phone { width:100%; }
+  .back-address { max-height:13mm; white-space:pre-line; overflow-wrap:anywhere; }
+  .print-back .back-phone { font-size:12pt; font-weight:700; }
+
+  @media (min-width:1600px) {
+    #student-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px; }
+  }
+  @media print {
+    @page { size:A4 portrait; margin:0; }
+    html body.academic-shell, html body {
+      margin:0 !important; padding:0 !important; min-height:0 !important; background:var(--white) !important;
+    }
+    html body > :not(#print-area), html body::before, html body::after { display:none !important; }
+    html body #print-area {
+      position:static !important; visibility:visible; width:210mm; margin:0 !important; padding:0 !important;
+      print-color-adjust:exact; -webkit-print-color-adjust:exact;
+    }
+    #print-area:not(.ready) { display:none; }
+    .print-sheet { break-inside:avoid; }
+    .print-sheet + .print-sheet { break-before:page; }
+  }
+</style>
+<link rel="stylesheet" href="../app-shell.css?v=20261222-1">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>พิมพ์บัตรนักเรียน</h1>
+    <nav class="nav">
+      <a href="../dashboard.html">ภาพรวม</a>
+      <a href="index.html">ภาพรวมบริหารทั่วไป</a>
+      <a href="student-cards.html" aria-current="page">พิมพ์บัตรนักเรียน</a>
+      <a href="card.html">สแกนบัตรนักเรียน</a>
+      <a href="#" id="btn-signout">ออกจากระบบ</a>
+    </nav>
+    <script src="../app-shell.js?v=20261227-5"></script>
+  </header>
+  <main class="academic-content">
+    <p id="local-warning" class="warning" hidden>QR ใช้ได้เฉพาะเครื่องนี้ ห้ามแจกบัตร</p>
+    <div id="access-panel" class="card">
+      <p id="access-message" class="status" role="status">กำลังตรวจสิทธิ์และโหลดห้องเรียน…</p>
+      <button id="reload-page" type="button" class="ghost" hidden>ลองอีกครั้ง</button>
+    </div>
+    <section id="print-controls" class="card no-print" hidden>
+      <fieldset id="print-options">
+        <div class="field">
+          <label for="room">ห้องเรียน</label>
+          <select id="room"><option value="">ทุกห้องที่ดูได้</option></select>
+        </div>
+        <label class="check"><input type="checkbox" id="print-backs" checked> พิมพ์หลังบัตรด้วย</label>
+        <p class="hint">เลือกกระดาษ A4 และขนาดจริง 100% หากพิมพ์หลังบัตร ให้เลือกพิมพ์สองหน้าแบบพลิกขอบยาว</p>
+        <p id="phone-warning" class="warning" hidden>กรอกและบันทึกเบอร์โทรในข้อความหลังบัตรก่อนพิมพ์สองหน้า ผู้ดูแลระบบหรือฝ่ายวิชาการแก้ไขได้</p>
+        <p id="print-summary" role="status" aria-atomic="true"></p>
+        <button id="print" class="primary no-print" type="button" disabled>พิมพ์บัตรนักเรียน</button>
+      </fieldset>
+      <p id="print-feedback" class="status" role="status" aria-atomic="true"></p>
+    </section>
+    <details id="back-settings" class="card" hidden>
+      <summary>ข้อความหลังบัตร</summary>
+      <form id="settings-form">
+        <fieldset id="settings-fields" class="settings-fields">
+          <p id="settings-readonly" class="hint" hidden>ผู้ดูแลระบบและฝ่ายวิชาการแก้ไขข้อความหลังบัตรได้</p>
+          <div class="field">
+            <label for="phone">เบอร์โทรโรงเรียน</label>
+            <input id="phone" type="tel" autocomplete="tel" aria-describedby="phone-hint" readonly>
+            <p id="phone-hint" class="hint">ต้องมีเบอร์โทรก่อนพิมพ์หลังบัตร</p>
+          </div>
+          <div class="field">
+            <label for="address">ที่อยู่โรงเรียน</label>
+            <textarea id="address" rows="2" readonly></textarea>
+          </div>
+          <button type="submit" id="save-settings" class="ghost" hidden>บันทึกข้อความหลังบัตร</button>
+        </fieldset>
+        <p id="settings-feedback" class="status" role="status"></p>
+      </form>
+    </details>
+    <section id="roster" class="card" hidden>
+      <h2 id="roster-title">รายชื่อนักเรียน</h2>
+      <fieldset id="roster-controls">
+        <label class="check"><input type="checkbox" id="select-all"> เลือกทุกคนในรายการที่พิมพ์บัตรได้</label>
+        <ul id="student-list"></ul>
+      </fieldset>
+      <p id="roster-status" class="status empty" role="status"></p>
+      <button id="retry-room" type="button" class="ghost" hidden>โหลดรายชื่ออีกครั้ง</button>
+    </section>
+  </main>
+</div>
+<dialog id="replace-dialog" aria-labelledby="replace-title">
+  <form method="dialog">
+    <h2 id="replace-title">ออกใบใหม่</h2>
+    <p id="replace-student"></p>
+    <div class="field">
+      <label for="reason">เหตุผลที่ออกใบใหม่</label>
+      <select id="reason" required autofocus>
+        <option value="">เลือกเหตุผล</option>
+        <option>หาย</option>
+        <option>ชำรุด</option>
+        <option>ข้อมูลบนบัตรเปลี่ยน</option>
+      </select>
+    </div>
+    <div class="dialog-actions">
+      <button type="submit" value="cancel" formnovalidate>ยกเลิก</button>
+      <button type="submit" value="continue" class="danger">ดำเนินการต่อ</button>
+    </div>
+  </form>
+</dialog>
+<div id="print-area" aria-hidden="true"></div>
+<script src="../shared/qrcode.js"></script>
+<script type="module">
+import {
+  sb, requireAuth, signOut, getProfile, checkDepartment, getAcademicYears,
+  academicYearOf, bangkokNow, toDateStr, loadMyHomeroomRooms, getStudentPlacements,
+  fetchAllRowsByIds, roomsFromPlacements, isTempStudentNo, isAutoAbsentStudent, getSetting, setSetting
+} from "../supabase-client.js?v=20261227-3";
+import { escapeHtml } from "./asset-core.js?v=20261225-1";
+import {
+  CARDS_PER_SHEET, STUDENT_PHOTO_BUCKET, cardIneligibleReason, studentCardUrl, printSheets,
+  issueStudentCards, signStudentPhotos, preparePrintPhotos
+} from "./student-card-core.js?v=20261227-5";
+
+const el = id => document.getElementById(id);
+const roomKey = ({ grade_level, classroom }) => grade_level + "\u0000" + classroom;
+const byStudentId = rows => new Map(rows.map(row => [row.student_id, row]));
+const printArea = el("print-area");
+const settingsKeys = { phone: "student_card_phone", address: "student_card_address" };
+const saved = { phone: "", address: "" };
+const selection = new Map();
+const dateLabel = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeZone: "Asia/Bangkok" });
+const badgeIcon = {
+  ok: '<path d="m4 8 3 3 5-6"/>',
+  wait: '<path d="M8 3v6m0 3h.01"/>',
+  blocked: '<path d="m5 5 6 6m0-6-6 6"/>'
+};
+const expectedErrors = new Set(["42501", "22023", "55000", "P0002"]);
+let placements = [];
+let students = [];
+let schoolName = "";
+let canEditSettings = false;
+let busy = false;
+let loadingRoom = false;
+let roomRequest = 0;
+
+el("local-warning").hidden = !["localhost", "127.0.0.1"].includes(location.hostname);
+window.crsHasUnsavedChanges = () => busy || settingsEdited();
+
+function settingsEdited() {
+  return canEditSettings && Object.keys(settingsKeys).some(key => el(key).value.trim() !== saved[key]);
+}
+
+function feedback(id, message, error = false) {
+  const target = el(id);
+  target.textContent = message;
+  target.classList.toggle("error", error);
+}
+
+function operationError(error, fallback) {
+  return expectedErrors.has(error.code) ? error.message : fallback;
+}
+
+function setBusy(value) {
+  busy = value;
+  el("print-options").disabled = value;
+  el("roster-controls").disabled = value;
+  el("settings-fields").disabled = value;
+  el("retry-room").disabled = value;
+  updateTotals();
+}
+
+function updateTotals() {
+  const eligible = students.filter(student => !student.blocked);
+  const selected = eligible.filter(student => student.selected);
+  const sheets = Math.ceil(selected.length / CARDS_PER_SHEET);
+  const noPhoto = selected.filter(student => !student.photoPath).length;
+  el("print-summary").textContent = `เลือก ${selected.length} คน · ${sheets} แผ่น · ไม่มีรูป ${noPhoto} คน`;
+  el("phone-warning").hidden = !el("print-backs").checked || Boolean(saved.phone);
+  el("print").disabled = busy || loadingRoom || !selected.length;
+  el("select-all").disabled = !eligible.length;
+  el("select-all").checked = Boolean(eligible.length) && selected.length === eligible.length;
+  el("select-all").indeterminate = selected.length > 0 && selected.length < eligible.length;
+}
+
+function badge(tone, text, cardStatus = false) {
+  return `<span class="badge ${tone}"${cardStatus ? " data-card-status" : ""}><svg viewBox="0 0 16 16"
+    fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">${badgeIcon[tone]}</svg>${escapeHtml(text)}</span>`;
+}
+
+function cardBadge(card) {
+  return card ? badge("ok", "ออกบัตรแล้ว " + dateLabel.format(new Date(card.issued_at)), true)
+    : badge("wait", "ยังไม่มีบัตร", true);
+}
+
+function renderRoster() {
+  el("student-list").innerHTML = students.map((student, index) => `
+    <li class="student-row" data-row="${index}">
+      <label class="check">
+        <input type="checkbox" data-select ${student.selected ? "checked" : ""}
+          ${student.blocked ? 'disabled aria-describedby="block-' + index + '"' : ""}>
+        <span><span class="student-no">${escapeHtml(student.student_no)}</span><strong>${escapeHtml(student.name)}</strong></span>
+      </label>
+      <button type="button" class="danger" data-replace ${student.card ? "" : "hidden"} ${student.blocked ? "disabled" : ""}
+        aria-label="ออกใบใหม่ให้ ${escapeHtml(student.name)}">ออกใบใหม่</button>
+      <div class="badges">
+        ${student.photoPath ? badge("ok", "มีรูป") : badge("wait", "ไม่มีรูป")}
+        ${cardBadge(student.card)}
+        ${student.blocked ? `<span id="block-${index}">${badge("blocked", "เลือกไม่ได้ · " + student.blocked)}</span>` : ""}
+      </div>
+    </li>`).join("");
+  updateTotals();
+}
+
+async function readActiveCards(ids) {
+  const { data, error } = await fetchAllRowsByIds(chunk => sb.from("student_cards")
+    .select("student_id,issued_at").in("student_id", chunk).is("cancelled_at", null), ids, "student_id");
+  if (error) throw error;
+  return byStudentId(data);
+}
+
+async function loadRoom() {
+  const request = ++roomRequest;
+  const key = el("room").value;
+  el("roster-title").textContent = key ? "รายชื่อนักเรียน · " + key.replace("\u0000", "/") : "รายชื่อนักเรียน";
+  loadingRoom = true;
+  students = [];
+  renderRoster();
+  feedback("print-feedback", "");
+  feedback("roster-status", "กำลังโหลดรายชื่อนักเรียน…");
+  el("retry-room").hidden = true;
+  try {
+    const group = placements.filter(row => !key || roomKey(row) === key);
+    const ids = [...new Set(group.map(row => row.student_id))];
+    const [roster, photos, cards] = await Promise.all([
+      fetchAllRowsByIds(chunk => sb.from("students")
+        .select("id,student_no,name,prefix,first_name,last_name,status,student_type").in("id", chunk), ids),
+      fetchAllRowsByIds(chunk => sb.from("student_profiles")
+        .select("student_id,photo_path,photo_updated_at").in("student_id", chunk), ids, "student_id"),
+      readActiveCards(ids)
+    ]);
+    if (request !== roomRequest) return;
+    if (roster.error || photos.error) throw roster.error || photos.error;
+    const profilePhotos = byStudentId(photos.data);
+    students = roster.data.map(row => {
+      const blocked = cardIneligibleReason(row, isTempStudentNo, isAutoAbsentStudent);
+      const card = cards.get(row.id);
+      const photoPath = profilePhotos.get(row.id)?.photo_path;
+      return { ...row, card, photoPath, blocked, selected: !blocked && (selection.get(row.id) ?? Boolean(photoPath && !card)) };
+    }).sort((a, b) => a.student_no.localeCompare(b.student_no, "th", { numeric: true }) || a.id.localeCompare(b.id));
+    feedback("roster-status", !students.length ? "ยังไม่มีนักเรียนในรายการนี้"
+      : students.every(student => !student.photoPath) ? "ยังไม่มีรูปในรายการนี้ เลือกนักเรียนเองได้เพื่อพิมพ์บัตรแบบเว้นกรอบรูป" : "");
+  } catch {
+    if (request !== roomRequest) return;
+    feedback("roster-status", "โหลดรายชื่อนักเรียนไม่สำเร็จ กรุณาลองอีกครั้ง", true);
+    el("retry-room").hidden = false;
+  } finally {
+    if (request === roomRequest) {
+      loadingRoom = false;
+      renderRoster();
+    }
+  }
+}
+
+async function initialize(session) {
+  const [years, profile, academic, general, homeroom] = await Promise.all([
+    getAcademicYears(), getProfile(session.user.id), checkDepartment("วิชาการ"),
+    checkDepartment("บริหารทั่วไป"), loadMyHomeroomRooms(session.user.id)
+  ]);
+  const year = academicYearOf(toDateStr(bangkokNow()), years);
+  if (!year) throw new Error("ไม่พบปีการศึกษาปัจจุบัน");
+  const staff = ["admin", "teacher"].includes(profile?.role);
+  canEditSettings = staff && (profile.role === "admin" || academic);
+  const all = canEditSettings || general;
+  const allowed = homeroom.get(String(year)) || new Set();
+  if (!staff || (!all && !allowed.size)) {
+    feedback("access-message", "หน้านี้สำหรับผู้ดูแลระบบ ฝ่ายวิชาการ ฝ่ายบริหารทั่วไป และครูประจำชั้น");
+    return;
+  }
+  const result = await getStudentPlacements(year);
+  if (result.error) throw result.error;
+  placements = result.data.filter(row => all || allowed.has(roomKey(row)));
+  if (!all) {
+    // ตรวจสิทธิ์ของห้องกับฟังก์ชันเดียวกับที่ทะเบียนนักเรียนใช้
+    const representatives = new Map(placements.map(row => [roomKey(row), row.student_id]));
+    const checked = await Promise.all([...representatives].map(async ([key, studentId]) => {
+      const { data, error } = await sb.rpc("can_view_student_profile", { p_student_id: studentId });
+      if (error) throw error;
+      return data === true ? key : null;
+    }));
+    const readable = new Set(checked.filter(Boolean));
+    placements = placements.filter(row => readable.has(roomKey(row)));
+  }
+  const [name, phone, address] = await Promise.all([
+    getSetting("receipt_school_name"), getSetting(settingsKeys.phone), getSetting(settingsKeys.address)
+  ]);
+  if (!name?.trim() || phone === null || address === null) throw new Error("โหลดค่าตั้งบัตรนักเรียนไม่สำเร็จ");
+  schoolName = name.trim();
+  saved.phone = phone.trim();
+  saved.address = address.trim();
+  for (const key of Object.keys(settingsKeys)) {
+    el(key).value = saved[key];
+    el(key).readOnly = !canEditSettings;
+  }
+  el("settings-readonly").hidden = canEditSettings;
+  el("save-settings").hidden = !canEditSettings;
+  for (const room of roomsFromPlacements(placements, year)) {
+    el("room").add(new Option(room.grade_level + "/" + room.classroom, roomKey(room)));
+  }
+  el("access-panel").hidden = true;
+  el("print-controls").hidden = false;
+  el("roster").hidden = false;
+  el("back-settings").hidden = false;
+  await loadRoom();
+}
+
+async function saveSettings(event) {
+  event.preventDefault();
+  if (!canEditSettings || busy) return;
+  setBusy(true);
+  feedback("settings-feedback", "กำลังบันทึกข้อความหลังบัตร…");
+  const changes = Object.keys(settingsKeys).filter(key => el(key).value.trim() !== saved[key]);
+  try {
+    const results = await Promise.allSettled(changes.map(async key => {
+      const value = el(key).value.trim();
+      if (!await setSetting(settingsKeys[key], value)) throw new Error(key);
+      saved[key] = value;
+    }));
+    const failed = results.some(result => result.status === "rejected");
+    feedback("settings-feedback", failed ? "บันทึกบางช่องไม่สำเร็จ กรุณาลองบันทึกอีกครั้ง" : "บันทึกข้อความหลังบัตรแล้ว", failed);
+    if (!failed) feedback("print-feedback", "");
+  } finally { setBusy(false); }
+}
+
+function setSelection(student, checked) {
+  student.selected = checked && !student.blocked;
+  if (!student.blocked) selection.set(student.id, student.selected);
+}
+
+async function refreshCardStatuses(ids) {
+  const cards = await readActiveCards(ids);
+  const changed = new Set(ids);
+  const rows = el("student-list").children;
+  students.forEach((student, index) => {
+    if (!changed.has(student.id)) return;
+    student.card = cards.get(student.id);
+    const row = rows[index];
+    row.querySelector("[data-card-status]").outerHTML = cardBadge(student.card);
+    row.querySelector("[data-replace]").hidden = !student.card;
+  });
+}
+
+async function replaceCard(student, button) {
+  if (busy || student.blocked || !student.card) return;
+  const dialog = el("replace-dialog");
+  dialog.returnValue = "";
+  el("replace-student").textContent = student.name;
+  el("reason").value = "";
+  setBusy(true);
+  try {
+    const dismissed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+    dialog.showModal();
+    await dismissed;
+    if (dialog.returnValue !== "continue") return;
+    const reason = el("reason").value;
+    if (!await window.crsAskConfirm({
+      title: "ออกใบใหม่",
+      message: `บัตรใบเดิมของ ${student.name} จะสแกนไม่ได้ทันที`,
+      okLabel: "ออกใบใหม่", cancelLabel: "ยกเลิก", danger: true, enterConfirms: false
+    })) return;
+    feedback("print-feedback", "กำลังออกบัตรใบใหม่…");
+    const { error } = await sb.rpc("student_card_replace", { p_student: student.id, p_reason: reason });
+    if (error) throw error;
+    setSelection(student, true);
+    button.closest("[data-row]").querySelector("[data-select]").checked = true;
+    try {
+      await refreshCardStatuses([student.id]);
+      feedback("print-feedback", "ออกใบใหม่แล้ว ติ๊กชื่อไว้ให้พิมพ์บัตรได้เลย");
+    } catch {
+      feedback("print-feedback", "ออกใบใหม่และเลือกไว้ให้พิมพ์แล้ว แต่โหลดวันที่ออกบัตรไม่สำเร็จ กรุณาเปลี่ยนห้องแล้วกลับมา", true);
+    }
+  } catch (error) {
+    feedback("print-feedback", operationError(error, "ออกใบใหม่ไม่สำเร็จ กรุณาโหลดรายชื่อเพื่อตรวจสถานะบัตรแล้วลองอีกครั้ง"), true);
+  } finally {
+    setBusy(false);
+    button.focus();
+  }
+}
+
+const fitLine = text => `<span class="fit-line">${escapeHtml(text)}</span>`;
+const logo = '<img class="print-logo" src="../logo.png" alt="">';
+
+function frontCard(student, code) {
+  const qr = window.qrcode(0, "M");
+  qr.addData(studentCardUrl(location.href, student.student_no, code).href);
+  qr.make();
+  return `<div class="print-card">
+    <div class="print-heading">${logo}<b class="print-school">${fitLine(schoolName)}</b><span class="print-caption">บัตรประจำตัวนักเรียน</span></div>
+    <div class="print-photo"></div>
+    <div class="print-name"><span>${fitLine([student.prefix, student.first_name].filter(Boolean).join(""))}</span>
+      <span>${fitLine(student.last_name)}</span></div>
+    <div class="print-number"><p class="print-number-label">เลขประจำตัว</p><b>${fitLine(student.student_no)}</b></div>
+    <div class="print-qr">${qr.createSvgTag({ cellSize:1, margin:4, scalable:true })}</div>
+  </div>`;
+}
+
+function backCard() {
+  return `<div class="print-card print-back">
+    ${logo}<b>เก็บบัตรนี้ได้ โปรดส่งคืน</b>
+    <div class="back-details">${fitLine(schoolName)}<p class="back-address">${escapeHtml(saved.address)}</p></div>
+    <p class="back-phone">${fitLine("โทร. " + saved.phone)}</p>
+  </div>`;
+}
+
+function fitPrintText() {
+  const sizes = [...printArea.querySelectorAll(".fit-line")].map(line => {
+    const box = line.closest(".print-number") || line.parentElement;
+    return { line, boxWidth: box.clientWidth, textWidth: line.getBoundingClientRect().width,
+      fontSize: parseFloat(getComputedStyle(line).fontSize) };
+  });
+  for (const { line, boxWidth, textWidth, fontSize } of sizes) {
+    if (boxWidth && textWidth > boxWidth) line.style.fontSize = Math.floor(fontSize * boxWidth / textWidth * 100) / 100 + "px";
+  }
+  for (const address of printArea.querySelectorAll(".back-address")) {
+    let fontSize = parseFloat(getComputedStyle(address).fontSize);
+    while (address.clientHeight && address.scrollHeight > address.clientHeight && fontSize > 1) {
+      fontSize *= .9;
+      address.style.fontSize = fontSize + "px";
+    }
+  }
+}
+
+function clearPrintArea() {
+  printArea.classList.remove("ready");
+  printArea.replaceChildren();
+  setBusy(false);
+}
+
+async function printSelected() {
+  const selected = students.filter(student => student.selected && !student.blocked);
+  if (!selected.length || busy || loadingRoom) return;
+  const includeBacks = el("print-backs").checked;
+  if (includeBacks && (!saved.phone || settingsEdited())) {
+    el("back-settings").open = true;
+    feedback("settings-feedback", !saved.phone ? "กรอกและบันทึกเบอร์โทรก่อนพิมพ์หลังบัตร" : "บันทึกข้อความหลังบัตรก่อนพิมพ์", true);
+    if (canEditSettings) el("phone").focus();
+    return;
+  }
+  setBusy(true);
+  const ids = selected.map(student => student.id);
+  let sendingToPrinter = false;
+  try {
+    feedback("print-feedback", `กำลังออกบัตร 0/${selected.length}`);
+    let codes;
+    try {
+      codes = await issueStudentCards(sb, ids, done => feedback("print-feedback", `กำลังออกบัตร ${done}/${selected.length}`));
+    } catch (error) {
+      // คำขอก่อนก้อนที่ล้มอาจออกบัตรสำเร็จแล้ว · พิมพ์ใหม่จะได้รหัสเดิม
+      try { await refreshCardStatuses(ids); } catch { /* ให้แสดงข้อผิดพลาดจากการออกบัตร */ }
+      throw error;
+    }
+    await refreshCardStatuses(ids);
+    feedback("print-feedback", `เตรียมรูป 0/${selected.length}`);
+    const urls = await signStudentPhotos(sb.storage.from(STUDENT_PHOTO_BUCKET), selected.map(student => student.photoPath));
+    const back = includeBacks ? backCard() : "";
+    printArea.innerHTML = printSheets(selected, includeBacks).map(sheet => `<div class="print-sheet">${
+      sheet.side === "front" ? sheet.students.map(student => frontCard(student, codes.get(student.id))).join("") : back.repeat(sheet.count)
+    }</div>`).join("");
+    const frames = printArea.querySelectorAll(".print-photo");
+    const photoFrames = new Map(selected.map((student, index) => [student.id, frames[index]]));
+    const failed = await preparePrintPhotos(selected, urls, async (student, url) => {
+      const img = new Image();
+      img.alt = "";
+      const frame = photoFrames.get(student.id);
+      frame.append(img);
+      img.src = url;
+      try { await img.decode(); } catch (error) { img.remove(); throw error; }
+    }, done => feedback("print-feedback", `เตรียมรูป ${done}/${selected.length}`));
+    if (failed.length && !await window.crsAskConfirm({
+      title: "เตรียมรูปไม่สำเร็จ",
+      message: `โหลดรูปไม่สำเร็จ ${failed.length} คน จะพิมพ์ต่อโดยเว้นกรอบรูปไว้หรือไม่`,
+      okLabel: "พิมพ์ต่อ", cancelLabel: "ยกเลิก", danger: false, enterConfirms: false
+    })) {
+      feedback("print-feedback", "ยกเลิกการพิมพ์แล้ว รายชื่อยังถูกเลือกไว้ให้ลองใหม่");
+      return;
+    }
+    await Promise.all([document.fonts.ready, printArea.querySelector(".print-logo").decode()]);
+    fitPrintText();
+    printArea.classList.add("ready");
+    feedback("print-feedback", "เตรียมบัตรแล้ว ตั้งขนาดจริง 100% ในหน้าต่างพิมพ์");
+    window.addEventListener("afterprint", clearPrintArea, { once: true });
+    window.print();
+    sendingToPrinter = true;
+  } catch (error) {
+    window.removeEventListener("afterprint", clearPrintArea);
+    feedback("print-feedback", operationError(error, "เตรียมบัตรไม่สำเร็จ กรุณาลองอีกครั้ง"), true);
+  } finally {
+    if (!sendingToPrinter) clearPrintArea();
+  }
+}
+
+const session = await requireAuth();
+if (session) {
+  el("btn-signout").addEventListener("click", event => { event.preventDefault(); void signOut(); });
+  el("reload-page").addEventListener("click", () => location.reload());
+  el("retry-room").addEventListener("click", () => void loadRoom());
+  el("room").addEventListener("change", () => void loadRoom());
+  el("print-backs").addEventListener("change", () => { feedback("print-feedback", ""); updateTotals(); });
+  el("settings-form").addEventListener("submit", saveSettings);
+  el("print").addEventListener("click", printSelected);
+  el("select-all").addEventListener("change", event => {
+    students.forEach(student => setSelection(student, event.target.checked));
+    el("student-list").querySelectorAll("[data-select]").forEach((checkbox, index) => { checkbox.checked = students[index].selected; });
+    updateTotals();
+  });
+  el("student-list").addEventListener("change", event => {
+    if (!event.target.matches("[data-select]")) return;
+    setSelection(students[Number(event.target.closest("[data-row]").dataset.row)], event.target.checked);
+    updateTotals();
+  });
+  el("student-list").addEventListener("click", event => {
+    const button = event.target.closest("[data-replace]");
+    if (button) void replaceCard(students[Number(button.closest("[data-row]").dataset.row)], button);
+  });
+  try { await initialize(session); } catch (error) {
+    console.error(error);
+    feedback("access-message", "เปิดหน้าพิมพ์บัตรไม่สำเร็จ กรุณาลองอีกครั้ง", true);
+    el("reload-page").hidden = false;
+  }
+}
+</script>
+</body>
+</html>
