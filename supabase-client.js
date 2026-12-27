@@ -8372,6 +8372,80 @@ export function evalStarStatus(value, rules, kind, recheck = null) {
   return { fail:false, recheck:null };
 }
 
+export function evalFormWeights(form) {
+  const sections = Object.fromEntries((form?.sections || [])
+    .filter(section => !["self", "parent_survey"].includes(section.kind))
+    .map(section => [section.code, Number(section.weight)]));
+  const split = form?.rules?.homeroom_split;
+  return split ? { sections, parent:Number(split.parent_weight), min_percent:Number(split.min_percent) } : { sections };
+}
+
+function evalWeightObject(value) {
+  return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+function sameEvalWeightKeys(a, b) {
+  return Object.keys(a).length === Object.keys(b).length && Object.keys(b).every(key => Object.hasOwn(a, key));
+}
+
+export function evalWeightsMatch(a, b) {
+  return evalWeightObject(a) && evalWeightObject(a.sections) && sameEvalWeightKeys(a, b) &&
+    sameEvalWeightKeys(a.sections, b.sections) &&
+    Object.keys(b.sections).every(code => a.sections[code] === b.sections[code]) &&
+    a.parent === b.parent && a.min_percent === b.min_percent;
+}
+
+export function evalWeightsProblems(form, weights) {
+  const base = evalFormWeights(form);
+  if (evalWeightsMatch(weights, base)) return [];
+  if (!evalWeightObject(weights) || !evalWeightObject(weights.sections))
+    return [{ field:"sum", message:"รูปแบบน้ำหนักคะแนนไม่ถูกต้อง" }];
+  if (!sameEvalWeightKeys(weights, base) || !sameEvalWeightKeys(weights.sections, base.sections))
+    return [{ field:"sum", message:"น้ำหนักคะแนนไม่ตรงกับส่วนในแบบประเมิน" }];
+  const problems = [];
+  const add = (field, message) => problems.push({ field, message });
+  const inRange = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+  let sum = 0;
+  let numeric = true;
+  for (const [code, value] of Object.entries(weights.sections)) {
+    if (!inRange(value, 5, 85)) add(code, "กรอกจำนวนเต็ม 5 ถึง 85%");
+    numeric &&= Number.isFinite(value);
+    sum += Number.isFinite(value) ? value : 0;
+  }
+  if (numeric && sum !== 100) {
+    const difference = Math.round((100 - sum) * 1e8) / 1e8;
+    add("sum", difference > 0 ? `ขาดอีก ${difference}%` : `เกินไป ${-difference}%`);
+  }
+  if (Object.hasOwn(base, "parent")) {
+    const part = weights.sections[form.rules.homeroom_split.section];
+    const max = Number.isInteger(part) && part >= 5 && part <= 85 ? part - 1 : null;
+    if (!inRange(weights.parent, 0, max ?? 84))
+      add("parent", `กรอกจำนวนเต็ม 0 ถึง ${max ?? 84}% และน้อยกว่าน้ำหนักส่วนที่ ${form.rules.homeroom_split.section}`);
+    if (!inRange(weights.min_percent, 10, 100)) add("min_percent", "กรอกจำนวนเต็ม 10 ถึง 100%");
+  }
+  return problems;
+}
+
+export function applyEvalRoundWeights(form, round) {
+  const weights = round?.weights;
+  if (weights == null) return form;
+  if (evalWeightsProblems(form, weights).length)
+    throw new Error("น้ำหนักคะแนนของรอบไม่ตรงกับฉบับแบบประเมิน กรุณาโหลดรอบใหม่และตรวจสอบ");
+  const split = form.rules?.homeroom_split;
+  return { ...form,
+    sections:form.sections.map(section => Object.hasOwn(weights.sections, section.code)
+      ? { ...section, weight:weights.sections[section.code] } : section),
+    ...(split ? { rules:{ ...form.rules, homeroom_split:{ ...split,
+      section_weight:weights.sections[split.section] - weights.parent,
+      parent_weight:weights.parent, min_percent:weights.min_percent } } } : {})
+  };
+}
+
+export function evalParentUnscoredText({ respondents, students } = {}) {
+  const count = respondents != null && students > 0 ? `ผู้ปกครองตอบ ${respondents} จาก ${students} คน · ` : "";
+  return count + "ผลผู้ปกครองใช้เป็นข้อมูลประกอบ ไม่คิดคะแนน";
+}
+
 export function evalHomeroomSplit({ form, target, parentResult }) {
   const rule = form?.rules?.homeroom_split;
   if (!rule || !form.sections?.some(section => section.kind === "parent_survey" &&
@@ -8381,10 +8455,12 @@ export function evalHomeroomSplit({ form, target, parentResult }) {
   const respondents = parentResult ? Number(parentResult.respondents) : null;
   const minPercent = Number(rule.min_percent);
   const percent = students > 0 && respondents != null ? Math.floor(respondents * 100 / students) : 0;
-  const state = rooms == null ? "unknown" : !rooms.length ? "none" : !parentResult ? "missing" :
+  const parentWeight = Number(rule.parent_weight);
+  const state = rooms?.length === 0 ? "none" : parentWeight === 0 ? "unscored" :
+    rooms == null ? "unknown" : !parentResult ? "missing" :
     students > 0 && respondents * 100 >= students * minPercent ? "counted" : "below";
   return { state, respondents, students, percent, minPercent, sectionCode:rule.section,
-    sectionWeight:Number(rule.section_weight), parentCode:rule.parent_section, parentWeight:Number(rule.parent_weight) };
+    sectionWeight:Number(rule.section_weight), parentCode:rule.parent_section, parentWeight };
 }
 
 export function evalSection4Check(section, variant, entry, rules, rechecks = [], kind = "summary_entry") {
@@ -8503,7 +8579,7 @@ export function computeEvalResult({ form, target, assignments = [], responses = 
         missing.push(`ส่วนที่ ${sectionCode}: ผู้ตอบมากกว่าจำนวนนักเรียนหลังดึงห้องใหม่ กรุณาแก้ผลผู้ปกครอง`);
         continue;
       }
-      if (state === "below") {
+      if (state === "below" || state === "unscored") {
         row.avg = respondents > 0 ? evalRound2(parentResult.avg_score) : null;
         parent.star_values = respondents > 0 ? parentResult.star_values : {};
       }
@@ -8730,6 +8806,11 @@ export function evalDecisionSnapshot(result) {
 export function evalParentDecisionMatches(form, live, confirmed) {
   const split = evalHomeroomSplit({ form });
   if (!split) return true;
+  if (split.state === "unscored") {
+    const weight = result => result.sections.find(row => row.code === split.sectionCode)?.weight;
+    const parentWeight = result => result.sections.find(row => row.code === split.parentCode)?.weight ?? 0;
+    return live.complete && weight(live) === weight(confirmed) && parentWeight(confirmed) === 0;
+  }
   const codes = form.sections.find(row => row.code === split.parentCode)?.variants?.[0]?.star_items || [];
   const values = result => {
     const section = result.sections.find(row => row.code === split.parentCode);
@@ -9409,9 +9490,10 @@ export async function loadEvalRoundAdmin(roundId, form = null) {
   if (targetsRes.error) throw new Error("โหลดครูในรอบไม่สำเร็จ: " + targetsRes.error.message);
   const targets = targetsRes.data || [];
   const ids = targets.map(target => target.id);
-  form ??= await loadEvalForm(roundRes.data.form_id);
+  const baseForm = form?.id === roundRes.data.form_id ? form : await loadEvalForm(roundRes.data.form_id);
+  form = applyEvalRoundWeights(baseForm, roundRes.data);
   const survey = await loadEvalSurveyForForm(roundId, form);
-  if (!ids.length) return { round:roundRes.data, targets, assignments:[], section4:[], snapshots:[], parentResults:[], survey };
+  if (!ids.length) return { round:roundRes.data, form, baseForm, targets, assignments:[], section4:[], snapshots:[], parentResults:[], survey };
   const [assignRes, section4Res, snapshotRes, parentRes] = await Promise.all([
     sb.from("eval_assignments").select("id,target_id,section_code,rater_staff_id,status,submitted_at,reopened_at").in("target_id", ids),
     sb.from("eval_section4_entries").select("*").in("target_id", ids),
@@ -9420,7 +9502,7 @@ export async function loadEvalRoundAdmin(roundId, form = null) {
   ]);
   for (const [result, label] of [[assignRes,"ผู้ประเมิน"],[section4Res,"ส่วนที่ 4"],[snapshotRes,"เวลาเข้างาน"],[parentRes,"ผลผู้ปกครอง"]])
     if (result.error) throw new Error(`โหลด${label}ไม่สำเร็จ: ` + result.error.message);
-  return { round:roundRes.data, targets, assignments:assignRes.data || [],
+  return { round:roundRes.data, form, baseForm, targets, assignments:assignRes.data || [],
     section4:section4Res.data || [], snapshots:snapshotRes.data || [], parentResults:parentRes.data || [], survey };
 }
 
@@ -9460,6 +9542,36 @@ function evalCanLoadParentResults(form, survey) {
 }
 
 export const saveEvalRound = row => evalWrite(sb.from("eval_rounds").upsert(row).select().single());
+async function saveEvalWeights(query) {
+  const { data, error } = await query.select().single();
+  if ((!error || error.code === "PGRST116") && !data)
+    throw new Error("แก้ได้เฉพาะหัวหน้าฝ่ายบุคคลและผู้ดูแลระบบ");
+  if (error) throw new Error(error.message);
+  return data;
+}
+export const saveEvalWeightDefaults = (formId, weights) =>
+  saveEvalWeights(sb.from("eval_forms").update({ weight_defaults:weights }).eq("id", formId));
+export const saveEvalRoundWeights = (roundId, weights) =>
+  saveEvalWeights(sb.from("eval_rounds").update({ weights }).eq("id", roundId));
+
+export function startEvalRound(round) {
+  let query = sb.from("eval_rounds").update({ status:"open" }).eq("id", round.id)
+    .eq("status", "setup").eq("form_id", round.form_id);
+  query = round.weights_at == null ? query.is("weights_at", null) : query.eq("weights_at", round.weights_at);
+  query = round.weights == null ? query.is("weights", null) : query.eq("weights", JSON.stringify(round.weights));
+  return evalWrite(query.select().maybeSingle());
+}
+
+export async function loadEvalWeightActorNames(userIds) {
+  const ids = [...new Set(userIds.filter(Boolean))];
+  if (!ids.length) return new Map();
+  try {
+    const { data, error } = await sb.from("staff").select("id,user_id,full_name").in("user_id", ids);
+    return new Map(error ? [] : (data || []).map(row => [row.user_id, row.full_name]));
+  } catch {
+    return new Map();
+  }
+}
 export const deleteEvalRound = id => evalWrite(sb.from("eval_rounds").delete().eq("id", id));
 export const setEvalRoundStatus = (id, status) => evalWrite(
   sb.from("eval_rounds").update({ status }).eq("id", id).select().single());
@@ -9599,7 +9711,7 @@ export async function loadEvalFillData(assignmentId, staffId = null) {
   const roundRes = await sb.from("eval_rounds").select("*").eq("id", target.round_id).single();
   if (roundRes.error) throw new Error("โหลดรอบประเมินไม่สำเร็จ: " + roundRes.error.message);
   const round = roundRes.data;
-  const form = await loadEvalForm(round.form_id);
+  const form = applyEvalRoundWeights(await loadEvalForm(round.form_id), round);
   const section = form.sections.find(row => row.code === assignment.section_code);
   if (!section) throw new Error("ไม่พบส่วนของแบบประเมินนี้");
   const hasAuto = section.domains.some(domain => domain.items.some(item => item.auto_rule));
@@ -9688,7 +9800,7 @@ export async function loadEvalTargetResult(targetId) {
     .select("*").eq("id", targetId).maybeSingle();
   if (targetError || !target) throw new Error("ไม่พบครูในรอบประเมินนี้");
   const round = await evalResultAccess(target.round_id);
-  const form = await loadEvalForm(round.form_id);
+  const form = applyEvalRoundWeights(await loadEvalForm(round.form_id), round);
   const survey = await loadEvalSurveyForForm(round.id, form);
   const [assignRes, section4Res, decisionRes, ackRes, recheckRes, history, parentRes] = await Promise.all([
     sb.from("eval_assignments").select("id,target_id,section_code,rater_staff_id,status,texts,submitted_at").eq("target_id", targetId),
@@ -9712,7 +9824,7 @@ export async function loadEvalTargetResult(targetId) {
 
 export async function loadEvalRoundResults(roundId) {
   const round = await evalResultAccess(roundId);
-  const form = await loadEvalForm(round.form_id);
+  const form = applyEvalRoundWeights(await loadEvalForm(round.form_id), round);
   const survey = await loadEvalSurveyForForm(roundId, form);
   const { data:targets, error:targetError } = await sb.from("eval_targets")
     .select("*").eq("round_id", roundId).order("created_at");
@@ -9770,14 +9882,14 @@ export async function loadMyEvalResults() {
   if (targetError) throw new Error("โหลดผลประเมินของฉันไม่สำเร็จ: " + targetError.message);
   if (!targets?.length) return [];
   const { data:rounds, error:roundError } = await sb.from("eval_rounds")
-    .select("id,status").in("id", targets.map(row => row.round_id));
+    .select("id,status,weights").in("id", targets.map(row => row.round_id));
   if (roundError) throw new Error("โหลดรอบประเมินไม่สำเร็จ: " + roundError.message);
-  const published = new Set((rounds || []).filter(row => row.status === "published").map(row => row.id));
+  const published = new Map((rounds || []).filter(row => row.status === "published").map(row => [row.id, row]));
   const results = [];
   for (const roundId of new Set(targets.filter(row => published.has(row.round_id)).map(row => row.round_id))) {
     const { data, error } = await sb.rpc("my_eval_result", { p_round_id:roundId });
     if (error) throw new Error("โหลดผลประเมินของฉันไม่สำเร็จ: " + error.message);
-    if (data?.decision) results.push(data);
+    if (data?.decision) results.push({ ...data, round:{ ...data.round, weights:published.get(roundId).weights } });
   }
   return results;
 }

@@ -74,7 +74,7 @@
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
 </head>
-<body><div class="wrap"><header><h1>สรุปผลประเมิน</h1><p>ตาราง ก ข ค และผลการพิจารณารายคน</p><div class="nav"><a href="index.html">ภาพรวมบุคลากร</a><a href="eval-rounds.html">ประเมินครู 360°</a><a href="eval-result.html" class="active">สรุปผลประเมิน</a><a href="eval-my.html">งานประเมินของฉัน</a><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261227-2"></script></header>
+<body><div class="wrap"><header><h1>สรุปผลประเมิน</h1><p>ตาราง ก ข ค และผลการพิจารณารายคน</p><div class="nav"><a href="index.html">ภาพรวมบุคลากร</a><a href="eval-rounds.html">ประเมินครู 360°</a><a href="eval-result.html" class="active">สรุปผลประเมิน</a><a href="eval-my.html">งานประเมินของฉัน</a><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261227-3"></script></header>
 <main class="academic-content"><div id="app" class="card" role="status">กำลังโหลดผลประเมิน…</div><div id="toast" role="status" aria-live="polite"></div></main></div>
 <script type="module">
 import { requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, isPersonnelHead,
@@ -82,7 +82,7 @@ import { requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, isPers
   computeEvalResult, evalDecisionSnapshot, evalDecisionOptions, evalDecisionLabel,
   saveEvalDecision, saveEvalStarRecheck, deleteEvalStarRecheck, thaiShortDateText,
   evalThaiDateStr, addDaysStr, addWorkingDays, loadEvalAppealHolidays, myStaffId, evalHomeroomSplit,
-  evalDecisionIsStale, evalPublishedView, evalSurveyCommentsOf } from "../supabase-client.js?v=20261227-2";
+  evalDecisionIsStale, evalPublishedView, evalSurveyCommentsOf, evalParentUnscoredText } from "../supabase-client.js?v=20261227-3";
 const session = await requireAuth();
 if (session) {
   const app = document.getElementById("app"), toastBox = document.getElementById("toast");
@@ -131,11 +131,13 @@ if (session) {
     const source = section4?.variant?.code === "4ข" ? "สังเกตการสอน" : "นักเรียน";
     if (state === "counted") return '<p class="banner ok">ผู้ปกครองตอบ ' + percent + '% ถึงเกณฑ์ ' + minPercent +
       '% จึงคิดคะแนน' + source + ' ' + section4.weight + '% และผู้ปกครอง ' + row.weight + '%</p>';
-    if (state !== "below") return "";
+    if (!["below","unscored"].includes(state)) return "";
+    const note = state === "unscored" ? '<p class="hint">' + esc(evalParentUnscoredText(row.parent)) + '</p>' :
+      '<p class="banner warn">ผู้ปกครองตอบ ' + percent + '% ไม่ถึงเกณฑ์ ' + minPercent +
+      '% จึงคิดคะแนน' + source + 'เต็ม ' + section4.weight + '% ผลของผู้ปกครองแสดงเป็นข้อมูลประกอบ</p>';
+    if (state === "unscored" && row.avg == null && !star_values) return note;
     const stars = form.sections.find(part => part.code === row.code)?.variants?.[0]?.star_items || [];
-    return '<p class="banner warn">ผู้ปกครองตอบ ' + percent + '% ไม่ถึงเกณฑ์ ' + minPercent +
-      '% จึงคิดคะแนน' + source + 'เต็ม ' + section4.weight + '% ผลของผู้ปกครองแสดงเป็นข้อมูลประกอบ</p>' +
-      '<h3>ข้อมูลประกอบ ไม่คิดคะแนน ครูไม่เห็น</h3>' +
+    return note + '<h3>ข้อมูลประกอบ ไม่คิดคะแนน ครูไม่เห็น</h3>' +
       table(["รายการ","#ค่าเฉลี่ย"], ['<tr><td>ค่าเฉลี่ยข้อ 1–6</td><td class="num">' + number(row.avg) + '</td></tr>',
         ...stars.map(star => '<tr><td>★ ' + esc(star.code + " " + star.label) + '</td><td class="num">' +
           number(star_values?.[star.code]) + '</td></tr>')]);
@@ -144,9 +146,10 @@ if (session) {
     const dept = result.sections.find(row => row.kind === "dept_head");
     const domainRows = (result.sections.find(row => row.kind === "committee")?.domains || []).map(row =>
       '<tr><td>' + esc(row.code + " " + row.title) + '</td><td class="num">' + number(row.avg) + '</td><td class="num">' + number(row.minAvg) + '</td>' + passCell(row.pass) + '</tr>');
-    const sectionRows = result.sections.filter(row => row.weight > 0 || row.parent?.state === "below").map(row =>
-      row.parent?.state === "below" ? '<tr class="parent-off"><td>' + esc(row.title) +
-        '<br><span>น้ำหนัก –</span></td><td class="num">' + number(row.avg) +
+    const parentOff = row => ["below","unscored"].includes(row.parent?.state);
+    const sectionRows = result.sections.filter(row => row.weight > 0 || parentOff(row)).map(row =>
+      parentOff(row) ? '<tr class="parent-off"><td>' + esc(row.title) +
+        '<br><span>น้ำหนัก ' + (row.parent.state === "unscored" ? "0%" : "–") + '</span></td><td class="num">' + number(row.avg) +
         '</td><td class="num">–</td><td class="res">ไม่คิดคะแนน</td></tr>' :
       '<tr><td>' + esc(row.title) + '<br><span class="muted">' +
       (row.parent ? 'ผู้ตอบ ' + row.parent.respondents + ' จาก ' + row.parent.students + ' คน (' + row.parent.percent + '%) · ' : '') +

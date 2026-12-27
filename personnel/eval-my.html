@@ -97,7 +97,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261227-2"></script>
+    <script src="../app-shell.js?v=20261227-3"></script>
   </header>
   <main class="academic-content">
     <div id="app" class="card" role="status">กำลังโหลดงานประเมิน…</div>
@@ -106,10 +106,10 @@
 </div>
 <script type="module">
 import { requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, myStaffId, listMyEvalAssignments, countMyEvalResponses,
-  listStaffPicker, loadEvalForm, evalSelfDueDate, thaiShortDateText, isPersonnelHead, getProfile,
+  listStaffPicker, loadEvalForm, applyEvalRoundWeights, evalParentUnscoredText, evalSelfDueDate, thaiShortDateText, isPersonnelHead, getProfile,
   bangkokNow, toDateStr, listEvalRoundsICanSee, loadMyEvalResults, evalDecisionLabel,
   evalThaiDateStr, addWorkingDays, addDaysStr, loadEvalAppealHolidays, acknowledgeEvalResult, isDeptHead
-} from "../supabase-client.js?v=20261227-2";
+} from "../supabase-client.js?v=20261227-3";
 
 const session = await requireAuth();
 if (!session) {
@@ -162,8 +162,8 @@ if (!session) {
       for (const item of myResults) {
         const decision = item.decision, computed = decision.computed;
         if (!computed) continue;
-        let form = forms.get(item.round.form_id);
-        if (!form) { form = await loadEvalForm(item.round.form_id); forms.set(item.round.form_id, form); }
+        if (!forms.has(item.round.form_id)) forms.set(item.round.form_id, await loadEvalForm(item.round.form_id));
+        const form = applyEvalRoundWeights(forms.get(item.round.form_id), item.round);
         const publishedDay = evalThaiDateStr(item.round.published_at);
         const holidays = publishedDay ? await loadEvalAppealHolidays(publishedDay, addDaysStr(publishedDay, 30)) : new Set();
         const appeal = publishedDay ? addWorkingDays(publishedDay, Number(form.rules?.appeal_working_days || 7), holidays) : null;
@@ -177,6 +177,7 @@ if (!session) {
           deptHeadNotes.map(note => '<li>' + esc(note) + '</li>').join("") + '</ul></div>' : "";
         const parts = (computed.sections || []).filter(row => row.weight > 0);
         const below = (computed.sections || []).find(row => row.parent?.state === "below")?.parent;
+        const unscored = (computed.sections || []).find(row => row.parent?.state === "unscored")?.parent;
         const starFails = (computed.stars || []).filter(row => row.fail);
         const ackPending = !item.acknowledgement;
         const targetId = esc(item.target_id);
@@ -193,6 +194,7 @@ if (!session) {
             '</td><td>' + (row.avg == null ? "—" : Number(row.avg).toFixed(2)) + '</td><td>' + esc(row.weight) + '%</td></tr>').join("") + '</tbody></table>' +
           (below ? '<p class="hint">ผู้ปกครองตอบ ' + esc(below.respondents) + ' จาก ' + esc(below.students) +
             ' คน ไม่ถึง ' + esc(below.minPercent) + '% จึงไม่นำมาคิดคะแนน</p>' : "") +
+          (unscored ? '<p class="hint">' + esc(evalParentUnscoredText(unscored)) + '</p>' : "") +
           (starFails.length ? '<h3>ข้อ ★ ที่ไม่ผ่าน</h3><p>' + esc(starFails.map(row => row.code + " " + row.label).join(" · ")) + '</p>' : "") +
           (decision.reason ? '<p><b>เหตุผลประกอบการพิจารณา:</b> ' + esc(decision.reason) + '</p>' : "") +
           committeeText + deptHeadNotesHtml + '<details><summary>ดูคะแนนรายข้อ</summary>' + parts.filter(row => ["committee","dept_head","peer"].includes(row.kind)).map(row =>
@@ -215,7 +217,7 @@ if (!session) {
       for (const round of [...data.rounds].sort((a,b) => b.created_at.localeCompare(a.created_at))) {
         const assignments = mine.filter(row => targetById.get(row.target_id)?.round_id === round.id);
         if (!assignments.length) continue;
-        const form = forms.get(round.form_id);
+        const form = applyEvalRoundWeights(forms.get(round.form_id), round);
         const sections = [...form.sections].filter(section => assignments.some(row => row.section_code === section.code))
           .sort((a,b) => Number(b.kind === "self") - Number(a.kind === "self") || a.sort - b.sort);
         const left = assignments.filter(row => row.status !== "submitted").length;

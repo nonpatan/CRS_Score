@@ -1,7 +1,7 @@
 import {
   sb, requireAuth, signOut, applyRestrictedMenuAccess, financeVisibleHrefs, financePageAccess,
   getFinanceRoles, financeAdminRoleHint, applyFinanceReadOnly, fetchAllRows, addDaysStr
-} from "../supabase-client.js?v=20261227-2";
+} from "../supabase-client.js?v=20261227-3";
 import { esc, preparePurchaseFile, purchaseFilePath, valueOf } from "./purchase-core.js?v=20261215-1";
 
 export { esc, valueOf };

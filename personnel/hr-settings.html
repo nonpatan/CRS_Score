@@ -151,6 +151,7 @@
     .period-form-actions { flex-direction:column; gap:0; } .period-form-actions .primary { width:100%; } }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
+<link rel="stylesheet" href="./eval-weights.css?v=20261227-3">
 </head>
 <body>
 <div class="wrap">
@@ -166,11 +167,11 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261227-2"></script>
+    <script src="../app-shell.js?v=20261227-3"></script>
   </header>
   <main class="academic-content content-narrow">
 
-<nav class="settings-nav" aria-label="หมวดตั้งค่า"><button type="button" data-settings="work-time" aria-pressed="true">เวลาทำงาน</button><button type="button" data-settings="work-periods" aria-pressed="false">ช่วงพิเศษ</button><button type="button" data-settings="teach-gap" aria-pressed="false">สอนชด</button><button type="button" data-settings="work-year" aria-pressed="false">รอบปี</button><button type="button" data-settings="leave-types" aria-pressed="false">ประเภทลา</button><button type="button" data-settings="positions" aria-pressed="false">ตำแหน่ง</button><button type="button" data-settings="duty-types" aria-pressed="false">งานเวร</button><button type="button" data-settings="leave-quota" aria-pressed="false">โควตาลา</button></nav>
+<nav class="settings-nav" aria-label="หมวดตั้งค่า"><button type="button" data-settings="work-time" aria-pressed="true">เวลาทำงาน</button><button type="button" data-settings="work-periods" aria-pressed="false">ช่วงพิเศษ</button><button type="button" data-settings="teach-gap" aria-pressed="false">สอนชด</button><button type="button" data-settings="work-year" aria-pressed="false">รอบปี</button><button type="button" data-settings="leave-types" aria-pressed="false">ประเภทลา</button><button type="button" data-settings="positions" aria-pressed="false">ตำแหน่ง</button><button type="button" data-settings="duty-types" aria-pressed="false">งานเวร</button><button type="button" data-settings="leave-quota" aria-pressed="false">โควตาลา</button><button type="button" data-settings="eval-weights" aria-pressed="false">น้ำหนักประเมินครู</button></nav>
 
   <div id="gate" class="card" style="display:none"></div>
 
@@ -352,6 +353,14 @@
     <div id="quota-list"></div>
     <button id="btn-save-quota" class="primary">บันทึกโควตา</button>
   </details>
+    <details id="settings-eval-weights">
+      <summary><span>น้ำหนักคะแนนประเมินครู</span><span class="category-value" id="value-eval-weights"></span></summary>
+      <div class="field" id="eval-weight-form-field" hidden>
+        <label for="eval-weight-form-select">ฉบับแบบประเมิน</label>
+        <select id="eval-weight-form-select"></select>
+      </div>
+      <div id="eval-weight-settings"></div>
+    </details>
   </div>
     <div id="toast"></div>
   </main>
@@ -363,7 +372,9 @@ import { sb, requireAuth, signOut, checkDepartment, getHrSettings, getProfile,
          applyPersonnelMenuAccess, personnelAccessDeniedHtml,
          getWorkYears, saveHrYearStart, clearHrYearStart, academicYearRange,
          getLeaveTypes, getLeaveQuotas,
-         getStaffPositions, getDutyTypes } from "../supabase-client.js?v=20261227-2";
+         getStaffPositions, getDutyTypes, listEvalForms, loadEvalForm, evalFormWeights,
+         loadEvalWeightActorNames, saveEvalWeightDefaults } from "../supabase-client.js?v=20261227-3";
+import { createEvalWeightsEditor, evalWeightsAuditText, evalWeightsSummaryHtml } from "./eval-weights.js?v=20261227-3";
 
 const session = await requireAuth();
 if (session) {
@@ -1267,6 +1278,66 @@ if (session) {
       await loadDutyTypes();
     }
   });
+
+  const weightSettings = el("eval-weight-settings");
+  const weightFormSelect = el("eval-weight-form-select");
+  const weightHelp = "ใช้กับรอบที่เปิดใหม่ รอบที่เปิดไว้แล้วไม่เปลี่ยน";
+  function weightSettingsStatus(message) {
+    const note = document.createElement("p");
+    note.className = "hint";
+    note.setAttribute("role", "status");
+    note.textContent = message;
+    weightSettings.replaceChildren(note);
+  }
+  async function renderWeightSettings(formId) {
+    el("value-eval-weights").textContent = "";
+    weightSettingsStatus("กำลังโหลดน้ำหนักคะแนน…");
+    try {
+      const form = await loadEvalForm(formId);
+      if (weightFormSelect.value !== formId) return;
+      const actors = await loadEvalWeightActorNames([form.weight_defaults_by]);
+      if (weightFormSelect.value !== formId) return;
+      if (form.status !== "active") throw new Error("ฉบับนี้เลิกใช้แล้ว กรุณาโหลดหน้าใหม่");
+      const weights = form.weight_defaults ?? evalFormWeights(form);
+      const audit = evalWeightsAuditText("แก้ล่าสุด", form.weight_defaults_at, actors.get(form.weight_defaults_by));
+      el("value-eval-weights").textContent = Object.values(weights.sections).join(" / ");
+      if (!canEditPeriods) {
+        weightSettings.innerHTML = evalWeightsSummaryHtml(form, weights) +
+          '<p class="hint">แก้ไขได้เฉพาะหัวหน้าฝ่ายบุคคลและผู้ดูแลระบบ</p>' +
+          '<p class="hint">' + esc(weightHelp) + '</p>' + (audit ? '<p class="hint">' + esc(audit) + '</p>' : '');
+        return;
+      }
+      weightSettings.replaceChildren(createEvalWeightsEditor({
+        form, weights, prefix:"default-weight", saveLabel:"บันทึกน้ำหนัก", saveHelp:weightHelp, auditText:audit,
+        onError:error => toast(error.message, true),
+        onSave:async values => {
+          weightFormSelect.disabled = true;
+          try {
+            await saveEvalWeightDefaults(form.id, values);
+            await renderWeightSettings(form.id);
+            weightSettings.querySelector('[type="submit"]')?.focus({ preventScroll:true });
+            toast("บันทึกน้ำหนักตั้งต้นแล้ว");
+          } finally { weightFormSelect.disabled = false; }
+        }
+      }));
+    } catch (error) { if (weightFormSelect.value === formId) weightSettingsStatus(error.message); }
+  }
+
+  async function loadWeightSettings() {
+    weightSettingsStatus("กำลังโหลดน้ำหนักคะแนน…");
+    try {
+      const active = (await listEvalForms()).filter(form => form.status === "active");
+      if (!active.length) {
+        weightSettingsStatus("ยังไม่มีแบบประเมินที่เปิดใช้");
+        return;
+      }
+      weightFormSelect.replaceChildren(...active.map(form => new Option(form.code + " · " + form.title, form.id)));
+      el("eval-weight-form-field").hidden = active.length === 1;
+      await renderWeightSettings(active[0].id);
+    } catch (error) { weightSettingsStatus(error.message); }
+  }
+  weightFormSelect.addEventListener("change", () => renderWeightSettings(weightFormSelect.value));
+  void loadWeightSettings();
 
   await loadWorkTime();
   await loadTimePeriods();
