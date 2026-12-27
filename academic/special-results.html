@@ -25,14 +25,14 @@ import {sb,requireAuth,signOut,getProfile,checkDepartment,getAcademicYears,getAc
   fetchAllRows,pickCountableSubjects,pickOnePerCode,percentToGrade,isAutoPresentStudent,GRADE_ORDER,isKindergartenSubject,
   loadIslamicCurriculumIds,isIslamicSubject,loadUntrackedCurriculumIds,gradeUsesCompetency} from "../supabase-client.js?v=20261226-4";
 import {gradeLockError} from "./grade-lock.js?v=9";
-import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_TITLE } from "./trait-items.js?v=1";
+import { gradeUsesExitItems, gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_TITLE } from "./trait-items.js?v=2";
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const TYPES=["ฝากเรียน","โปรแกรมพิเศษ"];
 let subjects=[],allYearSubjects=[],yearIslamicIds=new Set(),yearCompOffIds=new Set(),competencies=[],traits=[],traitRows=[],activityRows=[],activityCategories=[],placements=[],ranges=[],subjectRows=[],competencyRows=[],busy=false,loading=false,loadSeq=0;
 const gradeHasComp=(grade=el("grade").value)=>!grade||gradeUsesCompetency(allYearSubjects,grade,yearCompOffIds,yearIslamicIds);
 const yearHasAnyComp=()=>{const grades=[...new Set([...placements.map(p=>p.grade_level),...allYearSubjects.map(s=>s.grade_level)].filter(g=>g?.startsWith("ป.")||g?.startsWith("ม.")))];return !grades.length||grades.some(g=>gradeHasComp(g));};
-let yearLiteracyIds = new Set(), literacyItem = null;
+let yearLiteracyIds = new Set(), literacyItem = null, exitItems = [];
 const session=await requireAuth();
 function message(text,error=false,warn=false){el("operation").hidden=false;el("operation").textContent=text;el("operation").className="status"+(error?" error":warn?" warn":"");el("operation").setAttribute("role",error?"alert":"status");if(error)el("operation").focus();}
 function lock(value){busy=value;el("workspace").querySelectorAll("button,input,select").forEach(n=>n.disabled=value);el("generate").setAttribute("aria-busy",String(value));if(!value){renderPreview();}}
@@ -66,6 +66,9 @@ function renderRanges(){
 function gradeHasLiteracy() {
   return gradeUsesLiteracy(allYearSubjects,el("grade").value,yearLiteracyIds);
 }
+function scopedExitItems(usesLiteracy) {
+  return gradeUsesExitItems(el("grade").value, el("term").value, usesLiteracy) ? exitItems : [];
+}
 function renderPreview(){
   const useComp=gradeHasComp();
   const list=selectedPlacements().filter(p=>isAutoPresentStudent(p.student)&&!p.student?.graduated&&!p.student?.left_school);
@@ -77,14 +80,18 @@ function renderPreview(){
   const trait=scopedTraits.filter(r=>traitIds.has(r.trait_id)).length;
   const useLiteracy=gradeHasLiteracy();
   const literacy=useLiteracy?scopedTraits.filter(r=>r.trait_id===literacyItem?.id).length:0;
+  const shownExitItems=scopedExitItems(useLiteracy);
+  const exitIds=new Set(shownExitItems.map(item=>item.id));
+  const exitCount=scopedTraits.filter(row=>exitIds.has(row.trait_id)).length;
   const activity=activityRows.filter(r=>r.source==="สุ่ม"&&r.term===el("term").value&&students.has(r.student_id)).length;
-  el("preview").textContent=TYPES.map(type=>`${type} ${list.filter(p=>p.student?.student_type===type).length} คน`).join(" · ")+`\nมีผลสุ่มเดิม: วิชา ${sub} แถว · ${useComp?`สมรรถนะ ${comp} แถว · `:""}${useLiteracy?`อ่าน คิดวิเคราะห์ และเขียน ${literacy} แถว · `:""}คุณลักษณะ ${trait} แถว · กิจกรรม ${activity} แถว`;
+  el("preview").textContent=TYPES.map(type=>`${type} ${list.filter(p=>p.student?.student_type===type).length} คน`).join(" · ")+`\nมีผลสุ่มเดิม: วิชา ${sub} แถว · ${useComp?`สมรรถนะ ${comp} แถว · `:""}${useLiteracy?`อ่าน คิดวิเคราะห์ และเขียน ${literacy} แถว · `:""}คุณลักษณะ ${trait} แถว · ${shownExitItems.length?`ประเมินเพิ่ม ${exitCount} แถว · `:""}กิจกรรม ${activity} แถว`;
   el("generate").disabled=busy||loading||!el("grade").value||!list.length;
-  return {existing:sub+comp+trait+literacy+activity,students:list.length};
+  return {existing:sub+comp+trait+literacy+exitCount+activity,students:list.length};
 }
 function renderResults(){
   const useComp=gradeHasComp(),shownComps=useComp?competencies:[];
-  const shownTraits=gradeHasLiteracy()?[literacyItem,...traits]:traits;
+  const useLiteracy=gradeHasLiteracy();
+  const shownTraits=[...(useLiteracy?[literacyItem]:[]),...traits,...scopedExitItems(useLiteracy)];
   const shownTraitIds=new Set(shownTraits.map(t=>t.id));
   if(el("results-hint"))el("results-hint").textContent=useComp
     ?"แสดงร้อยละ → เกรด สมรรถนะ และคุณลักษณะของช่วงที่เลือก · เลื่อนภายในตารางเพื่อดูทุกวิชา"
@@ -93,7 +100,7 @@ function renderResults(){
   const list=selectedPlacements().filter(p=>isAutoPresentStudent(p.student)||subjectRows.some(r=>r.student_id===p.student_id&&ids.has(r.subject_id))||(useComp&&competencyRows.some(r=>r.student_id===p.student_id&&r.term===el("term").value))||traitRows.some(r=>r.student_id===p.student_id&&r.term===el("term").value&&r.source!=="ครู"&&shownTraitIds.has(r.trait_id)));
   if(!list.length){el("results").innerHTML='<p class="hint">ยังไม่มีนักเรียนพิเศษหรือผลภายนอกในชั้นนี้</p>';return;}
   const cell=row=>row?`${row.pct==null?"—":esc(Number(row.pct).toFixed(1))+"%"}${row.part?" → "+esc(row.pct==null?row.grade:percentToGrade(Number(row.pct))):""}<small><span class="tag${row.source==="โอน"?" transfer":""}">${esc(row.source)}</span></small>`:'<span class="hint">ยังไม่มีผล</span>';
-  el("results").innerHTML=`<div class="table-scroll" tabindex="0" role="region" aria-label="${useComp?"ผลวิชา สมรรถนะ และคุณลักษณะ เลื่อนดูทุกคอลัมน์":"ผลวิชา และคุณลักษณะ เลื่อนดูทุกคอลัมน์"}"><table><caption>${esc(el("grade").value)} · ${esc(el("term").selectedOptions[0]?.textContent||"")} · ${list.length} คน</caption><thead><tr><th scope="col">นักเรียน</th>${chosen.map(s=>`<th scope="col">${esc(s.name)}</th>`).join("")}${shownComps.map(c=>`<th scope="col">${esc(c.name)}</th>`).join("")}${shownTraits.map(t=>`<th scope="col">${t===literacyItem?LITERACY_TITLE:"คุณลักษณะ · "+esc(t.name)}</th>`).join("")}</tr></thead><tbody>${list.map(p=>`<tr><th scope="row">${esc(p.student?.name||"ไม่พบชื่อ")}<small>${esc(p.student?.student_no||"")}</small></th>${chosen.map(s=>`<td>${cell(subjectRows.find(r=>r.student_id===p.student_id&&r.subject_id===s.id&&r.part===selectedPart()))}</td>`).join("")}${shownComps.map(c=>`<td>${cell(competencyRows.find(r=>r.student_id===p.student_id&&r.competency_id===c.id&&r.term===el("term").value))}</td>`).join("")}${shownTraits.map(t=>{const r=traitRows.find(r=>r.student_id===p.student_id&&r.trait_id===t.id&&r.term===el("term").value);return `<td>${r?esc(["ไม่ผ่าน","ผ่าน","ดี","ดีเยี่ยม"][r.level])+`<small>${esc(r.source)}</small>`:"—"}</td>`}).join("")}</tr>`).join("")}</tbody></table></div>`;
+  el("results").innerHTML=`<div class="table-scroll" tabindex="0" role="region" aria-label="${useComp?"ผลวิชา สมรรถนะ และคุณลักษณะ เลื่อนดูทุกคอลัมน์":"ผลวิชา และคุณลักษณะ เลื่อนดูทุกคอลัมน์"}"><table><caption>${esc(el("grade").value)} · ${esc(el("term").selectedOptions[0]?.textContent||"")} · ${list.length} คน</caption><thead><tr><th scope="col">นักเรียน</th>${chosen.map(s=>`<th scope="col">${esc(s.name)}</th>`).join("")}${shownComps.map(c=>`<th scope="col">${esc(c.name)}</th>`).join("")}${shownTraits.map(t=>`<th scope="col">${t===literacyItem?LITERACY_TITLE:(t.category==="ประเมินเพิ่ม"?"ประเมินเพิ่ม · ":"คุณลักษณะ · ")+esc(t.name)}</th>`).join("")}</tr></thead><tbody>${list.map(p=>`<tr><th scope="row">${esc(p.student?.name||"ไม่พบชื่อ")}<small>${esc(p.student?.student_no||"")}</small></th>${chosen.map(s=>`<td>${cell(subjectRows.find(r=>r.student_id===p.student_id&&r.subject_id===s.id&&r.part===selectedPart()))}</td>`).join("")}${shownComps.map(c=>`<td>${cell(competencyRows.find(r=>r.student_id===p.student_id&&r.competency_id===c.id&&r.term===el("term").value))}</td>`).join("")}${shownTraits.map(t=>{const r=traitRows.find(r=>r.student_id===p.student_id&&r.trait_id===t.id&&r.term===el("term").value);return `<td>${r?esc(["ไม่ผ่าน","ผ่าน","ดี","ดีเยี่ยม"][r.level])+`<small>${esc(r.source)}</small>`:"—"}</td>`}).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 function changeScope(){
   const primary=el("grade").value.startsWith("ป.");
@@ -126,12 +133,12 @@ async function loadYear(){
     const countable=pickOnePerCode(pickCountableSubjects(gradeSubjects,links.data||[]));
     const external=countable.length?await fetchAllRows(()=>sb.from("external_subject_results").select("id,student_id,subject_id,part,pct,grade,source").in("subject_id",countable.map(s=>s.id))):{data:[]};if(external.error)throw external.error;
     if(token!==loadSeq)return;
-    traits=t.traits;traitRows=tr.data||[];activityRows=a.data||[];activityCategories=ac.data||[];
+    traits=t.traits;exitItems=t.exitItems;traitRows=tr.data||[];activityRows=a.data||[];activityCategories=ac.data||[];
     subjects=countable.sort((a,b)=>GRADE_ORDER.indexOf(a.grade_level)-GRADE_ORDER.indexOf(b.grade_level)||String(a.term||"").localeCompare(String(b.term||""))||a.name.localeCompare(b.name,"th"));placements=p.data||[];ranges=r.data||[];competencies=c.data||[];competencyRows=e.data||[];subjectRows=external.data||[];
     const grades=[...new Set(placements.map(p=>p.grade_level).filter(g=>g?.startsWith("ป.")||g?.startsWith("ม.")))].sort((a,b)=>GRADE_ORDER.indexOf(a)-GRADE_ORDER.indexOf(b));
     const prior=el("grade").value;el("grade").innerHTML=grades.map(g=>`<option>${esc(g)}</option>`).join("");if(grades.includes(prior))el("grade").value=prior;
     renderRanges();changeScope();el("load-status").textContent=`โหลดปี ${year} แล้ว${grades.length?"":" · ยังไม่มีชั้นประถมหรือมัธยมที่จัดห้องในปีนี้"}`;
-  }catch(error){if(token!==loadSeq)return;el("load-status").textContent="โหลดไม่สำเร็จ: "+error.message+" · กดลองโหลดอีกครั้ง";el("retry").hidden=false;subjects=[];placements=[];ranges=[];subjectRows=[];competencyRows=[];traitRows=[];traits=[];el("ranges").replaceChildren();el("results").replaceChildren();}
+  }catch(error){if(token!==loadSeq)return;el("load-status").textContent="โหลดไม่สำเร็จ: "+error.message+" · กดลองโหลดอีกครั้ง";el("retry").hidden=false;subjects=[];placements=[];ranges=[];subjectRows=[];competencyRows=[];traitRows=[];traits=[];exitItems=[];el("ranges").replaceChildren();el("results").replaceChildren();}
   finally{if(token===loadSeq){loading=false;lock(false);}}
 }
 
@@ -171,7 +178,7 @@ el("generate").addEventListener("click",async()=>{
     const {data,error}=await sb.rpc("generate_special_results",{p_year:el("year").value,p_grade:el("grade").value,p_term:el("term").value});if(error)throw error;
     const result=typeof data==="string"?JSON.parse(data):data;
     await loadYear();
-    message(`สุ่มแล้ว: นักเรียน ${result.students} คน · ${result.subjects} วิชา · ${result.part}\nบันทึกผลวิชา ${result.subject_rows} แถว · ${gradeHasComp()?`สมรรถนะ ${result.competency_rows} แถว · `:""}${useLiteracy?"อ่าน คิดวิเคราะห์ และเขียน + ":""}คุณลักษณะ ${result.trait_rows??0} แถว · กิจกรรม ${result.activity_rows??0} แถว${result.cleared_rows>0?` · ล้างผลสุ่มซ้ำบนวิชารหัสเดียวกัน ${result.cleared_rows} แถว`:""}${result.locked?"\nผลภาคนี้ล็อกแล้วจากการอนุมัติ · สุ่มเฉพาะคนที่ยังไม่มีผล":""}`,false,result.locked);
+    message(`สุ่มแล้ว: นักเรียน ${result.students} คน · ${result.subjects} วิชา · ${result.part}\nบันทึกผลวิชา ${result.subject_rows} แถว · ${gradeHasComp()?`สมรรถนะ ${result.competency_rows} แถว · `:""}${useLiteracy?"อ่าน คิดวิเคราะห์ และเขียน + ":""}คุณลักษณะ${scopedExitItems(useLiteracy).length?" + ประเมินเพิ่ม":""} ${result.trait_rows??0} แถว · กิจกรรม ${result.activity_rows??0} แถว${result.cleared_rows>0?` · ล้างผลสุ่มซ้ำบนวิชารหัสเดียวกัน ${result.cleared_rows} แถว`:""}${result.locked?"\nผลภาคนี้ล็อกแล้วจากการอนุมัติ · สุ่มเฉพาะคนที่ยังไม่มีผล":""}`,false,result.locked);
   }catch(error){message("สุ่มไม่สำเร็จ: "+(gradeLockError(error)||error.message+" · ตรวจช่วงคะแนนแล้วลองอีกครั้ง"),true);}
   finally{el("generate").textContent="สุ่มผลและบันทึก";lock(false);}
 });

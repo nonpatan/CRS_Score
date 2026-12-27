@@ -3,7 +3,7 @@ import { sb, fetchAllRows, fetchAllRowsByIds, isRegularStudent, isAutoPresentStu
   loadIslamicCurriculumIds, isIslamicSubject, hasActiveCompetencyCurriculum } from "../supabase-client.js?v=20261226-4";
 import { gradeDate, gradeEscape, gradeRpc, installGradeStyles } from "./grade-lock.js?v=9";
 
-import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems } from "./trait-items.js?v=1";
+import { EXIT_ITEMS_TITLE, gradeUsesExitItems, gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems } from "./trait-items.js?v=2";
 
 const today = () => toDateStr(bangkokNow());
 const annual = grade => grade.startsWith("ป.");
@@ -154,17 +154,27 @@ async function loadPrecheckEvidence({ year, term, scopedSubjects }, yearSubjects
   for (const row of scores) {
     if (enrolled.has(collectionSubjects.get(row.collection_id) + "|" + row.student_id)) scored.add(row.student_id);
   }
+  const exitItemIds = new Set(items.exitItems.map(item => item.id));
+  const exitResults = new Map();
+  if (term === "2" && exitItemIds.size) {
+    for (const { student_id, trait_id } of traits) {
+      if (!exitItemIds.has(trait_id)) continue;
+      if (!exitResults.has(student_id)) exitResults.set(student_id, new Set());
+      exitResults.get(student_id).add(trait_id);
+    }
+  }
   return {
     scored,
     external:new Set(external.filter(row => inReleasePeriod(subjects.get(row.subject_id), term, row.part)).map(row => row.student_id)),
     traits:new Set(traits.filter(row => traitIds.has(row.trait_id)).map(row => row.student_id)),
     literacy:new Set(traits.filter(row => row.trait_id === items.literacy?.id).map(row => row.student_id)),
-    literacyGrades
+    literacyGrades, exitItemCount:exitItemIds.size, exitResults
   };
 }
 
-export function precheckWarnings({ placements, repairRows, incomplete, scored, external, traits, literacy = new Set(), literacyGrades = new Set() }) {
-  const warnings = { competency:[], scores:[], special:[], traits:[], literacy:[] };
+export function precheckWarnings({ placements, repairRows, incomplete, scored, external, traits, literacy = new Set(),
+  literacyGrades = new Set(), term, exitItemCount = 0, exitResults = new Map() }) {
+  const warnings = { competency:[], scores:[], special:[], traits:[], literacy:[], exitItems:[] };
   const repairs = new Set(repairRows.map(row => row.student_id));
   for (const { student, grade_level:grade, classroom:room } of placements) {
     if (!student || excludedFromRelease(student) || isAutoAbsentStudent(student) || !/^[ปม]\./.test(grade || "")) continue;
@@ -175,6 +185,10 @@ export function precheckWarnings({ placements, repairRows, incomplete, scored, e
       if (!scored.has(student.id) && !external.has(student.id)) warnings.scores.push(entry);
       if (!traits.has(student.id)) warnings.traits.push(entry);
       if (literacyGrades.has(grade) && !literacy.has(student.id)) warnings.literacy.push(entry);
+      if (exitItemCount && gradeUsesExitItems(grade, term, literacyGrades.has(grade))) {
+        const missing = exitItemCount - (exitResults.get(student.id)?.size || 0);
+        if (missing > 0) warnings.exitItems.push({ ...entry, count:missing });
+      }
     }
     if (isAutoPresentStudent(student) && !external.has(student.id)) warnings.special.push(entry);
   }
@@ -197,7 +211,7 @@ export async function runGradePrecheck(scope, run, cancelled, progress) {
   const evidence = await loadPrecheckEvidence(scope, run.yearSubjects || scope.scopedSubjects, cancelled);
   if (cancelled()) return;
   const leftCount = new Set(run.placements.filter(p => isTransferredOrWithdrawn(p.student)).map(p => p.student_id)).size;
-  return { warnings:precheckWarnings({ ...evidence, placements:run.placements, repairRows, incomplete }),
+  return { warnings:precheckWarnings({ ...evidence, term:scope.term, placements:run.placements, repairRows, incomplete }),
     repairs:run.repairReport(repairRows), leftCount };
 }
 
@@ -263,7 +277,8 @@ const warningTitles = {
   scores:"ไม่มีคะแนนภาคนี้เลยและไม่มีผลโอน",
   special:"ฮาฟีเซาะ/ฝากเรียนยังไม่มีผลสุ่ม",
   traits:"ยังไม่ประเมินคุณลักษณะ",
-  literacy:"ยังไม่ประเมินอ่าน คิดวิเคราะห์ และเขียน"
+  literacy:"ยังไม่ประเมินอ่าน คิดวิเคราะห์ และเขียน",
+  exitItems:EXIT_ITEMS_TITLE + " ยังไม่ครบ"
 };
 
 const periodLink = (file, { year, term }, params = {}, hash = "") =>
@@ -284,6 +299,7 @@ function warningStudent(kind, row, scope) {
   } else {
     file = "traits.html";
     params = { room:roomKey(row) };
+    if (kind === "exitItems") detail = ` · ขาด ${row.count} ข้อ`;
   }
   const label = gradeEscape(`${roomName(row)} · ${row.name}`);
   const url = periodLink(file, scope, params, kind === "competency" ? "#competency" : "");

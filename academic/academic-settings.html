@@ -108,6 +108,11 @@
   #trait-settings-form-heading { font-size:16px; margin:0 0 10px; }
   #trait-settings-form button { width:auto; margin:0; }
   #trait-settings-state:empty { display:none; }
+  #trait-exit-settings { margin-top:16px; padding-top:12px; border-top:1px solid var(--line); }
+  #trait-exit-settings h3 { font-size:16px; margin:0 0 4px; }
+  .trait-exit-option { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer; }
+  .trait-exit-option input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--teal); }
+  #trait-exit-state:empty { margin:0; }
   #trait-year-warning { color:var(--amber); background:var(--amber-soft); border-radius:8px; padding:6px 10px; }
   @media(min-width:481px) { #trait-settings-list ol { columns:2; column-gap:24px; } }
   @media(max-width:1023px) {
@@ -241,6 +246,20 @@
         <button type="button" class="ghost" id="trait-cancel">ยกเลิก</button>
       </div>
     </form>
+    <section id="trait-exit-settings" aria-labelledby="trait-exit-title" hidden>
+      <h3 id="trait-exit-title"></h3>
+      <template id="trait-exit-option">
+        <label class="trait-exit-option" for="trait-exit-enabled">
+          <input type="checkbox" id="trait-exit-enabled" aria-describedby="trait-exit-help trait-exit-start trait-exit-error">
+          เปิดให้ครูประจำชั้นประเมินตอนปลายปี
+        </label>
+      </template>
+      <p class="field-note" id="trait-exit-readonly" hidden></p>
+      <p class="field-note" id="trait-exit-help">4 ข้อ: การอ่าน คิดวิเคราะห์ และเขียน · ใฝ่เรียนรู้ · มุ่งมั่นในการทำงาน · รักความเป็นไทย · ใช้พิมพ์ ปพ.1 แบบหลักสูตร 51 เท่านั้น · ปิดได้ ผลที่กรอกแล้วยังอยู่</p>
+      <p class="field-note" id="trait-exit-start" hidden></p>
+      <p class="field-note" id="trait-exit-state" role="status"></p>
+      <p class="field-error" id="trait-exit-error" role="alert" hidden></p>
+    </section>
   </section>
 
   <div class="card" id="grade-weights-card">
@@ -327,7 +346,7 @@
 
 <script type="module">
 import { sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, distinctYears, isAcademicHead, fetchAllRows, checkDepartment, academicYearOf, bangkokNow, toDateStr } from "../supabase-client.js?v=20261226-4";
-import { loadTraitCatalog, traitUsedInYear } from "./trait-items.js?v=1";
+import { EXIT_ITEMS_TITLE, loadTraitCatalog, traitUsedInYear } from "./trait-items.js?v=2";
 const session = await requireAuth();
 if (!session) {
   // requireAuth กำลังพาไปหน้า login
@@ -960,6 +979,7 @@ function renderCurricula() {
   curriculaListState.textContent = curricula.length ? "" : "ยังไม่มีหลักสูตร";
   curriculaListState.hidden = !!curricula.length;
   renderStandardOffer();
+  renderExitSettings();
 }
 
 async function loadCurriculumSettings() {
@@ -1344,6 +1364,8 @@ const traitStart = traitUi("trait-start-year");
 const traitAdd = traitUi("trait-add");
 const traitState = traitUi("trait-settings-state");
 const traitRetry = traitUi("trait-settings-retry");
+const traitExitOption = traitUi("trait-exit-option").content.firstElementChild;
+const traitExitEnabled = traitExitOption.querySelector("input");
 const traitSettings = { year:"", rows:[], canEdit:false, loaded:false, busy:false, editing:null, yearHasResults:false };
 
 function traitError(id, message = "") {
@@ -1359,7 +1381,7 @@ function traitNameError(message = "") {
 }
 
 function currentSchoolTraits() {
-  return traitSettings.rows.filter(item => item.category !== "อ่านคิดเขียน" && traitUsedInYear(item, traitSettings.year));
+  return traitSettings.rows.filter(item => item.category === "คุณลักษณะ" && traitUsedInYear(item, traitSettings.year));
 }
 
 function isUpcomingTrait(item) {
@@ -1371,6 +1393,32 @@ function renderStandardOffer() {
   const has2551 = curricula.some(row => row.kind === "สพฐ." && row.edition === "2551" && row.active === true);
   traitUi("trait-standard-offer").hidden = !traitSettings.loaded || !traitSettings.canEdit || !traitSettings.year ||
     !has2551 || currentSchoolTraits().filter(item => item.standard === "2551").length >= 8;
+}
+
+function exitStartYear() {
+  return traitSettings.rows
+    .filter(item => item.category === "ประเมินเพิ่ม" && traitUsedInYear(item, traitSettings.year))
+    .map(item => item.start_year || traitSettings.year).sort()[0];
+}
+
+function renderExitSettings() {
+  const startYear = exitStartYear();
+  const hasCompetency = curricula.some(row => row.kind === "ฐานสมรรถนะ" && row.active === true);
+  traitUi("trait-exit-settings").hidden = !traitSettings.loaded || !traitSettings.year || (!hasCompetency && !startYear);
+  traitUi("trait-exit-title").textContent = EXIT_ITEMS_TITLE;
+  const readonly = traitUi("trait-exit-readonly");
+  if (traitSettings.canEdit && !traitUi("trait-exit-settings").hidden) {
+    if (!traitExitOption.isConnected) readonly.before(traitExitOption);
+    traitExitEnabled.disabled = traitSettings.busy;
+  } else {
+    traitExitOption.remove();
+  }
+  traitExitEnabled.defaultChecked = traitExitEnabled.checked = Boolean(startYear);
+  readonly.hidden = traitSettings.canEdit;
+  readonly.textContent = startYear ? "เปิดใช้อยู่" : "ยังไม่เปิดใช้";
+  const start = traitUi("trait-exit-start");
+  start.hidden = !startYear;
+  start.textContent = startYear ? `เริ่มปีการศึกษา ${startYear}` : "";
 }
 
 function renderTraitSettings() {
@@ -1438,6 +1486,7 @@ function renderTraitSettings() {
   }
   traitAdd.hidden = !traitSettings.canEdit || !traitSettings.year;
   renderStandardOffer();
+  renderExitSettings();
 }
 
 function lockTraitSettings(busy) {
@@ -1515,26 +1564,25 @@ async function openTraitForm(item = null) {
   if (!traitForm.hidden) (traitName.readOnly ? traitDescription : traitName).focus();
 }
 
-async function writeTraitSettings(action, { form = false } = {}) {
+async function writeTraitSettings(action, { form = false, focus, status = traitState,
+  errorId = form ? "trait-write-error" : "trait-settings-error" } = {}) {
   if (!traitSettings.canEdit || traitSettings.busy || !traitRetry.hidden) return;
-  const errorId = form ? "trait-write-error" : "trait-settings-error";
   const save = traitUi("trait-save");
   const saveLabel = save.textContent;
-  const activeButton = document.activeElement;
-  let restoreFocus = () => activeButton?.focus();
+  const activeButton = focus || document.activeElement;
+  let restoreFocus = () => (focus && !focus.isConnected ? traitUi("trait-settings-title") : activeButton)?.focus();
   lockTraitSettings(true);
   traitError(errorId);
   if (form) save.textContent = "กำลังบันทึก…";
-  traitState.textContent = "กำลังดำเนินการ…";
+  status.textContent = "กำลังดำเนินการ…";
   try {
     const result = await action();
     if (!result) {
-      traitState.textContent = "";
+      status.textContent = "";
       return;
     }
     if (form) restoreFocus = closeTraitForm();
-    else restoreFocus = () => (traitActionFocus(result.id, "toggle") || traitUi("trait-settings-title")).focus();
-    traitState.textContent = result.message;
+    else if (!focus) restoreFocus = () => (traitActionFocus(result.id, "toggle") || traitUi("trait-settings-title")).focus();
     try {
       await loadTraitSettings({ refresh:true });
     } catch (error) {
@@ -1542,8 +1590,11 @@ async function writeTraitSettings(action, { form = false } = {}) {
       traitError("trait-settings-error", "บันทึกแล้ว แต่โหลดรายการไม่สำเร็จ: " + error.message + " · กดลองโหลดรายการอีกครั้ง");
       restoreFocus = () => traitRetry.focus();
     }
+    const feedback = focus && !focus.isConnected ? traitState : status;
+    if (feedback !== status) status.textContent = "";
+    feedback.textContent = typeof result.message === "function" ? result.message() : result.message;
   } catch (error) {
-    traitState.textContent = "";
+    status.textContent = "";
     if (error.name === "DuplicateTraitName") {
       traitNameError(error.message);
       restoreFocus = () => traitName.focus();
@@ -1562,7 +1613,7 @@ function validateTraitName(name, startYear, item) {
   if (traitName.readOnly) return "";
   if (!name) return "กรุณาใส่ชื่อข้อ";
   const nameYear = item && isUpcomingTrait(item) ? item.start_year : startYear;
-  if (traitSettings.rows.some(row => row.id !== item?.id && row.category !== "อ่านคิดเขียน" &&
+  if (traitSettings.rows.some(row => row.id !== item?.id && row.category === "คุณลักษณะ" &&
       row.name.trim() === name && (traitUsedInYear(row, traitSettings.year) || traitUsedInYear(row, nameYear)))) {
     return "มีข้อที่ใช้ชื่อนี้แล้ว กรุณาใช้ชื่ออื่น";
   }
@@ -1664,6 +1715,32 @@ traitUi("trait-apply-standard").addEventListener("click", () => {
     if (error) throw error;
     return { message:"ใส่ 8 ข้อตามหลักสูตร 2551 แล้ว" };
   });
+});
+traitExitEnabled.addEventListener("change", () => {
+  const enabled = traitExitEnabled.checked;
+  traitExitEnabled.checked = traitExitEnabled.defaultChecked;
+  if (traitUi("trait-exit-settings").hidden) return;
+  void writeTraitSettings(async () => {
+    const year = traitSettings.year;
+    const label = enabled ? "เปิดประเมินเพิ่ม" : "ปิดประเมินเพิ่ม";
+    if (!await window.crsAskConfirm({
+      title:label + "?",
+      message:enabled ? `ครูประจำชั้นจะประเมินเพิ่ม 4 ข้อตอนปลายปี ตั้งแต่ปีการศึกษา ${year}`
+        : `ซ่อนข้อประเมินเพิ่มตั้งแต่ปีการศึกษา ${year} ผลที่กรอกไว้ยังอยู่`,
+      okLabel:label, enterConfirms:false
+    })) return;
+    const { error } = await sb.rpc("core_traits_exit_items", { p_year:year, p_on:enabled });
+    if (error) throw error;
+    traitExitEnabled.defaultChecked = traitExitEnabled.checked = enabled;
+    if (!enabled) {
+      traitUi("trait-exit-start").hidden = true;
+      return { message:"ปิดประเมินเพิ่มแล้ว ผลที่กรอกไว้ยังอยู่" };
+    }
+    return { message:() => {
+      const startYear = exitStartYear();
+      return startYear ? `เปิดประเมินเพิ่มแล้ว · เริ่มปีการศึกษา ${startYear}` : "เปิดประเมินเพิ่มแล้ว";
+    } };
+  }, { focus:traitExitEnabled, status:traitUi("trait-exit-state"), errorId:"trait-exit-error" });
 });
 traitRetry.addEventListener("click", async () => {
   if (traitSettings.busy) return;

@@ -15,6 +15,7 @@
 @media(max-width:400px){.card{padding:14px}.save-bar{padding-left:12px;padding-right:12px}.save-bar #save{min-width:86px;padding-inline:10px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
   #grid .trait-group-title { font-size:16px; margin:14px 0 6px; padding-inline-start:10px; border-inline-start:3px solid var(--teal); }
+  #grid .trait-group-title + .hint { margin:0 0 8px; }
 </style><link rel="stylesheet" href="../app-shell.css?v=20261222-1"></head>
 <body><a class="skip" href="#main">ข้ามไปเนื้อหา</a><div class="wrap"><header><h1>ประเมินคุณลักษณะอันพึงประสงค์</h1><p>ให้ระดับทีละคน อ่านคำอธิบายและประเมินครบทุกข้อ</p><div class="nav"><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261226-2"></script></header>
 <main id="main" class="academic-content">
@@ -41,14 +42,14 @@
 import {sb,requireAuth,signOut,getProfile,checkDepartment,isAcademicHead,getAcademicYears,getActiveYear,
   fetchAllRows,isRegularStudent,isAutoPresentStudent,GRADE_ORDER} from "../supabase-client.js?v=20261226-4";
 import { readGradeLock, gradeRowLocked, gradeLockError, renderGradeLockBanner, renderGradeLockRow } from "./grade-lock.js?v=9";
-import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_ITEM_NAME, LITERACY_TITLE } from "./trait-items.js?v=1";
+import { gradeUsesExitItems, gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, EXIT_ITEMS_TITLE, LITERACY_ITEM_NAME, LITERACY_TITLE } from "./trait-items.js?v=2";
 const el=id=>document.getElementById(id);
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const key=(student,trait)=>student+"|"+trait;
 const roomKey=r=>r.grade_level+"|"+r.classroom;
 let traits=[],placements=[],rooms=[],roster=[],original=new Map(),values=new Map(),busy=false,ready=false,manage=false,myStaffId=null;
 let traitLock = null, gradeAcademic = false;
-let yearItems, literacyIds = new Set(), literacySubjects = [], roomLiteracy = null;
+let yearItems, literacyIds = new Set(), literacySubjects = [], roomLiteracy = null, roomExitItems = [];
 let scope={year:"",room:"",term:"1"},studentIndex=0,initialized=false,retryYear=true,undoFill=null;
 const expandedDescriptions=new Set(),desktop=matchMedia("(min-width:1024px)");
 const session=await requireAuth();
@@ -126,9 +127,16 @@ function renderStudent(focus=false){
   el("grid").innerHTML=student?traits.map((t,i)=>{
     const k=key(student.student_id,t.id),expanded=expandedDescriptions.has(t.id);
     const literacy = t === roomLiteracy;
-    const group = !roomLiteracy ? "" : literacy ? `<h3 class="trait-group-title">${LITERACY_TITLE}</h3>` :
-      i === 1 ? '<h3 class="trait-group-title">คุณลักษณะอันพึงประสงค์</h3>' : "";
-    const name = literacy ? LITERACY_ITEM_NAME : `${i + (roomLiteracy ? 0 : 1)}. ${esc(t.name)}`;
+    const exitIndex = roomExitItems.indexOf(t);
+    let group = "";
+    if (literacy) group = `<h3 class="trait-group-title">${LITERACY_TITLE}</h3>`;
+    else if (exitIndex === 0) {
+      group = `<h3 class="trait-group-title">${EXIT_ITEMS_TITLE}</h3><p class="hint">ใช้พิมพ์ ปพ.1 แบบหลักสูตร 51 เท่านั้น ไม่ขึ้นใน ปพ.6</p>`;
+    } else if ((roomLiteracy && i === 1) || (roomExitItems.length && i === 0)) {
+      group = '<h3 class="trait-group-title">คุณลักษณะอันพึงประสงค์</h3>';
+    }
+    const number = exitIndex >= 0 ? exitIndex + 1 : i + (roomLiteracy ? 0 : 1);
+    const name = literacy ? LITERACY_ITEM_NAME : `${number}. ${esc(t.name)}`;
     return `${group}<fieldset class="trait-item"><legend>${name} <span id="dirty-${i}" class="dirty-tag" hidden>ยังไม่บันทึก</span></legend><div class="description-row"><p id="description-${i}" class="description-text${expanded?"":" collapsed"}">${esc(t.description||"ไม่มีคำอธิบายเพิ่มเติม")}</p><button id="read-more-${i}" type="button" class="read-more" data-description="${i}" aria-controls="description-${i}" aria-expanded="${expanded}">${expanded?"ย่อ":"อ่านต่อ"}</button></div><div class="level-options">${[3,2,1,0].map(n=>`<label class="level-choice"><input type="radio" id="level-${studentIndex}-${i}-${n}" name="trait-${i}" value="${n}" data-student="${esc(student.student_id)}" data-trait="${esc(t.id)}" aria-describedby="description-${i}" ${values.get(k)===n?"checked":""}><span class="choice-text">${["ไม่ผ่าน","ผ่าน","ดี","ดีเยี่ยม"][n]}<span class="tick" aria-hidden="true">✓</span></span></label>`).join("")}</div></fieldset>`;
   }).join(""):'<p class="empty">ยังไม่มีนักเรียนปกติที่กำลังศึกษาในห้องนี้ · ตรวจรายชื่อและประเภทนักเรียนที่ฝ่ายวิชาการ</p>';
   el("undo-fill").hidden=!undoFill||undoFill.studentId!==student?.student_id;
@@ -144,7 +152,8 @@ async function loadRoom(){
   if (usesLiteracy && !roomLiteracy) {
     throw new Error("ไม่พบรายการอ่าน คิดวิเคราะห์ และเขียนของปีนี้ กรุณาติดต่อฝ่ายวิชาการ");
   }
-  traits = roomLiteracy ? [roomLiteracy, ...yearItems.traits] : yearItems.traits;
+  roomExitItems = gradeUsesExitItems(room.grade_level, scope.term, usesLiteracy) ? yearItems.exitItems : [];
+  traits = roomLiteracy ? [roomLiteracy, ...yearItems.traits] : [...yearItems.traits, ...roomExitItems];
   if (!traits.length) throw new Error("ยังไม่มีรายการคุณลักษณะที่เปิดใช้ กรุณาติดต่อฝ่ายวิชาการ");
   const primary=room.grade_level.startsWith("ป.");for(const o of el("term").options)o.textContent=primary?(o.value==="1"?"กลางปี":"ปลายปี"):"ภาค "+o.value;
   const inRoom=placements.filter(p=>roomKey(p)===scope.room&&!p.student?.graduated&&!p.student?.left_school);

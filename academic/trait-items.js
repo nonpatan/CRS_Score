@@ -2,6 +2,7 @@ import { sb, fetchAllRows } from "../supabase-client.js?v=20261226-4";
 
 export const LITERACY_TITLE = "การอ่าน คิดวิเคราะห์ และเขียน";
 export const LITERACY_ITEM_NAME = "ผลการประเมินรวม";
+export const EXIT_ITEMS_TITLE = "ประเมินเพิ่มสำหรับชั้น ป.6 และ ม.3";
 
 export function traitUsedInYear(item, year) {
   return item.active === true && (!item.start_year || item.start_year <= year) &&
@@ -12,6 +13,10 @@ export function traitUsedInYear(item, year) {
 export function gradeUsesLiteracy(subjects, grade, literacyIds) {
   return literacyIds.size > 0 && subjects.some(subject =>
     subject.grade_level === grade && subject.curriculum_id != null && literacyIds.has(subject.curriculum_id));
+}
+
+export function gradeUsesExitItems(grade, term, usesLiteracy) {
+  return term === "2" && !usesLiteracy && (grade === "ป.6" || grade === "ม.3");
 }
 
 let traitCatalogRequest;
@@ -37,8 +42,9 @@ export function loadTraitCatalog({ refresh = false } = {}) {
 export async function loadTraitItems(year) {
   const items = (await loadTraitCatalog()).filter(item => traitUsedInYear(item, year));
   return {
-    traits: items.filter(item => item.category !== "อ่านคิดเขียน"),
-    literacy: items.find(item => item.category === "อ่านคิดเขียน") || null
+    traits: items.filter(item => item.category === "คุณลักษณะ"),
+    literacy: items.find(item => item.category === "อ่านคิดเขียน") || null,
+    exitItems: items.filter(item => item.category === "ประเมินเพิ่ม")
   };
 }
 
