@@ -140,7 +140,7 @@
     <h1>พิมพ์ผลประเมิน</h1>
     <p>ตรวจเอกสารก่อนพิมพ์แบบลงนาม</p>
     <div class="nav"><a href="index.html">ภาพรวมบุคลากร</a><a href="eval-result.html">สรุปผลประเมิน</a><a href="#" id="btn-signout">ออกจากระบบ</a></div>
-    <script src="../app-shell.js?v=20261226-2"></script>
+    <script src="../app-shell.js?v=20261227-1"></script>
   </header>
   <main class="academic-content">
     <div class="toolbar no-print"><a class="button" id="back-link" href="eval-result.html">← กลับไปสรุปผล</a><button type="button" id="print-button" class="no-print" disabled>พิมพ์</button></div>
@@ -150,7 +150,7 @@
 </div>
 <script type="module">
 import { requireAuth, signOut, checkDepartment, applyPersonnelMenuAccess, loadEvalTargetResult,
-  listStaffPicker, computeEvalResult, evalScaleMax, evalDecisionOptions } from "../supabase-client.js?v=20261226-4";
+  listStaffPicker, computeEvalResult, evalScaleMax, evalDecisionOptions, evalParentDecisionMatches } from "../supabase-client.js?v=20261227-1";
 
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[ch]);
 const num = value => value == null ? "—" : Number(value).toFixed(2);
@@ -204,9 +204,12 @@ if (session) {
     const teacher = name(target.staff_id);
     const roundLabel = `ปีการศึกษา ${round.academic_year} · ครั้งที่ ${round.round_no}`;
     const liveResult = computeEvalResult({ form:data.form, target:data.target,
-      assignments:data.assignments, responses:data.responses, section4:data.section4,
+      assignments:data.assignments, responses:data.responses, section4:data.section4, parentResult:data.parentResult,
       roundNo:Number(data.round.round_no), history:data.history, rechecks:data.rechecks });
     const result = data.decision?.computed || liveResult;
+    if (form.rules?.homeroom_split && decision?.computed && round.status !== "published" &&
+        !evalParentDecisionMatches(form, liveResult, decision.computed))
+      throw new Error("ข้อมูลส่วนที่ 4ค เปลี่ยนหลังยืนยันผล กรุณาตรวจและยืนยันผลใหม่ก่อนพิมพ์ใบลงนาม");
     const weightLabel = part => `น้ำหนัก ${part.weight}%`;
     const parts = kind => form.sections.filter(part => part.kind === kind);
     const submittedFor = part => data.assignments.filter(row => row.section_code === part.code && row.status === "submitted");
@@ -347,7 +350,22 @@ if (session) {
       });
       part4Detail = section(partTitle(part4), `<p class="lead">แบบ ${esc(variantCode || "—")} · ${esc(respondents)}
         ${esc(section4?.respondents ?? "—")} · ค่าเฉลี่ย ${num(section4?.avg_score)}</p>` +
-        table([["ข้อ ★"],["คะแนน","n"]], rows), `${part4.weight}%`);
+        table([["ข้อ ★"],["คะแนน","n"]], rows), `${partResult(part4)?.weight ?? part4.weight}%`);
+    }
+    const parentPart = form.rules?.homeroom_split && parts("parent_survey")[0];
+    if (parentPart) {
+      const row = partResult(parentPart), parent = row?.parent, code = esc(parentPart.code);
+      if (!parent) part4Detail += `<p class="lead">ส่วนที่ ${code} ไม่เกี่ยวข้อง</p>`;
+      else if (parent.state === "below") part4Detail += `<p class="lead">ส่วนที่ ${code}
+        ผู้ปกครองตอบ ${esc(parent.respondents)} จาก ${esc(parent.students)} คน ไม่ถึงร้อยละ ${esc(parent.minPercent)} ไม่นำมาคิดคะแนน</p>`;
+      else if (parent.state === "counted") {
+        const scores = new Map(result.stars.map(star => [star.code, star.value]));
+        const rows = (parentPart.variants?.[0]?.star_items || []).map(star =>
+          rowOf([[esc(star.code + " " + star.label)], [num(scores.get(star.code)), "n"]]));
+        part4Detail += section(partTitle(parentPart),
+          `<p class="lead">ผู้ตอบ ${esc(parent.respondents)} จาก ${esc(parent.students)} คน (${esc(parent.percent)}%) · ค่าเฉลี่ย ${num(row.avg)}</p>` +
+          table([["ข้อ ★"],["คะแนน","n"]], rows), `${row.weight}%`);
+      }
     }
     const selfDetail = parts("self").map(part => {
       const assignment = data.assignments.find(row => row.section_code === part.code);
@@ -366,7 +384,7 @@ if (session) {
       ${committeeDetail}
       <div class="two">${deptAndPeer}</div>
       ${notes}
-      <div class="two">${part4Detail}${selfDetail}</div>
+      <div class="two">${parentPart ? `<div>${part4Detail}</div>` : part4Detail}${selfDetail}</div>
       ${section("ความเห็นของผู้รับการประเมิน", `<div class="comment multiline">${esc(acknowledgement?.comment)}</div>`)}
       <div class="sign">${signatures}</div>
     </div></article>`;

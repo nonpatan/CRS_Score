@@ -45,10 +45,14 @@
   #toast { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); z-index:60; background:var(--ink); color:var(--white); border-radius:8px; padding:10px 16px; opacity:0; pointer-events:none; } #toast.show { opacity:1; } #toast.err { background:var(--danger); }
   @media (min-width:900px) and (max-width:1023px) { #gate, #app { max-width:760px; margin-inline:auto; } }
   @media (max-width:560px) { .row2 { grid-template-columns:1fr; } body { padding:12px; } }
+  .duty-box { min-inline-size:0; margin:14px 0; padding:12px; border:1px solid var(--line); border-radius:9px; }
+  .duty-box legend { padding:0 4px; font-weight:600; }
+  .duty-box .check { min-height:44px; }
+  .duty-box .check input { flex:none; }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
 </head>
-<body><div class="wrap"><header><h1>บันทึก Red Flag</h1><p>บันทึกและติดตามเหตุการณ์ Red Flag ตามขั้นตอนในแบบประเมินครู 360°</p><div class="nav"><a href="index.html">ภาพรวมบุคลากร</a><a href="eval-result.html">สรุปผลประเมิน</a><a href="red-flags.html" class="active">บันทึก Red Flag</a><a href="eval-my.html">งานประเมินของฉัน</a><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261226-2"></script></header>
+<body><div class="wrap"><header><h1>บันทึก Red Flag</h1><p>บันทึกและติดตามเหตุการณ์ Red Flag ตามขั้นตอนในแบบประเมินครู 360°</p><div class="nav"><a href="index.html">ภาพรวมบุคลากร</a><a href="eval-result.html">สรุปผลประเมิน</a><a href="red-flags.html" class="active">บันทึก Red Flag</a><a href="eval-my.html">งานประเมินของฉัน</a><a href="#" id="btn-signout">ออกจากระบบ</a></div><script src="../app-shell.js?v=20261227-1"></script></header>
 <main class="academic-content">
   <section class="card back-card">
     <a class="nav-back" id="back-link" href="eval-my.html">← กลับงานประเมินของฉัน</a>
@@ -60,7 +64,7 @@
 <script type="module">
 import { requireAuth, signOut, getProfile, checkDepartment, applyPersonnelMenuAccess, listStaffPicker,
   listRedFlagTypes, listRedFlags, saveRedFlag, deleteRedFlag, redFlagDeadlines, loadEvalAppealHolidays,
-  thaiShortDateText, bangkokNow, toDateStr, addDaysStr, listConductNotes, listConductNoteStaff } from "../supabase-client.js?v=20261226-4";
+  thaiShortDateText, bangkokNow, toDateStr, addDaysStr, listConductNotes, listConductNoteStaff } from "../supabase-client.js?v=20261227-1";
 
 const noteId = new URLSearchParams(location.search).get("from_note");
 if (noteId !== null) {
@@ -82,6 +86,7 @@ if (!session) {
   };
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   const STATUS = { reported:"รับแจ้ง", investigating:"กำลังตรวจสอบ", confirmed:"ยืนยันว่าเป็นจริง", dismissed:"ไม่เป็นความจริง" };
+  const maySuspendDuty = code => [3,4,6].includes(Number(code));
   const thai = value => value ? thaiShortDateText(value) : "—";
   const today = toDateStr(bangkokNow());
   const state = { types:[], flags:[], staff:[], holidays:new Set(), filter:"open", editing:null };
@@ -157,6 +162,18 @@ if (!session) {
     return '<div><label for="' + id + '">' + label + '</label><input type="date" id="' + id + '" value="' + esc(value || "") + '">' +
       (calc || '') + '</div>';
   }
+  function dutyFields(f) {
+    const cp = f.child_protection || {};
+    return '<fieldset id="duty-box" class="duty-box"' + (maySuspendDuty(f.type_code) ? '' : ' hidden disabled') +
+      '><legend>ขั้นที่ 2 (ประเภท 3, 4, 6 · ทำได้ตามความจำเป็น)</legend>' +
+      '<label for="f-duty" class="check"><input type="checkbox" id="f-duty"' + (cp.duty_suspended ? ' checked' : '') +
+      '>สั่งพักหน้าที่ที่เกี่ยวกับการเงิน ทะเบียน เอกสาร หรือระบบข้อมูลชั่วคราว และมอบหมายงานอื่นแทน (ยังได้รับค่าจ้างตามปกติ)</label>' +
+      '<div id="duty-details"' + (cp.duty_suspended ? '' : ' hidden') + '>' +
+      '<label for="f-duty-from">วันที่เริ่มพักหน้าที่ *</label><input type="date" id="f-duty-from" aria-describedby="e-duty-from" value="' +
+      esc(cp.duty_suspended_from || "") + '"><div class="field-error" id="e-duty-from" role="alert"></div>' +
+      '<label for="f-duty-note">รายละเอียดงานที่พัก</label><textarea id="f-duty-note">' +
+      esc(cp.duty_suspended_note || "") + '</textarea></div></fieldset>';
+  }
 
   function renderForm() {
     const f = state.editing;
@@ -180,7 +197,7 @@ if (!session) {
         [["reassigned","มอบหมายให้ปฏิบัติงานอื่นที่ไม่เกี่ยวกับนักเรียนผู้เสียหายชั่วคราว (ยังได้รับค่าจ้างตามปกติ)"],
          ["parents_notified","แจ้งผู้ปกครองแล้ว"],["officer_notified","แจ้งพนักงานเจ้าหน้าที่ตาม พ.ร.บ.คุ้มครองเด็ก พ.ศ. 2546 แล้ว"]]
           .map(([key,label]) => '<label class="check"><input type="checkbox" data-cp="' + key + '"' + (cp[key] ? ' checked' : '') + '>' + label + '</label>').join("") + '</div>' +
-      '<h3>ขั้นตอนตรวจสอบ</h3>' +
+      dutyFields(f) + '<h3>ขั้นตอนตรวจสอบ</h3>' +
       '<div class="row2">' + dateField("f-committee", "วันแต่งตั้งกรรมการ (≥ 3 คน)", f.committee_formed_date, calc(due.committeeDue, !!f.committee_formed_date)) +
         dateField("f-notified", "วันแจ้งข้อกล่าวหา", f.accused_notified_date) + '</div>' +
       '<label for="f-members">รายชื่อกรรมการ (ไม่รวมผู้รายงานและผู้มีส่วนได้เสีย)</label><input type="text" id="f-members" value="' + esc(f.committee_members || "") + '">' +
@@ -198,7 +215,9 @@ if (!session) {
       (f.id && f.status === "reported" ? '<button type="button" class="danger" data-delete>ลบ (บันทึกผิด)</button>' : '') + '</div>' +
       '<details style="margin-top:14px"><summary>ขั้นตอนเมื่อพบ Red Flag (ตามแบบประเมิน)</summary><ol class="steps">' +
         '<li>ผู้พบเหตุรายงานผู้อำนวยการทันทีเป็นลายลักษณ์อักษร พร้อมหลักฐานเบื้องต้น</li>' +
-        '<li>กรณีข้อ 1 มอบหมายงานอื่นชั่วคราวทันที แจ้งผู้ปกครอง และแจ้งพนักงานเจ้าหน้าที่ตาม พ.ร.บ.คุ้มครองเด็ก</li>' +
+        '<li>กรณีข้อ 1 มอบหมายงานอื่นชั่วคราวทันที แจ้งผู้ปกครอง และแจ้งพนักงานเจ้าหน้าที่ตาม พ.ร.บ.คุ้มครองเด็ก ' +
+        'กรณีข้อ 3, 4, 6 ผู้อำนวยการอาจสั่งพักหน้าที่ที่เกี่ยวกับการเงิน ทะเบียน เอกสาร หรือระบบข้อมูลชั่วคราว ' +
+        'และมอบหมายงานอื่นแทน โดยยังได้รับค่าจ้างตามปกติ</li>' +
         '<li>แต่งตั้งคณะกรรมการตรวจสอบอย่างน้อย 3 คน ภายใน 3 วันทำการ</li>' +
         '<li>แจ้งข้อกล่าวหาเป็นลายลักษณ์อักษร ให้ชี้แจงภายใน 3 วันทำการ</li>' +
         '<li>ตรวจสอบให้เสร็จภายใน 7 วันทำการ ขยายได้อีกไม่เกิน 7 วันทำการโดยบันทึกเหตุผล</li>' +
@@ -211,10 +230,16 @@ if (!session) {
 
   function readForm() {
     const f = state.editing, v = id => el(id)?.value.trim() || null;
+    const type = Number(v("f-type")) || null;
     const child = {};
-    document.querySelectorAll("[data-cp]").forEach(box => { if (box.checked) child[box.dataset.cp] = true; });
+    if (type === 1) document.querySelectorAll("[data-cp]").forEach(box => { if (box.checked) child[box.dataset.cp] = true; });
+    if (maySuspendDuty(type) && el("f-duty").checked) {
+      child.duty_suspended = true;
+      child.duty_suspended_from = v("f-duty-from");
+      child.duty_suspended_note = v("f-duty-note");
+    }
     const row = {
-      staff_id: f.id ? f.staff_id : v("f-staff"), type_code: v("f-type") ? Number(v("f-type")) : null,
+      staff_id: f.id ? f.staff_id : v("f-staff"), type_code:type,
       incident_date: v("f-incident"), reported_date: v("f-reported") || today, reporter: v("f-reporter"),
       details: v("f-details"), evidence: v("f-evidence"), child_protection: child,
       committee_formed_date: v("f-committee"), committee_members: v("f-members"),
@@ -231,6 +256,8 @@ if (!session) {
     if (!row.staff_id) errors.push(["e-staff", "f-staff", "เลือกครูผู้ถูกกล่าวหา"]);
     if (!row.type_code) errors.push(["e-type", "f-type", "เลือกประเภท"]);
     if (!row.details) errors.push(["e-details", "f-details", "ใส่รายละเอียดเหตุการณ์"]);
+    if (row.child_protection.duty_suspended && !row.child_protection.duty_suspended_from)
+      errors.push(["e-duty-from", "f-duty-from", "ระบุวันที่เริ่มพักหน้าที่"]);
     if (row.extended && !row.extension_reason) errors.push(["e-ext", "f-ext-reason", "ขยายเวลาต้องระบุเหตุผล"]);
     if (["confirmed","dismissed"].includes(row.status)) {
       if (!row.decided_date) errors.push(["e-decided", "f-decided", "สรุปผลต้องมีวันที่วินิจฉัย"]);
@@ -241,7 +268,11 @@ if (!session) {
 
   el("app").addEventListener("change", event => {
     if (event.target.id === "filter") { state.filter = event.target.value; render(); }
-    if (event.target.id === "f-type") el("child-box").hidden = Number(event.target.value) !== 1;
+    if (event.target.id === "f-type") {
+      el("child-box").hidden = Number(event.target.value) !== 1;
+      el("duty-box").hidden = el("duty-box").disabled = !maySuspendDuty(event.target.value);
+    }
+    if (event.target.id === "f-duty") el("duty-details").hidden = !event.target.checked;
     if (event.target.id === "f-extended") el("ext-box").hidden = !event.target.checked;
   });
 

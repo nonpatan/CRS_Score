@@ -146,6 +146,12 @@
     .toolbar > button, .actions > button { flex:1 1 100%; }
   }
   .ack-comment-link { display:inline-flex; align-items:center; min-height:44px; color:var(--teal); white-space:nowrap; }
+  .score-fields { min-inline-size:0; border:1px solid var(--line); border-radius:9px; margin:12px 0 0; padding:12px; }
+  .score-fields legend { font-weight:600; padding:0 4px; }
+  .score-fields input:disabled { opacity:.5; cursor:not-allowed; }
+  .homeroom-meta { display:block; }
+  .parent-chip { margin-top:4px; }
+  .num { font-variant-numeric:tabular-nums; }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
 </head>
@@ -161,7 +167,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261226-2"></script>
+    <script src="../app-shell.js?v=20261227-1"></script>
   </header>
   <main class="academic-content">
     <div id="gate" class="card" hidden></div>
@@ -177,9 +183,11 @@ import {
   setEvalRoundStatus, upsertEvalTarget, deleteEvalTarget, addEvalAssignment,
   setEvalAssignmentRater, deleteEvalAssignment, reopenEvalAssignment,
   upsertEvalSection4, deleteEvalSection4, upsertEvalAttendanceSnapshots,
-  evalAssignmentProblems, evalDeptHeadsFor, evalSection4Check, evalScaleMax, buildEvalAttendanceSnapshot,
-  loadWorkContext, summarizeStaff, loadEvalRoundResults, evalDecisionLabel, evalThaiDateStr, publishEvalRound
-} from "../supabase-client.js?v=20261226-4";
+  upsertEvalParentResult, deleteEvalParentResult, refreshEvalHomeroom,
+  evalAssignmentProblems, evalDeptHeadsFor, evalSection4Check, evalScaleMax, buildEvalAttendanceSnapshot, evalHomeroomSplit,
+  loadWorkContext, summarizeStaff, loadEvalRoundResults, evalDecisionLabel, evalThaiDateStr, publishEvalRound,
+  computeEvalResult, evalParentDecisionMatches
+} from "../supabase-client.js?v=20261227-1";
 
 const session = await requireAuth();
 if (!session) {
@@ -215,6 +223,12 @@ if (!session) {
   const variantOf = code => variantSection()?.variants.find(variant => variant.code === code);
   const targetAssignments = id => (state.data?.assignments || []).filter(row => row.target_id === id);
   const targetEntry = id => (state.data?.section4 || []).find(row => row.target_id === id);
+  const targetParent = id => state.data?.parentResults?.find(row => row.target_id === id);
+  const parentSplit = (target, parentResult = targetParent(target.id)) =>
+    evalHomeroomSplit({ form:state.form, target, parentResult });
+  const hasParent = () => Boolean(evalHomeroomSplit({ form:state.form }));
+  const parentPending = split => split && (["missing","unknown"].includes(split.state) ||
+    (split.state !== "none" && split.respondents > split.students));
   const targetSnapshot = id => (state.data?.snapshots || []).find(row => row.target_id === id);
   const deptCandidates = targetStaffId => evalDeptHeadsFor(state.staff, state.deptPositions, targetStaffId);
   const deptChoice = (id, checked) => '<label class="picker-row"><input type="checkbox" data-role="dept" value="' +
@@ -223,19 +237,24 @@ if (!session) {
     form:state.form, round:state.data.round, targets:state.data.targets, assignments:state.data.assignments
   }) : [];
 
-  async function refresh(preferredId) {
-    state.rounds = await listEvalRounds();
+  async function refresh(preferredId, keepScores = null) {
+    const rounds = await listEvalRounds();
     const requested = preferredId || new URLSearchParams(location.search).get("round");
-    const selected = state.rounds.find(row => row.id === requested) || state.rounds[0] || null;
-    state.data = selected ? await loadEvalRoundAdmin(selected.id) : null;
-    state.form = selected ? await loadEvalForm(selected.form_id) : null;
-    state.resultData = selected && ["closed","published"].includes(selected.status)
+    const selected = rounds.find(row => row.id === requested) || rounds[0] || null;
+    const form = selected ? await loadEvalForm(selected.form_id) : null;
+    const data = selected ? await loadEvalRoundAdmin(selected.id, form) : null;
+    const resultData = selected && ["closed","published"].includes(selected.status)
       ? await loadEvalRoundResults(selected.id) : null;
+    const draft = keepScores && selected?.id === state.data?.round.id ?
+      [...(cardOf(keepScores.id)?.querySelectorAll(keepScores.fields) || [])].map(field => [field.id, field.value]) : [];
+    Object.assign(state, { rounds, form, data, resultData });
     const url = new URL(location.href);
     if (selected) url.searchParams.set("round", selected.id);
     else url.searchParams.delete("round");
     history.replaceState(null, "", url.pathname + url.search);
     render();
+    for (const [id, value] of draft) if (el(id)) el(id).value = value;
+    if (draft.length) updateParentEditor(cardOf(keepScores.id));
   }
   function renderRoundForm() {
     if (!state.showForm) return "";
@@ -293,6 +312,51 @@ if (!session) {
       '<div class="actions">' + actionButton("add-targets", "เพิ่มครูที่เลือก", "primary") +
       actionButton("close-picker", "ยกเลิก") + '</div></section>';
   }
+  function scoreField(id, label, attrs, value, help = "") {
+    return '<div class="field"><label for="' + id + '">' + esc(label) + '</label>' +
+      '<input id="' + id + '" ' + attrs + ' value="' + esc(value ?? "") + '" aria-describedby="' +
+      (help ? id + '-help ' : '') + id + '-error">' +
+      (help ? '<p class="hint" id="' + id + '-help">' + esc(help) + '</p>' : '') +
+      '<p class="field-error" id="' + id + '-error" role="alert"></p></div>';
+  }
+  function scoreInputs(id, prefix, variant, entry, { disabled = false } = {}) {
+    const attrs = ' type="number" inputmode="decimal" min="1" max="' + evalScaleMax(state.form.rules) +
+      '" step="0.01"' + (disabled ? ' disabled' : '') + (prefix === "parent" ? ' data-parent-score' : '');
+    const attr = 'data-' + prefix;
+    return scoreField(id + '-avg', variant.avg_label, attr + '="avg"' + attrs, entry?.avg_score) +
+      (variant.star_items || []).map((item, index) => scoreField(id + '-star-' + index, '★ ' + item.code + ' ' + item.label,
+        attr + '-star="' + esc(item.code) + '"' + attrs, entry?.star_values?.[item.code])).join("");
+  }
+  function parentStatusText(split, target) {
+    if (split.state === "missing") return "ยังไม่คีย์ผู้ปกครอง";
+    if (split.respondents > split.students) return "";
+    const count = split.respondents + " จาก " + split.students + " คน (" + split.percent + "%)";
+    const baseWeight = state.form.sections.find(section => section.code === split.sectionCode)?.weight;
+    const source = target.variant_code === "4ข" ? "สังเกตการสอน" : "นักเรียน";
+    return split.state === "counted" ?
+      count + " ถึงเกณฑ์ " + split.minPercent + "% · " + source + " " + split.sectionWeight + "% ผู้ปกครอง " + split.parentWeight + "%" :
+      count + " ไม่ถึง " + split.minPercent + "% · ส่วนที่ " + split.sectionCode + " คิดเต็ม " + baseWeight + "% ผลผู้ปกครองเป็นข้อมูลประกอบ";
+  }
+  function renderParentEditor(target) {
+    const entry = targetParent(target.id), split = parentSplit(target, entry);
+    if (!split) return "";
+    const attrs = 'data-target="' + esc(target.id) + '"';
+    const clear = entry ? actionButton("clear-parent", "ล้างผลผู้ปกครอง", "danger", attrs) : "";
+    if (split.state === "none") return entry ? '<div class="actions"><p class="hint">มีผลผู้ปกครองที่ไม่ใช้แล้ว</p>' + clear + '</div>' : "";
+    if (split.state === "unknown") return '<p class="banner warn">ยังไม่ได้ดึงห้องประจำชั้น</p>';
+    const variant = state.form.sections.find(section => section.code === split.parentCode)?.variants?.[0];
+    if (!variant) return '';
+    const prefix = "parent-" + esc(target.id);
+    return '<fieldset class="score-fields" data-parent-fields><legend>ผลผู้ปกครอง (' + esc(split.parentCode) + ')</legend>' +
+      scoreField(prefix + '-respondents', "จำนวนผู้ตอบ", 'data-parent="respondents" type="number" inputmode="numeric" min="0" max="' +
+        split.students + '" step="1"', entry?.respondents, "จากนักเรียน " + split.students + " คน นับ 1 คำตอบต่อนักเรียน 1 คน") +
+      '<p data-parent-status class="banner ' + (split.state === "counted" ? "ok" : "warn") +
+        '" role="status"' + (split.respondents > split.students ? ' hidden' : '') + '>' + esc(parentStatusText(split, target)) + '</p>' +
+      scoreInputs(prefix, "parent", variant, entry, { disabled:entry?.respondents != null && split.respondents === 0 }) +
+      '<div class="field"><label for="' + prefix + '-note">หมายเหตุ</label><textarea data-parent="note" id="' + prefix + '-note">' +
+      esc(entry?.note || "") + '</textarea></div><div class="actions">' +
+      actionButton("save-parent", "บันทึกผลผู้ปกครอง", "ghost", attrs) + clear + '</div></fieldset>';
+  }
   function renderTarget(target) {
     const round = state.data.round, mine = targetAssignments(target.id);
     const deptSection = state.form.sections.find(section => section.kind === "dept_head");
@@ -339,7 +403,16 @@ if (!session) {
     if (round.status === "open" || round.status === "closed") {
       html += '<div class="mini"><h3>คีย์ผลส่วนที่ 4' + (variant ? " · " + esc(variant.code) : "") + '</h3>';
       if (!variant) html += '<p class="banner warn">เลือกแบบ 4ก/4ข ก่อนคีย์ผล</p>';
-      else {
+      else if (hasParent()) {
+        const prefix = "s4-" + esc(target.id), attrs = 'data-target="' + esc(target.id) + '"';
+        html += '<fieldset class="score-fields"><legend>ผลส่วนที่ 4 · ' + esc(variant.code + " " + variant.title) + '</legend>' +
+          scoreField(prefix + '-respondents', variant.respondent_label, 'data-s4="respondents" type="number" inputmode="numeric" min="0" step="1"',
+            entry?.respondents) + scoreInputs(prefix, "s4", variant, entry) +
+          '<div class="field"><label for="' + prefix + '-note">หมายเหตุ</label><textarea data-s4="note" id="' + prefix + '-note">' +
+          esc(entry?.note || "") + '</textarea></div><div class="actions">' +
+          actionButton("save-section4", "บันทึกส่วนที่ 4", "ghost", attrs) +
+          (entry ? actionButton("clear-section4", "ล้างค่าส่วนที่ 4", "danger", attrs) : '') + '</div></fieldset>';
+      } else {
         const maxScore = evalScaleMax(state.form.rules);
         html += '<div class="row2"><div class="field"><label>' + esc(variant.avg_label) +
           '</label><input data-s4="avg" type="number" inputmode="decimal" min="1" max="' + maxScore + '" step="0.01" value="' +
@@ -357,25 +430,27 @@ if (!session) {
             'data-target="' + esc(target.id) + '"') +
           (entry ? actionButton("clear-section4", "ล้างค่าส่วนที่ 4", "danger",
             'data-target="' + esc(target.id) + '"') : '') + '</div>';
-        if (entry && check) html += '<p class="banner ' + (check.pendingStars?.length ? "warn" : check.pass ? "ok" : "err") + '">' +
+      }
+      if (entry && check) html += '<p class="banner ' + (check.pendingStars?.length ? "warn" : check.pass ? "ok" : "err") + '">' +
           (check.pendingStars?.length ? "รอตรวจเพิ่มข้อ ★ " + esc(check.pendingStars.join(", ")) : check.pass ? "ผ่านส่วนที่ 4" : "ไม่ผ่านส่วนที่ 4" +
             (check.starFails.length ? " · ★ " + esc(check.starFails[0]) + " ได้ " +
               Number(entry.star_values[check.starFails[0]]).toFixed(2) +
               " (≤ " + Number(state.form.rules.star_fail_max).toFixed(2) + ")" : " · ค่าเฉลี่ยต่ำกว่าเกณฑ์")) +
           '</p>';
-      }
-      html += '</div>';
+      html += renderParentEditor(target) + '</div>';
     }
     return html + '</article>';
   }
   function renderProgress() {
     const targets = state.data.targets, sections = state.form.sections;
+    const parent = hasParent();
     const unsent = target => targetAssignments(target.id).some(row => row.status !== "submitted") ||
-      (variantSection() && !targetEntry(target.id));
+      (variantSection() && !targetEntry(target.id)) || (parent && parentPending(parentSplit(target)));
     const done = targets.filter(target => !unsent(target)).length;
     const noSection4 = variantSection() ? targets.filter(target => !targetEntry(target.id)).length : 0;
     let html = '<section class="card"><h2>ความคืบหน้า</h2><div class="kpis">' +
       [[targets.length,"ครูในรอบ"],[done,"ส่งครบทุกส่วน"],[targets.length - done,"ยังค้าง"],[noSection4,"ยังไม่คีย์ส่วนที่ 4"]]
+        .concat(parent ? [[targets.filter(target => parentSplit(target)?.state === "missing").length,"ยังไม่คีย์ผู้ปกครอง"]] : [])
         .map(([number,label]) => '<div class="kpi"><b>' + number + '</b><span>' + label + '</span></div>').join("") +
       '</div>';
     if (!targets.length) return html + '<div class="empty">ยังไม่มีครูในรอบนี้</div></section>';
@@ -390,6 +465,12 @@ if (!session) {
         if (section.kind === "summary_entry") {
           const entry = targetEntry(target.id);
           html += '<td>' + (entry ? esc(entry.variant_code) + ' · ' + Number(entry.avg_score).toFixed(2) : "ยังไม่คีย์") + '</td>';
+        } else if (section.kind === "parent_survey") {
+          const split = parentSplit(target), entry = targetParent(target.id);
+          html += '<td class="num">' + (!split ? "—" : split.state === "none" ? "ไม่ใช่ครูประจำชั้น" :
+            split.state === "unknown" ? "ยังไม่ได้ดึงห้อง" : split.state === "missing" ? "ยังไม่คีย์" :
+            split.respondents > split.students ? "ผู้ตอบเกินจำนวนนักเรียน" :
+            split.respondents + '/' + split.students + ' · ' + (entry.avg_score == null ? "—" : Number(entry.avg_score).toFixed(2))) + '</td>';
         } else {
           const matching = rows.filter(row => row.section_code === section.code);
           const sent = matching.filter(row => row.status === "submitted").length;
@@ -489,10 +570,21 @@ if (!session) {
       renderNextStep(round) + '</section>';
   }
   // แถวสรุปต่อครู + เปิดตัวแก้ทีละคน (เดิมกางฟอร์มทุกคนพร้อมกัน ~490px/คน — ครูจริง 18 คนยาวเกือบหมื่นพิกเซล)
+  function parentChip(split) {
+    if (!split || split.state === "none") return "";
+    const status = split.state === "unknown" ? "ยังไม่ได้ดึงห้องประจำชั้น" :
+      split.state === "missing" ? "ยังไม่คีย์ผู้ปกครอง" :
+      split.respondents > split.students ? "ผู้ตอบเกินจำนวนนักเรียน" :
+      "ผู้ปกครอง " + split.respondents + "/" + split.students +
+        (split.state === "counted" ? " · คิดคะแนน" : " · ไม่ถึง " + split.minPercent + "%");
+    return '<br><span class="chip parent-chip ' +
+      (split.state === "counted" && !parentPending(split) ? "ok" : "warn") + '">' + esc(status) + '</span>';
+  }
   function renderTeachers(round) {
     const deptSection = state.form.sections.find(section => section.kind === "dept_head");
     const peerSection = state.form.sections.find(section => section.kind === "peer");
     const keying = round.status === "open" || round.status === "closed";
+    const canRefreshRooms = hasParent() && ["setup","open"].includes(round.status);
     const issue = problems();
     const head = '<div class="trow thead"><span>ครู</span><span>หัวหน้าฝ่าย</span><span>เพื่อนครู</span><span>ส่วนที่ 4</span><span>สถานะ</span><span></span></div>';
     const rows = state.data.targets.map(target => {
@@ -501,6 +593,10 @@ if (!session) {
       const peers = mine.filter(row => row.section_code === peerSection?.code).map(row => staffName(row.rater_staff_id));
       const mineIssues = issue.filter(row => row.targetId === target.id).map(row => row.message.replace(/^ส่วน \S+: /, ""));
       const entry = targetEntry(target.id);
+      const split = parentSplit(target);
+      const rooms = split && target.homeroom_rooms?.length ? '<span class="meta homeroom-meta">ครูประจำชั้น ' +
+        esc(target.homeroom_rooms.map(room => room.grade_level + "/" + room.classroom).join(", ")) +
+        ' · นักเรียน ' + split.students + ' คน</span>' : "";
       let status;
       if (round.status === "setup") status = mineIssues.length
         ? '<span class="chip warn" title="' + esc(mineIssues.join(" · ")) + '">' + esc(mineIssues[0]) + (mineIssues.length > 1 ? " (+" + (mineIssues.length - 1) + ")" : "") + '</span>'
@@ -509,12 +605,12 @@ if (!session) {
       const open = state.editingTarget === target.id;
       const label = round.status === "setup" ? (mineIssues.length ? "จัด" : "แก้") : keying ? (entry ? "แก้ส่วนที่ 4" : "คีย์ส่วนที่ 4") : "";
       let html = '<div class="trow' + (open ? " open" : "") + '" id="row-' + esc(target.id) + '">' +
-        '<span class="who"><b>' + esc(staffName(target.staff_id)) + '</b>' + (target.workload ? '<span class="muted">' + esc(target.workload) + '</span>' : "") + '</span>' +
+        '<span class="who"><b>' + esc(staffName(target.staff_id)) + '</b>' + rooms + (target.workload ? '<span class="muted">' + esc(target.workload) + '</span>' : "") + '</span>' +
         '<span class="cell"' + (depts.length ? ' title="' + esc(depts.map(staffName).join(", ")) + '"' : '') + '><span class="cell-label">หัวหน้าฝ่าย </span>' +
         (depts.length ? depts.length + ' คน' : '<span class="muted">—</span>') + '</span>' +
         '<span class="cell"><span class="cell-label">เพื่อนครู: </span>' + (peers.length ? esc(peers.join(", ")) : '<span class="muted">—</span>') + '</span>' +
         '<span class="cell"><span class="cell-label">ส่วนที่ 4: </span>' + esc(target.variant_code || "—") + (entry ? " · " + Number(entry.avg_score).toFixed(2) : "") + '</span>' +
-        '<span class="cell">' + status + '</span>' +
+        '<span class="cell">' + status + (keying ? parentChip(split) : "") + '</span>' +
         '<span class="act">' + (label ? actionButton(open ? "close-editor" : "open-editor", open ? "ปิด" : label, open ? "ghost" : (round.status === "setup" && mineIssues.length) || (keying && !entry) ? "primary" : "ghost",
           'data-target="' + esc(target.id) + '" aria-expanded="' + open + '"') : "") + '</span></div>';
       if (open) html += '<div class="editor">' + renderTarget(target) + '</div>';
@@ -522,7 +618,9 @@ if (!session) {
     }).join("");
     const title = round.status === "setup" ? "ครูและผู้ประเมิน" : "ครู · ผู้ประเมิน · ส่วนที่ 4";
     return '<section class="card"><div class="toolbar"><h2 style="flex:1;margin:0">' + title + '</h2>' +
-      (round.status === "setup" ? actionButton("open-picker", "＋ เลือกครูเข้ารอบ", state.data.targets.length ? "ghost" : "primary") : "") + '</div>' +
+      (round.status === "setup" ? actionButton("open-picker", "＋ เลือกครูเข้ารอบ", state.data.targets.length ? "ghost" : "primary") : "") +
+      (canRefreshRooms ? actionButton("refresh-homeroom", "ดึงห้องประจำชั้นใหม่", "ghost", 'aria-describedby="homeroom-help"') : "") + '</div>' +
+      (canRefreshRooms ? '<p class="hint" id="homeroom-help">ใช้เมื่อครูประจำชั้นเปลี่ยนหรือเด็กย้ายห้อง ระบบดึงให้เองตอนกดเริ่มรอบ</p>' : "") +
       '<p class="hint">' + (state.data.targets.length ? "ครูในรอบ " + state.data.targets.length + " คน" +
         (round.status === "setup" ? " · กด “จัด” เพื่อเลือกผู้ประเมินทีละคน" : "") : "ยังไม่มีครูในรอบนี้") + '</p>' +
       renderPicker() + (state.data.targets.length ? '<div class="tlist">' + head + rows + '</div>' : "") + '</section>';
@@ -552,6 +650,7 @@ if (!session) {
     el("app").innerHTML = html;
     el("app").hidden = false;
     updatePickCount();
+    if (state.editingTarget) updateParentEditor(cardOf(state.editingTarget));
   }
   function updatePickCount() {
     const box = el("pick-count");
@@ -671,28 +770,120 @@ if (!session) {
     if (nextId) { state.editingTarget = nextId; render(); el("row-" + nextId)?.scrollIntoView({ block:"nearest" }); }
     toast(nextId ? "บันทึกแล้ว · เปิดคนถัดไปที่ยังจัดไม่ครบ" : "บันทึกการจัดผู้ประเมินแล้ว");
   }
+  const scoreFields = {
+    s4:'[data-s4], [data-s4-star]',
+    parent:'[data-parent], [data-parent-star]'
+  };
+  const scoreError = (value, label, max) =>
+    /^\d+(?:\.\d{1,2})?$/.test(value) && Number(value) >= 1 && Number(value) <= max ? "" :
+      label + " ต้องอยู่ 1.00–" + max.toFixed(2) + " และทศนิยมไม่เกิน 2 ตำแหน่ง";
+  function setScoreError(field, message) {
+    const error = field.id && el(field.id + "-error");
+    if (error && error.textContent !== message) error.textContent = message;
+    if (message) field.setAttribute("aria-invalid", "true");
+    else field.removeAttribute("aria-invalid");
+  }
+  function readScores(card, prefix, variant) {
+    const max = evalScaleMax(state.form.rules);
+    const avg = card.querySelector('[data-' + prefix + '="avg"]');
+    const stars = (variant.star_items || []).map(item => ({
+      item, field:card.querySelector('[data-' + prefix + '-star="' + item.code + '"]')
+    }));
+    const errors = [[avg, scoreError(avg.value.trim(), "ค่าเฉลี่ยรวม", max)]].concat(stars.map(({ item, field }) =>
+      [field, scoreError(field.value.trim(), "★ " + item.code, max)]));
+    return { errors, avgScore:Number(avg.value), starValues:Object.fromEntries(stars.map(({ item, field }) =>
+      [item.code, Number(field.value)])) };
+  }
+  const parentCountError = (field, students) => !/^\d+$/.test(field.value) ?
+    "ใส่จำนวนผู้ตอบเป็นจำนวนเต็มตั้งแต่ 0 ถึง " + students + " คน" :
+    Number(field.value) > students ? "ผู้ตอบต้องไม่เกินจำนวนนักเรียน " + students + " คน" : "";
+  function updateParentEditor(card) {
+    const field = card?.querySelector('[data-parent="respondents"]');
+    if (!field) return;
+    const target = state.data.targets.find(row => row.id === card.dataset.target);
+    const split = parentSplit(target, field.value === "" ? null : { respondents:field.value });
+    const error = field.value !== "" || field.validity.badInput ? parentCountError(field, split.students) : "";
+    setScoreError(field, error);
+    const status = card.querySelector("[data-parent-status]");
+    status.hidden = Boolean(error);
+    const message = error ? "" : parentStatusText(split, target);
+    if (status.textContent !== message) status.textContent = message;
+    status.classList.toggle("ok", !error && split.state === "counted");
+    status.classList.toggle("warn", Boolean(error) || split.state !== "counted");
+    for (const score of card.querySelectorAll("[data-parent-score]")) {
+      score.disabled = field.value !== "" && split.respondents === 0;
+      if (score.disabled) setScoreError(score, "");
+    }
+  }
+  async function refreshScores(id, keep) {
+    await refresh(state.data.round.id, { id, fields:scoreFields[keep] });
+  }
   async function saveSection4(id) {
     const card = cardOf(id), target = state.data.targets.find(row => row.id === id);
     const variant = variantOf(target.variant_code);
-    const avg = card.querySelector('[data-s4="avg"]').value.trim();
-    const respondents = card.querySelector('[data-s4="respondents"]').value.trim();
-    const starValues = {};
-    const errors = [];
-    const maxScore = evalScaleMax(state.form.rules);
-    const validScore = value => /^\d+(?:\.\d{1,2})?$/.test(value) && Number(value) >= 1 && Number(value) <= maxScore;
-    if (!validScore(avg)) errors.push("ค่าเฉลี่ยรวมต้องอยู่ 1.00–" + maxScore.toFixed(2) + " และทศนิยมไม่เกิน 2 ตำแหน่ง");
-    for (const item of variant.star_items || []) {
-      const value = card.querySelector('[data-s4-star="' + item.code + '"]').value.trim();
-      if (!validScore(value)) errors.push("★ " + item.code + " ต้องอยู่ 1.00–" + maxScore.toFixed(2) + " และทศนิยมไม่เกิน 2 ตำแหน่ง");
-      else starValues[item.code] = Number(value);
+    const count = card.querySelector('[data-s4="respondents"]');
+    const respondents = count.value.trim();
+    const { errors, avgScore, starValues } = readScores(card, "s4", variant);
+    errors.push([count, /^\d+$/.test(respondents) ? "" : variant.respondent_label + " ต้องเป็นจำนวนเต็มตั้งแต่ 0"]);
+    const firstInvalid = errors.find(([, message]) => message);
+    if (hasParent()) {
+      for (const [field, message] of errors) setScoreError(field, message);
+      if (firstInvalid) { firstInvalid[0].focus(); return; }
+    } else {
+      card.querySelector('[data-problem="section4"]').textContent =
+        errors.map(([, message]) => message.replace("รวม ต้อง", "รวมต้อง")).filter(Boolean).join(" · ");
+      if (firstInvalid) return;
     }
-    if (!/^\d+$/.test(respondents)) errors.push(variant.respondent_label + " ต้องเป็นจำนวนเต็มตั้งแต่ 0");
-    card.querySelector('[data-problem="section4"]').textContent = errors.join(" · ");
-    if (errors.length) return;
-    await upsertEvalSection4({ target_id:id, variant_code:variant.code, avg_score:Number(avg),
+    await upsertEvalSection4({ target_id:id, variant_code:variant.code, avg_score:avgScore,
       star_values:starValues, respondents:Number(respondents),
       note:card.querySelector('[data-s4="note"]').value.trim() || null });
-    await refresh(state.data.round.id); toast("บันทึกส่วนที่ 4 แล้ว");
+    await refreshScores(id, "parent"); toast("บันทึกส่วนที่ 4 แล้ว");
+  }
+  async function saveParent(id) {
+    const card = cardOf(id), target = state.data.targets.find(row => row.id === id);
+    const split = parentSplit(target);
+    const count = card.querySelector('[data-parent="respondents"]');
+    const countError = parentCountError(count, split.students);
+    setScoreError(count, countError);
+    if (countError) { count.focus(); return; }
+    const respondents = Number(count.value);
+    const variant = state.form.sections.find(section => section.code === split.parentCode).variants[0];
+    const { errors, avgScore, starValues } = respondents === 0 ? { errors:[], avgScore:null, starValues:{} } :
+      readScores(card, "parent", variant);
+    for (const [field, message] of errors) setScoreError(field, message);
+    const firstInvalid = errors.find(([, message]) => message);
+    if (firstInvalid) { firstInvalid[0].focus(); return; }
+    await upsertEvalParentResult({ target_id:id, respondents, avg_score:avgScore, star_values:starValues,
+      note:card.querySelector('[data-parent="note"]').value.trim() || null });
+    await refreshScores(id, "s4"); toast("บันทึกผลผู้ปกครองแล้ว");
+  }
+  function parentCloseWarnings() {
+    return state.data.targets.flatMap(target => {
+      const split = parentSplit(target);
+      if (!split || split.state === "none") return [];
+      const teacher = staffName(target.staff_id) + ": ";
+      if (split.state === "unknown") return [teacher + "ยังไม่ได้ดึงห้องประจำชั้น (" + split.parentCode + ")"];
+      if (split.state === "missing") return [teacher + "ยังไม่คีย์ผลผู้ปกครอง (" + split.parentCode + ")"];
+      if (split.respondents > split.students) return [teacher + "ผู้ตอบเกินจำนวนนักเรียน กรุณาแก้ผลผู้ปกครอง (" + split.parentCode + ")"];
+      return split.state === "below" ? [teacher + "ผู้ปกครองตอบ " + split.respondents + "/" + split.students +
+        " ไม่ถึง " + split.minPercent + "% จะไม่คิดคะแนน " + split.parentCode] : [];
+    });
+  }
+  async function checkParentBeforePublish(roundId) {
+    const data = await loadEvalRoundResults(roundId);
+    const toReview = data.targets.filter(target => {
+      const saved = data.decisions.find(row => row.target_id === target.id)?.computed;
+      if (!saved) return true;
+      const live = computeEvalResult({ form:data.form, target,
+        assignments:data.assignments.filter(row => row.target_id === target.id), responses:data.responses,
+        section4:data.section4.find(row => row.target_id === target.id),
+        parentResult:data.parentResults.find(row => row.target_id === target.id),
+        rechecks:data.rechecks.filter(row => row.target_id === target.id),
+        roundNo:Number(data.round.round_no), history:data.histories[target.id] });
+      return !evalParentDecisionMatches(data.form, live, saved);
+    });
+    if (toReview.length) throw new Error("กรุณาตรวจและยืนยันผลส่วนที่ 4ค ใหม่ก่อนประกาศผล: " +
+      toReview.map(target => staffName(target.staff_id)).join(", "));
   }
   async function previewAttendance() {
     const round = state.data.round;
@@ -717,9 +908,31 @@ if (!session) {
     render();
     el("attendance-card").scrollIntoView({ block:"start" });
   }
-  async function run(handler) {
+  let savingScores = false;
+  async function run(handler, scoreButton = null) {
+    const picker = scoreButton && el("round-select");
+    if (scoreButton) {
+      savingScores = true;
+      scoreButton.disabled = true;
+      scoreButton.setAttribute("aria-busy", "true");
+      if (picker) picker.disabled = true;
+    }
     try { await handler(); }
     catch (error) { toast(error.message || "ดำเนินการไม่สำเร็จ", true); }
+    finally {
+      if (scoreButton) {
+        savingScores = false;
+        scoreButton.disabled = false;
+        scoreButton.removeAttribute("aria-busy");
+        if (picker) picker.disabled = false;
+        if (document.activeElement === document.body) {
+          const { action, target } = scoreButton.dataset;
+          const replacement = el("app").querySelector('[data-action="' + action + '"]' +
+            (target ? '[data-target="' + CSS.escape(target) + '"]' : ''));
+          (replacement || cardOf(target)?.querySelector("button.ghost"))?.focus({ preventScroll:true });
+        }
+      }
+    }
   }
   el("btn-signout")?.addEventListener("click", event => { event.preventDefault(); signOut(); });
   const canDepartment = await checkDepartment("บุคลากร");
@@ -751,6 +964,8 @@ if (!session) {
         esc(error.message) + '</div>';
     }
     el("app").addEventListener("input", event => {
+      if (event.target.matches('[data-parent="respondents"]')) updateParentEditor(event.target.closest(".teacher-card"));
+      else if (event.target.matches(".score-fields input[aria-invalid]")) setScoreError(event.target, "");
       if (event.target.id === "staff-search") {
         state.search = event.target.value.toLowerCase();
         el("picker").querySelectorAll(".picker-row").forEach(row => {
@@ -779,8 +994,9 @@ if (!session) {
     });
     el("app").addEventListener("click", event => {
       const button = event.target.closest("[data-action]");
-      if (!button || button.disabled) return;
+      if (!button || button.disabled || savingScores) return;
       const action = button.dataset.action, id = button.dataset.target;
+      const scoreButton = hasParent() && ["save-section4","clear-section4","save-parent","clear-parent","refresh-homeroom","publish-round"].includes(action) ? button : null;
       run(async () => {
         if (action === "new-round" || action === "edit-round") {
           state.showForm = true; state.editing = action === "edit-round"; render();
@@ -851,7 +1067,18 @@ if (!session) {
             message:"ผลที่คีย์ของ " + staffName(state.data.targets.find(row => row.id === id).staff_id) +
               " จะถูกลบ เพื่อให้เปลี่ยนแบบ 4ก/4ข ได้",
             okLabel:"ล้างค่า", danger:true })) return;
-          await deleteEvalSection4(id); await refresh(state.data.round.id); toast("ล้างค่าส่วนที่ 4 แล้ว");
+          await deleteEvalSection4(id); await refreshScores(id, "parent"); toast("ล้างค่าส่วนที่ 4 แล้ว");
+        } else if (action === "save-parent") await saveParent(id);
+        else if (action === "clear-parent") {
+          const target = state.data.targets.find(row => row.id === id);
+          if (!await window.crsAskConfirm({ title:"ล้างผลผู้ปกครอง",
+            message:"ผลผู้ปกครองของ " + staffName(target.staff_id) + " จะถูกลบ",
+            okLabel:"ล้างผลผู้ปกครอง", danger:true })) return;
+          await deleteEvalParentResult(id); await refreshScores(id, "s4"); toast("ล้างผลผู้ปกครองแล้ว");
+        } else if (action === "refresh-homeroom") {
+          const count = await refreshEvalHomeroom(state.data.round.id);
+          await refresh(state.data.round.id, { id:state.editingTarget, fields:scoreFields.s4 + ", " + scoreFields.parent });
+          toast(count ? "อัปเดต " + count + " คน" : "ไม่มีอะไรเปลี่ยน");
         } else if (action === "start-round") {
           if (!await window.crsAskConfirm({ title:"เริ่มรอบประเมิน",
             message:"เริ่มรอบแล้วเปลี่ยนฉบับ/ผอ. และเอาครูออกไม่ได้ ผู้ประเมินจะเริ่มกรอกได้",
@@ -890,6 +1117,7 @@ if (!session) {
             if (variantSection() && !targetEntry(target.id)) pending.push(staffName(target.staff_id) + ": ยังไม่คีย์ส่วนที่ 4");
             if (!targetSnapshot(target.id)) pending.push(staffName(target.staff_id) + ": ยังไม่ล็อกตัวเลข");
           }
+          pending.push(...parentCloseWarnings());
           if (!await window.crsAskConfirm({ title:"ปิดรับคะแนน",
             message:pending.length ? "รายการค้าง: " + pending.join(" · ") : "ผู้ประเมินจะส่งคะแนนเพิ่มไม่ได้จนกว่าจะเปิดรับอีกครั้ง",
             okLabel:"ปิดรับคะแนน" })) return;
@@ -904,10 +1132,12 @@ if (!session) {
           if (!await window.crsAskConfirm({ title:"ประกาศผลรอบ " + roundLabel(state.data.round),
             message:"ครูทุกคนในรอบจะเห็นผลของตัวเองทันที และแก้ผลไม่ได้อีก",
             requireText:"ประกาศผล", danger:false, okLabel:"ประกาศผล" })) return;
+          const roundId = state.data.round.id;
+          if (hasParent()) await checkParentBeforePublish(roundId);
           await publishEvalRound(state.data.round.id);
-          await refresh(state.data.round.id); toast("ประกาศผลแล้ว");
+          await refresh(roundId); toast("ประกาศผลแล้ว");
         }
-      });
+      }, scoreButton);
     });
   }
 }
