@@ -33,6 +33,26 @@ export function cardIneligibleReason(student, isTempStudentNo, isAutoAbsentStude
   return "";
 }
 
+export const roomKey = ({ grade_level, classroom }) => grade_level + "\u0000" + classroom;
+
+export function sortCardRoster(students, placements, rooms) {
+  const roomOrder = new Map(rooms.map((room, index) => [
+    roomKey(room), { index, label: room.grade_level + "/" + room.classroom }
+  ]));
+  const roomOf = new Map();
+  for (const placement of placements) {
+    const room = roomOrder.get(roomKey(placement));
+    const previous = roomOf.get(placement.student_id);
+    // ถ้ามีหลาย placement ให้ใช้ห้องแรกตามลำดับเดียวกับตัวเลือกห้อง
+    if (room && (!previous || room.index < previous.index)) roomOf.set(placement.student_id, room);
+  }
+  const compareNumbers = new Intl.Collator("th", { numeric: true }).compare;
+  return [...students].sort((a, b) =>
+    (roomOf.get(a.id)?.index ?? rooms.length) - (roomOf.get(b.id)?.index ?? rooms.length) ||
+    compareNumbers(a.student_no, b.student_no) || a.id.localeCompare(b.id)
+  ).map(student => ({ ...student, roomLabel: roomOf.get(student.id)?.label ?? "" }));
+}
+
 export function printSheets(students, includeBacks) {
   const sheets = [];
   for (let start = 0; start < students.length; start += CARDS_PER_SHEET) {

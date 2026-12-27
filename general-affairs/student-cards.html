@@ -141,7 +141,7 @@
       <a href="card.html">สแกนบัตรนักเรียน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </nav>
-    <script src="../app-shell.js?v=20261227-5"></script>
+    <script src="../app-shell.js?v=20261227-6"></script>
   </header>
   <main class="academic-content">
     <p id="local-warning" class="warning" hidden>QR ใช้ได้เฉพาะเครื่องนี้ ห้ามแจกบัตร</p>
@@ -222,12 +222,11 @@ import {
 } from "../supabase-client.js?v=20261227-3";
 import { escapeHtml } from "./asset-core.js?v=20261225-1";
 import {
-  CARDS_PER_SHEET, STUDENT_PHOTO_BUCKET, cardIneligibleReason, studentCardUrl, printSheets,
+  CARDS_PER_SHEET, STUDENT_PHOTO_BUCKET, cardIneligibleReason, studentCardUrl, printSheets, roomKey, sortCardRoster,
   issueStudentCards, signStudentPhotos, preparePrintPhotos
-} from "./student-card-core.js?v=20261227-5";
+} from "./student-card-core.js?v=20261227-6";
 
 const el = id => document.getElementById(id);
-const roomKey = ({ grade_level, classroom }) => grade_level + "\u0000" + classroom;
 const byStudentId = rows => new Map(rows.map(row => [row.student_id, row]));
 const printArea = el("print-area");
 const settingsKeys = { phone: "student_card_phone", address: "student_card_address" };
@@ -241,6 +240,7 @@ const badgeIcon = {
 };
 const expectedErrors = new Set(["42501", "22023", "55000", "P0002"]);
 let placements = [];
+let rooms = [];
 let students = [];
 let schoolName = "";
 let canEditSettings = false;
@@ -298,12 +298,14 @@ function cardBadge(card) {
 }
 
 function renderRoster() {
+  const showRoom = !el("room").value;
   el("student-list").innerHTML = students.map((student, index) => `
     <li class="student-row" data-row="${index}">
       <label class="check">
         <input type="checkbox" data-select ${student.selected ? "checked" : ""}
           ${student.blocked ? 'disabled aria-describedby="block-' + index + '"' : ""}>
-        <span><span class="student-no">${escapeHtml(student.student_no)}</span><strong>${escapeHtml(student.name)}</strong></span>
+        <span><span class="student-no">${escapeHtml(showRoom && student.roomLabel
+          ? student.roomLabel + " · " + student.student_no : student.student_no)}</span><strong>${escapeHtml(student.name)}</strong></span>
       </label>
       <button type="button" class="danger" data-replace ${student.card ? "" : "hidden"} ${student.blocked ? "disabled" : ""}
         aria-label="ออกใบใหม่ให้ ${escapeHtml(student.name)}">ออกใบใหม่</button>
@@ -346,12 +348,12 @@ async function loadRoom() {
     if (request !== roomRequest) return;
     if (roster.error || photos.error) throw roster.error || photos.error;
     const profilePhotos = byStudentId(photos.data);
-    students = roster.data.map(row => {
+    students = sortCardRoster(roster.data, group, rooms).map(row => {
       const blocked = cardIneligibleReason(row, isTempStudentNo, isAutoAbsentStudent);
       const card = cards.get(row.id);
       const photoPath = profilePhotos.get(row.id)?.photo_path;
       return { ...row, card, photoPath, blocked, selected: !blocked && (selection.get(row.id) ?? Boolean(photoPath && !card)) };
-    }).sort((a, b) => a.student_no.localeCompare(b.student_no, "th", { numeric: true }) || a.id.localeCompare(b.id));
+    });
     feedback("roster-status", !students.length ? "ยังไม่มีนักเรียนในรายการนี้"
       : students.every(student => !student.photoPath) ? "ยังไม่มีรูปในรายการนี้ เลือกนักเรียนเองได้เพื่อพิมพ์บัตรแบบเว้นกรอบรูป" : "");
   } catch {
@@ -408,7 +410,8 @@ async function initialize(session) {
   }
   el("settings-readonly").hidden = canEditSettings;
   el("save-settings").hidden = !canEditSettings;
-  for (const room of roomsFromPlacements(placements, year)) {
+  rooms = roomsFromPlacements(placements, year);
+  for (const room of rooms) {
     el("room").add(new Option(room.grade_level + "/" + room.classroom, roomKey(room)));
   }
   el("access-panel").hidden = true;

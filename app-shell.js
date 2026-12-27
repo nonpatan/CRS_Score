@@ -1140,9 +1140,17 @@ function syncFinanceKpiTones() {
     return target.href;
   };
   const [departmentGroup, adminGroup] = MODULES.system.groups;
+  const [scanPage, scanLabel] = MODULES["general-affairs"].groups
+    .flatMap(group => group.items).find(([href]) => href === "card.html");
+  const scan = Object.freeze({
+    href: menuUrl("general-affairs/" + scanPage),
+    label: scanLabel,
+    icon: icon('<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M8 8h3v3H8zM14 8h2v2M8 14h2v2M14 14h2v2"/>')
+  });
   // เปิดข้อมูลก่อน guard: dashboard ใช้หน้าตาเดิม แต่เมนูมาจาก MODULES ที่เดียว
   Object.defineProperty(window, "crsShellMenu", { value: Object.freeze({
     dashboard: Object.freeze({ href: menuUrl("dashboard.html"), label: "ภาพรวม", icon: dashboardIcon }),
+    scan,
     signout: Object.freeze({ label: signoutLabel, icon: signoutIcon, className: "crs-signout" }),
     departmentsLabel: departmentGroup.label,
     departments: Object.freeze(departmentGroup.items.map(([href, label, metadata]) => Object.freeze({
@@ -1181,20 +1189,34 @@ function syncFinanceKpiTones() {
     if (!window.matchMedia || !document.body) return;
     const narrow = window.matchMedia("(max-width: 1023px)");
     const isHome = window.location.pathname === new URL(dashboardUrl).pathname;
+    const isScanPage = window.location.pathname === new URL(scan.href).pathname;
     const countPrefix = "crs.my-alerts-count:";
     const maxCountAge = 30 * 60 * 1000;
     const styles = document.createElement("style");
     styles.textContent = `
-      .staff-bottom-nav { display:none; }
+      .staff-bottom-nav, a.crs-side-scan { display:none; }
+      @media screen and (min-width:1024px) {
+        a.crs-side-scan {
+          --scan-mint:var(--shell-mint,var(--mint,#7fe0c4));
+          --scan-ink:var(--shell-emerald-night,var(--emerald-night,#04241d));
+          position:relative; box-sizing:border-box; display:flex; align-items:center; gap:10px; flex:none;
+          min-height:46px; margin:0 0 8px; padding:0 12px; border-radius:13px;
+          background:var(--scan-mint); color:var(--scan-ink); font-size:15px; font-weight:700; text-decoration:none;
+        }
+        .shell-sidebar a.crs-side-scan { margin:12px 4px 0; }
+        a.crs-side-scan svg { width:22px; height:22px; flex:none; }
+        a.crs-side-scan:hover { text-decoration:underline; }
+        a.crs-side-scan:focus-visible { outline:2px solid var(--scan-mint); outline-offset:2px; }
+      }
       @media screen and (max-width:1023px) {
-        .staff-nav-ready { --shell-bottom-bar:calc(82px + env(safe-area-inset-bottom)); scroll-padding-bottom:var(--shell-bottom-bar); }
+        .staff-nav-ready { --shell-bottom-bar:calc(92px + env(safe-area-inset-bottom)); scroll-padding-bottom:var(--shell-bottom-bar); }
         .staff-nav-ready body:not(:has(#dashboard-title))::after { content:""; display:block; height:var(--shell-bottom-bar); }
         .staff-nav-ready main:has(> .dash-grid) { padding-bottom:var(--shell-bottom-bar); }
         .staff-menu-ready header .nav, .staff-menu-ready main button[data-dashboard-signout] { display:none !important; }
         .staff-bottom-nav {
           --staff-nav-bg:#04241d; --staff-nav-active:#7fe0c4; --staff-nav-ink:#fff;
           box-sizing:border-box; position:fixed; inset:auto 12px calc(12px + env(safe-area-inset-bottom));
-          z-index:8; display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+          z-index:8; display:grid; grid-template-columns:repeat(5,minmax(0,1fr));
           gap:4px; max-width:560px; margin-inline:auto; padding:6px; border-radius:22px;
           background:var(--staff-nav-bg); box-shadow:0 12px 30px -12px var(--staff-nav-bg);
           font-family:Sarabun,sans-serif;
@@ -1205,12 +1227,24 @@ function syncFinanceKpiTones() {
           box-sizing:border-box; position:relative; display:grid; place-content:center; justify-items:center; gap:2px;
           min-width:0; min-height:52px; margin:0; padding:4px 2px; border:0; border-radius:16px;
           background:none; color:var(--staff-nav-ink); font:600 12px/1.25 Sarabun,sans-serif;
-          text-decoration:none; cursor:pointer;
+          text-decoration:none; white-space:nowrap; cursor:pointer;
         }
         .staff-bottom-nav svg { width:22px; height:22px; }
         .staff-bottom-nav [aria-current="page"], .staff-bottom-nav [data-staff-open="menu"][aria-expanded="true"] {
           background:var(--staff-nav-active); color:var(--staff-nav-bg);
         }
+        .staff-bottom-nav a.staff-nav-scan { margin-top:-17px; align-content:end; padding-top:0; }
+        .staff-nav-scan-icon {
+          --scan-green:#159a7c;
+          box-sizing:border-box; display:grid; place-items:center; width:48px; height:48px;
+          border:3px solid var(--shell-bg,var(--bg,#f7f8f7)); border-radius:50%;
+          background:linear-gradient(145deg,var(--scan-green),var(--teal,#0f6e56)); color:var(--staff-nav-ink);
+        }
+        .staff-nav-scan-icon svg { width:24px; height:24px; }
+        .staff-bottom-nav a.staff-nav-scan[aria-current="page"] {
+          background:none; color:var(--staff-nav-active); font-weight:700;
+        }
+        .staff-nav-scan[aria-current="page"] .staff-nav-scan-icon { box-shadow:0 0 0 2px var(--staff-nav-active); }
         .staff-bottom-nav :focus-visible { outline:2px solid var(--staff-nav-active); outline-offset:2px; }
         .staff-nav-count {
           position:absolute; top:2px; left:calc(50% + 5px); min-width:18px; padding:2px 4px; border-radius:20px;
@@ -1227,6 +1261,7 @@ function syncFinanceKpiTones() {
     bar.innerHTML = `
       <a href="${menuUrl("dashboard.html")}" aria-label="หน้าแรก"${isHome ? ' aria-current="page"' : ""}>${dashboardIcon}<span>หน้าแรก</span></a>
       <button type="button" data-staff-open="search" aria-label="ค้นหา" aria-expanded="false" disabled>${icon('<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>')}<span>ค้นหา</span></button>
+      <a class="staff-nav-scan" href="${scan.href}" aria-label="${scan.label}"${isScanPage ? ' aria-current="page"' : ""}><span class="staff-nav-scan-icon">${scan.icon}</span><span>สแกนบัตร</span></a>
       <a href="${isHome ? "#my-alerts" : menuUrl("dashboard.html") + "#my-alerts"}" aria-label="แจ้งเตือน">${icon('<path d="M5 17h14l-2-4V9a5 5 0 0 0-10 0v4zm4 3a3 3 0 0 0 6 0"/>')}<span>แจ้งเตือน</span><span class="staff-nav-count" aria-hidden="true" hidden></span></a>
       <button type="button" data-staff-open="menu" aria-label="เมนู" aria-expanded="false" disabled>${icon('<path d="M4 6h16M4 12h16M4 18h16"/>')}<span>เมนู</span></button>
     `;
@@ -2150,7 +2185,8 @@ function syncFinanceKpiTones() {
     const sidebar = document.createElement("aside");
     sidebar.className = "shell-sidebar emerald";
     sidebar.setAttribute("aria-label", mod.label);
-    sidebar.innerHTML = '<div class="shell-top">' + brandMarkup + '</div>';
+    sidebar.innerHTML = '<div class="shell-top">' + brandMarkup + '</div>' +
+      `<a class="crs-side-scan" href="${scan.href}">${scan.icon}${scan.label}</a>`;
     wrap.insertBefore(sidebar, header);
     const desktop = window.matchMedia("(min-width: 1024px)");
     const moveNav = () => {
