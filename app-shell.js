@@ -208,6 +208,198 @@ function syncFinanceKpiTones() {
     });
   };
 
+  function initializeStaffAutoUpdate() {
+    const base = Date.parse(document.lastModified);
+    if (!Number.isFinite(base)) return;
+    const { pathname } = window.location;
+    if (pathname.endsWith("/login.html")) return;
+
+    const storageKey = "crs.app-update:" + pathname;
+    const minimumInterval = 60_000;
+    const root = document.documentElement;
+    const fields = 'input,textarea,select,[contenteditable]:not([contenteditable="false"])';
+    const navigationKeys = new Set(["Tab", "Shift", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft",
+      "ArrowRight", "PageUp", "PageDown", "Home", "End"]);
+    const shellControls = ".staff-menu,.staff-bottom-nav,.shell-sidebar,header.academic-header .nav,.crs-app-update,[data-staff-edit-pins]";
+    let touched = false;
+    let checking = false;
+    let lastCheck = -Infinity;
+    let hiddenCount = 0;
+    let banner;
+    let offeredHead = null;
+    let confirming = false;
+
+    function rememberInteraction(event) {
+      if (touched || !event.isTrusted) return;
+      const target = event.target;
+      if (target?.closest?.(shellControls)) return;
+      const link = target?.closest?.('a[href]');
+      if (link && !link.matches('[role~="button"],[onclick],[download]') &&
+          !link.getAttribute("href").includes("#") && /^https?:$/.test(link.protocol)) return;
+      if (event.type === "keydown" && navigationKeys.has(event.key) && !target?.closest?.(fields)) return;
+      touched = true;
+    }
+
+    function dialogIsOpen() {
+      // บางหน้าใช้ dialog ของเบราว์เซอร์หรือเปลี่ยน style โดยตรง จึงต้องอ่าน DOM ซ้ำ
+      return Boolean(document.querySelector("#crs-confirm-overlay.show,dialog[open]")) ||
+        [...document.querySelectorAll('.overlay,.modal-overlay,.crop-dialog,#detail-shade,[aria-modal="true"]')]
+          .some(element => element.getClientRects().length && getComputedStyle(element).visibility === "visible");
+    }
+
+    function pageReportsUnsavedWork() {
+      // หน้าที่มีฟังก์ชันตรวจงานค้างอาจคืนค่าร่างก่อนเกิดเหตุการณ์จากผู้ใช้
+      try { return Boolean(window.crsHasUnsavedChanges?.()); }
+      catch { return true; }
+    }
+
+    function keepFocusVisible() {
+      if (!banner || dialogIsOpen()) return;
+      banner.style.top = "";
+      const focused = document.activeElement;
+      if (!focused || focused === document.body || focused === root || banner.contains(focused)) return;
+      const barBox = banner.getBoundingClientRect();
+      const overlapsBar = box => box.top < barBox.bottom && box.bottom > barBox.top &&
+        box.left < barBox.right && box.right > barBox.left;
+      if (!overlapsBar(focused.getBoundingClientRect())) return;
+      focused.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      const focusBox = focused.getBoundingClientRect();
+      // ช่องที่ตรึงไว้หรืออยู่ต้นหน้าจนเลื่อนต่อไม่ได้ ต้องยังมองเห็นขณะโฟกัส
+      if (overlapsBar(focusBox)) banner.style.top = `${focusBox.bottom + 8}px`;
+    }
+
+    function reloadFor(head, automatic) {
+      try {
+        window.sessionStorage.setItem(storageKey, String(head));
+      } catch {
+        // เมื่อจำไม่ได้ว่าเคยลองหรือยัง ให้ครูเป็นผู้ตัดสินใจเท่านั้น
+        if (automatic) return;
+      }
+      window.location.reload();
+      return true;
+    }
+
+    function showBanner(head) {
+      offeredHead = head;
+      if (banner) return;
+      if (!document.getElementById("crs-app-update-style")) {
+        const style = document.createElement("style");
+        style.id = "crs-app-update-style";
+        style.textContent = `
+          .crs-app-update {
+            --update-ink:var(--ink,#1f2a2e); --update-muted:var(--muted,#5f6b70);
+            --update-teal:var(--teal,#0f6e56); --update-tint:var(--teal-soft,#e1f5ee);
+            --update-paper:var(--white,#fff); --update-shadow:rgba(4,36,29,.4);
+            position:fixed; inset:calc(12px + env(safe-area-inset-top)) 12px auto; z-index:30;
+            box-sizing:border-box; max-width:480px; margin-inline:auto; padding:10px 10px 10px 14px;
+            display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+            border:1px solid var(--update-teal); border-radius:14px;
+            color:var(--update-ink); background:var(--update-paper);
+            box-shadow:0 10px 28px -8px var(--update-shadow); font:16px/1.35 Sarabun,sans-serif;
+          }
+          .crs-app-update [role="status"] { flex:1 1 112px; min-width:0; }
+          .crs-app-update small { display:block; color:var(--update-muted); font-size:14px; }
+          .crs-app-update-actions { display:flex; flex-wrap:wrap; gap:8px; margin-inline-start:auto; }
+          .crs-app-update .crs-app-update-actions button {
+            box-sizing:border-box; min-height:44px; min-width:44px; margin:0; padding:0 14px;
+            border:0; border-radius:10px; color:var(--update-teal); background:var(--update-tint);
+            font:600 15px/1.35 Sarabun,sans-serif; cursor:pointer; white-space:nowrap;
+          }
+          .crs-app-update .crs-app-update-actions [data-refresh] { color:var(--update-paper); background:var(--update-teal); }
+          .crs-app-update button:focus-visible { outline:2px solid var(--update-teal); outline-offset:2px; }
+          html.staff-nav-covered .crs-app-update { z-index:0; }
+          @media (min-width:1024px) {
+            body:has(.shell-sidebar:not([hidden])) > .crs-app-update { left:276px; }
+            body:has(.sidebar + .main-area) > .crs-app-update { left:260px; }
+          }
+          @media print { .crs-app-update { display:none !important; } }
+        `;
+        document.head.appendChild(style);
+      }
+      banner = document.createElement("div");
+      banner.className = "crs-app-update no-print";
+      banner.innerHTML = `
+        <div role="status" aria-atomic="true"></div>
+        <div class="crs-app-update-actions">
+          <button type="button" data-later>ไว้ก่อน</button>
+          <button type="button" data-refresh>รีเฟรช</button>
+        </div>
+      `;
+      banner.querySelector("[data-later]").addEventListener("click", () => {
+        banner.remove();
+        banner = null;
+      });
+      banner.querySelector("[data-refresh]").addEventListener("click", async () => {
+        if (confirming || dialogIsOpen()) return;
+        confirming = true;
+        try {
+          const confirmed = await window.crsAskConfirm({
+            title: "รีเฟรชหน้านี้",
+            message: "ข้อมูลที่ยังไม่ได้บันทึกในหน้านี้จะหาย",
+            okLabel: "รีเฟรช",
+            danger: false,
+            enterConfirms: false
+          });
+          if (confirmed) reloadFor(offeredHead, false);
+        } finally {
+          confirming = false;
+        }
+      });
+      const status = banner.querySelector('[role="status"]');
+      document.body.appendChild(banner);
+      requestAnimationFrame(() => {
+        status.innerHTML = "<strong>มีเวอร์ชันใหม่</strong><small>บันทึกงานก่อนรีเฟรช</small>";
+        keepFocusVisible();
+      });
+    }
+
+    async function checkForUpdate() {
+      const now = Date.now();
+      if (document.visibilityState !== "visible" || window.navigator.onLine === false || checking ||
+          now - lastCheck < minimumInterval) return;
+      checking = true;
+      lastCheck = now;
+      const hiddenAtStart = hiddenCount;
+      try {
+        const response = await fetch(pathname, { method: "HEAD", cache: "no-store" });
+        if (!response.ok || document.visibilityState !== "visible" || hiddenCount !== hiddenAtStart ||
+            window.navigator.onLine === false) return;
+        const head = Date.parse(response.headers.get("last-modified"));
+        if (!Number.isFinite(head) || head <= base) return;
+
+        let canStore = true;
+        try {
+          if (window.sessionStorage.getItem(storageKey) === String(head)) return;
+        } catch {
+          canStore = false;
+        }
+        // เมื่อเคยแสดงแถบแล้ว ให้ครูเป็นคนกด แม้กล่องหรือช่องที่โฟกัสจะปิดไปแล้ว
+        if (offeredHead === null && !touched && canStore && !root.classList.contains("staff-nav-covered") &&
+            !dialogIsOpen() && !document.activeElement?.closest(fields) && !pageReportsUnsavedWork() &&
+            reloadFor(head, true)) return;
+        showBanner(head);
+      } catch {
+        // ตรวจไม่สำเร็จให้ทำงานในหน้าเดิมต่อ
+      } finally {
+        checking = false;
+      }
+    }
+
+    for (const type of ["input", "change", "drop", "dragstart", "click", "keydown"]) {
+      document.addEventListener(type, rememberInteraction, { capture: true });
+    }
+    document.addEventListener("focusin", () => { if (banner) requestAnimationFrame(keepFocusVisible); });
+    document.addEventListener("focusout", () => { if (banner) requestAnimationFrame(keepFocusVisible); });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void checkForUpdate();
+      else hiddenCount += 1;
+    });
+    window.addEventListener("pagehide", () => { hiddenCount += 1; });
+    window.addEventListener("pageshow", event => { if (event.persisted) void checkForUpdate(); });
+  }
+
+  initializeStaffAutoUpdate();
+
   // ไฟล์ shell อยู่รากเว็บเสมอ จึงใช้สร้าง URL ที่ถูกต้องจากทุกโฟลเดอร์ฝ่าย
   const appRootUrl = new URL("./", document.currentScript.src);
   try {
