@@ -21,7 +21,7 @@ export {
 import { computeSavingsBalance, TRANSPORT_CHARGE_STATUSES, computeTransportCharges, computeTransportOutstanding, computeFeeOutstanding, chargeLineRemaining } from "./shared/money.js?v=20261121-2";
 export { computeSavingsBalance, TRANSPORT_CHARGE_STATUSES, computeTransportCharges, computeTransportOutstanding, computeFeeOutstanding, chargeLineRemaining };
 
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm";
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm";
 
 const SUPABASE_URL = "https://cbfblvsasamxuwgcpmtj.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_EEGLPPMa3fIX1aRR6GA3Xw_mF4mh5X0";

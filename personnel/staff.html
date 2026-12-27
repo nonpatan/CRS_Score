@@ -109,6 +109,10 @@
   .position-option input:checked + span::before { content: '✓'; }
   .position-option input:focus-visible + span { outline: 2px solid var(--teal); outline-offset: 2px; }
   .position-option .inactive-note { display: block; font-size: 12px; }
+  .position-option.is-locked, .position-option input:disabled { cursor: not-allowed; }
+  .position-option.is-locked { max-width: 100%; }
+  .position-option.is-locked > span { min-width: 0; border-style: dashed; overflow-wrap: anywhere; }
+  .position-lock-help { flex-basis: 100%; margin: 0; }
   .mode-options { display: grid; gap: 8px; }
   .mode-option { display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 8px 12px;
     border: 1px solid var(--line); border-radius: 8px; margin: 0; cursor: pointer; }
@@ -196,7 +200,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261227-6"></script>
+    <script src="../app-shell.js?v=20261227-8"></script>
   </header>
   <main class="academic-content">
 
@@ -265,7 +269,7 @@
 <script type="module">
 import { sb, requireAuth, signOut, checkDepartment, syncJibble, getLastSyncLog,
          applyPersonnelMenuAccess, personnelAccessDeniedHtml, getProfile,
-         getStaffPositions } from "../supabase-client.js?v=20261227-3";
+         getStaffPositions } from "../supabase-client.js?v=20261227-7";
   import { invokeStaffAccount, PASSWORD_TOO_LONG, passwordError, passwordToggle, randomStaffPassword, setFieldError, togglePassword } from "./staff-account.js?v=20261227-2";
 
 const session = await requireAuth();
@@ -356,24 +360,34 @@ if (session) {
     });
   }
 
-  function positionOptionsHtml(selectedCodes) {
+  function positionOptionsHtml(selectedCodes, helpId) {
     const selected = new Set(selectedCodes || []);
     const available = positions.filter(position => position.active || selected.has(position.code));
     if (!available.length) {
       return '<span class="position-missing">ยังไม่มีรายการตำแหน่งที่ใช้งานอยู่</span>';
     }
-    return available.map(position => `
-      <label class="position-option">
-        <input type="checkbox" data-position-code="${esc(position.code)}"
-               ${selected.has(position.code) ? "checked" : ""}>
-        <span>${esc(position.code)}
-          ${position.active ? "" : '<span class="inactive-note">ปิดใช้งานแล้ว — ถอดออกได้</span>'}
+    const options = available.map(position => {
+      const locked = position.is_approver && !isAdminUser;
+      const label = esc(position.code);
+      const inactiveNote = position.active ? "" : `<span class="inactive-note">ปิดใช้งานแล้ว${locked ? "" : " — ถอดออกได้"}</span>`;
+      return `
+      <label class="position-option${locked ? " is-locked" : ""}">
+        <input type="checkbox" data-position-code="${label}"
+               ${selected.has(position.code) ? "checked" : ""}${locked ? ` disabled aria-describedby="${helpId}"` : ""}>
+        <span>${locked
+          ? `<span>${label}${inactiveNote}<span class="inactive-note">ตั้งโดยผู้ดูแลระบบ</span></span>`
+          : `${label}${inactiveNote}`}
         </span>
-      </label>`).join("");
+      </label>`;
+    }).join("");
+    const hasLockedPosition = !isAdminUser && available.some(position => position.is_approver);
+    return options + (hasLockedPosition
+      ? `<p id="${helpId}" class="field-note position-lock-help">ตำแหน่งผู้อนุมัติ เช่น ผู้อำนวยการ ให้ผู้ดูแลระบบเป็นคนตั้ง</p>`
+      : "");
   }
 
   function renderNewPositionOptions() {
-    el("new-position-list").innerHTML = positionOptionsHtml([]);
+    el("new-position-list").innerHTML = positionOptionsHtml([], "new-position-lock-help");
   }
 
   function selectedPositionCodes(container) {
@@ -412,7 +426,8 @@ if (session) {
     if (current.size !== desired.size || [...current].some(code => !desired.has(code))) return true;
     if (get("exempt").checked !== !!s.exempt) return true;
     if (get("allowed_late_time").value !== String(s.allowed_late_time || "").slice(0, 5)) return true;
-    if ((get("user_id").value || null) !== (s.user_id || null)) return true;
+    const account = get("user_id");
+    if (account && (account.value || null) !== (s.user_id || null)) return true;
     const active = get("is_active");
     return !!active && active.checked !== !!s.is_active;
   }
@@ -500,12 +515,12 @@ if (session) {
     const status = staff.user_id ? "✓ มีบัญชีแล้ว" : "ยังไม่มีบัญชี";
     return `<div class="status-line"><span class="chip ${staff.user_id ? "linked" : "unlinked"}">${status}</span>
       ${profile?.email ? `<span class="staff-meta">${esc(profile.email)}</span>` : ""}
-      ${profile?.role === "pending" ? '<span class="chip unlinked">รออนุมัติ</span> <a class="account-link" href="../permissions.html">จัดการสิทธิ์</a>' : ""}</div>
+      ${profile?.role === "pending" ? `<span class="chip unlinked">รออนุมัติ</span>${isAdminUser ? ' <a class="account-link" href="../permissions.html">จัดการสิทธิ์</a>' : ""}` : ""}</div>
       ${action ? `<div class="account-box">
         ${creating ? '<h3>ยังล็อกอินเข้าระบบไม่ได้</h3><p class="field-note">สร้างบัญชีให้ แล้วส่งอีเมลกับรหัสผ่านให้เจ้าตัว</p>' : ""}
         <button type="button" class="${creating ? "primary" : "plain"}" id="account-open" data-account-action="${action}">${creating ? "สร้างบัญชีให้คนนี้" : "ตั้งรหัสผ่านใหม่"}</button>
       </div>` : ""}
-      ${!isAdminUser ? '<p class="status-box">การสร้างบัญชีและตั้งรหัสผ่านทำได้เฉพาะผู้ดูแลระบบ</p>' : ""}`;
+      ${!isAdminUser ? '<p class="status-box">การสร้างบัญชี ผูกบัญชี และตั้งรหัสผ่านทำได้เฉพาะผู้ดูแลระบบ</p>' : ""}`;
   }
 
   function renderDetail() {
@@ -538,7 +553,7 @@ if (session) {
         </div>
       </fieldset>
       <fieldset${accountFlow ? " inert" : ""}><legend class="section">ตำแหน่ง · เลือกได้หลายอัน</legend>
-        <div class="position-options">${positionOptionsHtml(selectedCodes)}</div>
+        <div class="position-options">${positionOptionsHtml(selectedCodes, "staff-position-lock-help")}</div>
         <div class="field-note">ไม่มีตำแหน่งที่ต้องการ? เพิ่มได้ที่หน้า <a href="hr-settings.html">ตั้งค่างานบุคคล</a></div>
       </fieldset>
       <fieldset${accountFlow ? " inert" : ""}><legend class="section">การลงเวลา</legend>
@@ -557,12 +572,12 @@ if (session) {
       </fieldset>
       <fieldset><legend class="section">บัญชีล็อกอิน</legend>
         ${accountHtml(s)}
-        <details${accountFlow ? " hidden" : ""}><summary id="account-picker">${s.user_id ? "เปลี่ยนบัญชีที่ผูก" : "มีบัญชีอยู่แล้ว เลือกมาผูก"}</summary>
+        ${isAdminUser ? `<details${accountFlow ? " hidden" : ""}><summary id="account-picker">${s.user_id ? "เปลี่ยนบัญชีที่ผูก" : "มีบัญชีอยู่แล้ว เลือกมาผูก"}</summary>
           <div class="field"><label for="staff-account">บัญชีล็อกอินของคนนี้</label>
             <select id="staff-account" data-f="user_id"><option value="">— ไม่ผูกบัญชี —</option>
               ${s.user_id && !profiles.some(p => p.id === s.user_id) ? `<option value="${esc(s.user_id)}" selected>บัญชีที่ผูกอยู่</option>` : ""}
               ${profiles.filter(p => p.role !== "guardian" || p.id === s.user_id).map(p => `<option value="${esc(p.id)}"${p.id === s.user_id ? " selected" : ""}>${esc(p.email || p.name || p.id)}</option>`).join("")}</select></div>
-        </details>
+        </details>` : ""}
       </fieldset>
       <fieldset${accountFlow ? " inert" : ""}><legend class="section">สถานะ</legend>
         ${s.jibble_person_id ? `<div class="status-box">${s.is_active ? "ยังทำงานอยู่" : "ออกแล้ว"} · สถานะมาจาก Jibble — ถ้าคนนี้ออก ให้กด Removed ที่ Jibble แล้วกดดึงรายชื่อ</div>` :
@@ -739,6 +754,8 @@ if (session) {
   el("detail").addEventListener("change", updateDirtyUi);
 
   // ---------- บันทึกรายคน ----------
+  const adminOnlyMessage = "ตำแหน่งผู้อนุมัติและบัญชีล็อกอินตั้งได้เฉพาะผู้ดูแลระบบ กรุณาโหลดหน้าใหม่";
+
   async function syncPositionMap(staffId, desiredCodes) {
     const current = staffPositionCodes.get(staffId) || new Set();
     const desired = new Set(desiredCodes);
@@ -748,7 +765,7 @@ if (session) {
     if (added.length) {
       const { error } = await sb.from("staff_position_map")
         .insert(added.map(positionCode => ({ staff_id: staffId, position_code: positionCode })));
-      if (error) return { ok:false, added:[], removed:[] };
+      if (error) return { ok:false, error };
     }
     if (removed.length) {
       const { error } = await sb.from("staff_position_map")
@@ -762,7 +779,7 @@ if (session) {
             .eq("staff_id", staffId)
             .in("position_code", added);
         }
-        return { ok:false, added:[], removed:[] };
+        return { ok:false, error };
       }
     }
     return { ok:true, added, removed };
@@ -790,11 +807,12 @@ if (session) {
     const get = f => box.querySelector(`[data-f="${f}"]`);
     const prefix = get("prefix");
     if (!validatePrefix(prefix)) { prefix.focus(); return; }
+    const account = get("user_id");
     const isActiveInput = get("is_active");
     const payload = {
       prefix: prefix.value.trim() || null,
       allowed_late_time: get("allowed_late_time").value || null,
-      user_id: get("user_id").value || null,
+      ...(account ? { user_id: account.value || null } : {}),
       exempt: get("exempt").checked,
       ...(isActiveInput ? { is_active: isActiveInput.checked } : {}),
       updated_at: new Date().toISOString()
@@ -804,14 +822,14 @@ if (session) {
     const changed = await syncPositionMap(staffId, desiredCodes);
     if (!changed.ok) {
       button.disabled = false;
-      toast("บันทึกตำแหน่งไม่สำเร็จ กรุณาลองใหม่", true);
+      toast(changed.error?.code === "42501" ? adminOnlyMessage : "บันทึกตำแหน่งไม่สำเร็จ กรุณาลองใหม่", true);
       return;
     }
     const { error } = await sb.from("staff").update(payload).eq("id", staffId);
     button.disabled = false;
     if (error) {
       await rollbackPositionMap(staffId, changed);
-      toast("บันทึกข้อมูลบุคลากรไม่สำเร็จ กรุณาลองใหม่", true);
+      toast(error.code === "42501" ? adminOnlyMessage : "บันทึกข้อมูลบุคลากรไม่สำเร็จ กรุณาลองใหม่", true);
       return;
     }
     staffPositionCodes.set(staffId, new Set(desiredCodes));
@@ -1121,7 +1139,7 @@ if (session) {
     }).select("id").single();
     if (error) {
       btn.disabled = false;
-      toast("เพิ่มบุคลากรไม่สำเร็จ กรุณาลองใหม่", true);
+      toast(error.code === "42501" ? adminOnlyMessage : "เพิ่มบุคลากรไม่สำเร็จ กรุณาลองใหม่", true);
       return;
     }
     if (desiredCodes.length) {
@@ -1132,7 +1150,9 @@ if (session) {
         })));
       if (mapError) {
         btn.disabled = false;
-        toast("เพิ่มบุคลากรแล้ว แต่บันทึกตำแหน่งไม่สำเร็จ กรุณาเลือกตำแหน่งให้อีกครั้ง", true);
+        toast(mapError.code === "42501"
+          ? "เพิ่มบุคลากรแล้ว แต่ตำแหน่งผู้อนุมัติตั้งได้เฉพาะผู้ดูแลระบบ กรุณาโหลดหน้าใหม่"
+          : "เพิ่มบุคลากรแล้ว แต่บันทึกตำแหน่งไม่สำเร็จ กรุณาเลือกตำแหน่งให้อีกครั้ง", true);
         await loadAll();
         return;
       }

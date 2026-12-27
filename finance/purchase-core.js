@@ -1,6 +1,6 @@
 import {
   sb, fetchAllRows, formatMoney, thaiShortDateText
-} from "../supabase-client.js?v=20261227-3";
+} from "../supabase-client.js?v=20261227-7";
 
 export const STATUS_TEXT = Object.freeze({
   draft:"ร่าง", waiting:"รออนุมัติ", returned:"ส่งกลับให้แก้", approved:"อนุมัติแล้ว รอซื้อ",

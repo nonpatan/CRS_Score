@@ -1,5 +1,5 @@
 import { evalFormWeights, evalParentUnscoredText, evalWeightsMatch, evalWeightsProblems,
-  evalThaiDateStr, thaiShortDateText } from "../supabase-client.js?v=20261227-3";
+  evalThaiDateStr, thaiShortDateText } from "../supabase-client.js?v=20261227-7";
 
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch =>
   ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[ch]);
