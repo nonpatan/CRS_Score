@@ -8694,6 +8694,19 @@ export function computeEvalResult({ form, target, assignments = [], responses = 
     deficiencies, suggested, reasons, warnings, self, pendingRechecks, staleRechecks };
 }
 
+export const evalDecisionIsStale = target => !!target?.inputs_changed_at;
+
+export function evalPublishedView(result, decision, round) {
+  if (round?.status !== "published" || !decision?.computed) return null;
+  const { total, level } = decision.computed;
+  const deficiencies = decision.deficiencies || [];
+  const sameDeficiencies = new Set(deficiencies);
+  const liveDeficiencies = new Set(result.deficiencies);
+  const differs = total !== result.total || level !== result.level ||
+    sameDeficiencies.size !== liveDeficiencies.size || [...sameDeficiencies].some(code => !liveDeficiencies.has(code));
+  return { total, level, deficiencies, differs };
+}
+
 export function evalDecisionSnapshot(result) {
   const snapshot = JSON.parse(JSON.stringify(result));
   for (const section of snapshot.sections || []) {
@@ -9396,18 +9409,19 @@ export async function loadEvalRoundAdmin(roundId, form = null) {
   if (targetsRes.error) throw new Error("โหลดครูในรอบไม่สำเร็จ: " + targetsRes.error.message);
   const targets = targetsRes.data || [];
   const ids = targets.map(target => target.id);
-  if (!ids.length) return { round:roundRes.data, targets, assignments:[], section4:[], snapshots:[], parentResults:[] };
   form ??= await loadEvalForm(roundRes.data.form_id);
+  const survey = await loadEvalSurveyForForm(roundId, form);
+  if (!ids.length) return { round:roundRes.data, targets, assignments:[], section4:[], snapshots:[], parentResults:[], survey };
   const [assignRes, section4Res, snapshotRes, parentRes] = await Promise.all([
     sb.from("eval_assignments").select("id,target_id,section_code,rater_staff_id,status,submitted_at,reopened_at").in("target_id", ids),
     sb.from("eval_section4_entries").select("*").in("target_id", ids),
     sb.from("eval_attendance_snapshots").select("*").in("target_id", ids),
-    evalHomeroomSplit({ form }) ? sb.from("eval_parent_results").select("*").in("target_id", ids) : {}
+    evalCanLoadParentResults(form, survey) ? sb.from("eval_parent_results").select("*").in("target_id", ids) : {}
   ]);
   for (const [result, label] of [[assignRes,"ผู้ประเมิน"],[section4Res,"ส่วนที่ 4"],[snapshotRes,"เวลาเข้างาน"],[parentRes,"ผลผู้ปกครอง"]])
     if (result.error) throw new Error(`โหลด${label}ไม่สำเร็จ: ` + result.error.message);
   return { round:roundRes.data, targets, assignments:assignRes.data || [],
-    section4:section4Res.data || [], snapshots:snapshotRes.data || [], parentResults:parentRes.data || [] };
+    section4:section4Res.data || [], snapshots:snapshotRes.data || [], parentResults:parentRes.data || [], survey };
 }
 
 async function evalWrite(query) {
@@ -9415,6 +9429,36 @@ async function evalWrite(query) {
   if (error) throw new Error(error.message);
   return data;
 }
+
+export const evalSurveyProgress = roundId => evalWrite(
+  sb.rpc("eval_survey_progress", { p_round_id:roundId }));
+export const setEvalSurveyWindow = (roundId, opensOn, closesOn) => evalWrite(
+  sb.rpc("set_eval_survey_window", { p_round_id:roundId, p_opens_on:opensOn, p_closes_on:closesOn }));
+export const clearEvalSurveyWindow = roundId => evalWrite(
+  sb.rpc("clear_eval_survey_window", { p_round_id:roundId }));
+export const remindEvalSurvey = roundId => evalWrite(
+  sb.rpc("remind_eval_survey", { p_round_id:roundId }));
+export const evalSurveyStudents = targetId => evalWrite(
+  sb.rpc("eval_survey_students", { p_target_id:targetId }));
+export const keyEvalSurveyPaper = (targetId, studentId, scores, comments) => evalWrite(
+  sb.rpc("key_eval_survey_paper", { p_target_id:targetId, p_student_id:studentId, p_scores:scores, p_comments:comments }));
+export const tallyEvalSurvey = roundId => evalWrite(
+  sb.rpc("tally_eval_survey", { p_round_id:roundId }));
+export const evalSurveyCommentsOf = targetId => evalWrite(
+  sb.rpc("eval_survey_comments_of", { p_target_id:targetId }));
+
+async function loadEvalSurveyForForm(roundId, form) {
+  if (!evalHomeroomSplit({ form })) return null;
+  const survey = await evalSurveyProgress(roundId);
+  if (!survey) throw new Error("โหลดสถานะแบบสอบถามผู้ปกครองไม่สำเร็จ");
+  return survey;
+}
+
+function evalCanLoadParentResults(form, survey) {
+  // ค่าเฉลี่ยที่เคยคีย์เองอาจยังอยู่ตอนเปลี่ยนมาใช้แอป แต่ห้ามแสดงก่อนรวมผล
+  return Boolean(evalHomeroomSplit({ form })) && ["none", "tallied"].includes(survey?.state);
+}
+
 export const saveEvalRound = row => evalWrite(sb.from("eval_rounds").upsert(row).select().single());
 export const deleteEvalRound = id => evalWrite(sb.from("eval_rounds").delete().eq("id", id));
 export const setEvalRoundStatus = (id, status) => evalWrite(
@@ -9645,6 +9689,7 @@ export async function loadEvalTargetResult(targetId) {
   if (targetError || !target) throw new Error("ไม่พบครูในรอบประเมินนี้");
   const round = await evalResultAccess(target.round_id);
   const form = await loadEvalForm(round.form_id);
+  const survey = await loadEvalSurveyForForm(round.id, form);
   const [assignRes, section4Res, decisionRes, ackRes, recheckRes, history, parentRes] = await Promise.all([
     sb.from("eval_assignments").select("id,target_id,section_code,rater_staff_id,status,texts,submitted_at").eq("target_id", targetId),
     sb.from("eval_section4_entries").select("*").eq("target_id", targetId).maybeSingle(),
@@ -9652,7 +9697,7 @@ export async function loadEvalTargetResult(targetId) {
     sb.from("eval_acknowledgements").select("*").eq("target_id", targetId).maybeSingle(),
     sb.from("eval_star_rechecks").select("*").eq("target_id", targetId),
     evalHistories(round, [target]),
-    evalHomeroomSplit({ form }) ? sb.from("eval_parent_results").select("*").eq("target_id", targetId).maybeSingle() : {}
+    evalCanLoadParentResults(form, survey) ? sb.from("eval_parent_results").select("*").eq("target_id", targetId).maybeSingle() : {}
   ]);
   for (const [result, label] of [[assignRes,"ผู้ประเมิน"],[section4Res,"ส่วนที่ 4"],
     [decisionRes,"ผลพิจารณา"],[ackRes,"การรับทราบ"],[recheckRes,"ผลตรวจเพิ่ม"],[parentRes,"ผลผู้ปกครอง"]])
@@ -9662,12 +9707,13 @@ export async function loadEvalTargetResult(targetId) {
     .select("assignment_id,item_id,score,evidence").in("assignment_id", assignments.map(row => row.id)) : { data:[], error:null };
   if (responseRes.error) throw new Error("โหลดคะแนนไม่สำเร็จ: " + responseRes.error.message);
   return { round, target, form, assignments, responses:responseRes.data || [], section4:section4Res.data, parentResult:parentRes.data ?? null,
-    decision:decisionRes.data, acknowledgement:ackRes.data, rechecks:recheckRes.data || [], history:history[target.id] };
+    decision:decisionRes.data, acknowledgement:ackRes.data, rechecks:recheckRes.data || [], history:history[target.id], survey };
 }
 
 export async function loadEvalRoundResults(roundId) {
   const round = await evalResultAccess(roundId);
   const form = await loadEvalForm(round.form_id);
+  const survey = await loadEvalSurveyForForm(roundId, form);
   const { data:targets, error:targetError } = await sb.from("eval_targets")
     .select("*").eq("round_id", roundId).order("created_at");
   if (targetError) throw new Error("โหลดครูในรอบไม่สำเร็จ: " + targetError.message);
@@ -9679,7 +9725,7 @@ export async function loadEvalRoundResults(roundId) {
     sb.from("eval_decisions").select("*").in("target_id", ids),
     sb.from("eval_acknowledgements").select("*").in("target_id", ids),
     sb.from("eval_star_rechecks").select("*").in("target_id", ids),
-    evalHomeroomSplit({ form }) ? sb.from("eval_parent_results").select("*").in("target_id", ids) : {}
+    evalCanLoadParentResults(form, survey) ? sb.from("eval_parent_results").select("*").in("target_id", ids) : {}
   ]);
   for (const [result, label] of [[assignRes,"ผู้ประเมิน"],[section4Res,"ส่วนที่ 4"],
     [decisionRes,"ผลพิจารณา"],[ackRes,"การรับทราบ"],[recheckRes,"ผลตรวจเพิ่ม"],[parentRes,"ผลผู้ปกครอง"]])

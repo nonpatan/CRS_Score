@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds, isRegularStudent, isAutoPresentStudent, isAutoAbsentStudent, GRADE_ORDER,
   getActiveYear, getAcademicYears, academicYearOf, academicTermOf, bangkokNow, toDateStr, isKindergartenSubject,
-  loadIslamicCurriculumIds, isIslamicSubject, hasActiveCompetencyCurriculum } from "../supabase-client.js?v=20261227-1";
+  loadIslamicCurriculumIds, isIslamicSubject, hasActiveCompetencyCurriculum } from "../supabase-client.js?v=20261227-2";
 import { gradeDate, gradeEscape, gradeRpc, installGradeStyles } from "./grade-lock.js?v=9";
 
 import { EXIT_ITEMS_TITLE, gradeUsesExitItems, gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems } from "./trait-items.js?v=2";

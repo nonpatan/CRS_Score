@@ -152,6 +152,24 @@
   .homeroom-meta { display:block; }
   .parent-chip { margin-top:4px; }
   .num { font-variant-numeric:tabular-nums; }
+  .survey-rooms { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:12px 0 0; padding:0; list-style:none; }
+  .survey-room { border:1px solid var(--line); border-radius:9px; padding:12px; min-width:0; overflow-wrap:anywhere; }
+  .survey-room p { margin:4px 0; }
+  .survey-rate { position:relative; height:8px; background:var(--line); border-radius:9px; margin:8px 0; }
+  .survey-rate span { display:block; height:100%; border-radius:inherit; background:var(--amber); }
+  .survey-rate .hit { background:var(--teal); }
+  .survey-rate::after { content:""; position:absolute; left:var(--threshold); inset-block:-3px; width:2px; background:var(--ink); }
+  .survey-subform { border-top:1px solid var(--line); margin-top:14px; padding-top:12px; }
+  .survey-choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+  .survey-choices label { display:flex; gap:6px; align-items:center; min-height:44px; margin:0; padding:6px 8px;
+    border:1px solid var(--line); border-radius:8px; font-weight:400; cursor:pointer; }
+  .survey-choices label:has(:checked) { background:var(--teal-soft); border-color:var(--teal); }
+  .survey-subform :disabled { opacity:.52; cursor:not-allowed; }
+  .survey-subform :is(input,select,textarea,button) { scroll-margin-block:80px; }
+  @media (max-width:720px) {
+    .survey-rooms { grid-template-columns:minmax(0,1fr); }
+    .survey-choices { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  }
 </style>
 <link rel="stylesheet" href="../app-shell.css?v=20261222-1">
 </head>
@@ -167,7 +185,7 @@
       <a href="my-work.html">ข้อมูลการทำงานของฉัน</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261227-1"></script>
+    <script src="../app-shell.js?v=20261227-2"></script>
   </header>
   <main class="academic-content">
     <div id="gate" class="card" hidden></div>
@@ -186,8 +204,10 @@ import {
   upsertEvalParentResult, deleteEvalParentResult, refreshEvalHomeroom,
   evalAssignmentProblems, evalDeptHeadsFor, evalSection4Check, evalScaleMax, buildEvalAttendanceSnapshot, evalHomeroomSplit,
   loadWorkContext, summarizeStaff, loadEvalRoundResults, evalDecisionLabel, evalThaiDateStr, publishEvalRound,
-  computeEvalResult, evalParentDecisionMatches
-} from "../supabase-client.js?v=20261227-1";
+  computeEvalResult, evalParentDecisionMatches, evalDecisionIsStale, getProfile, myStaffId, addDaysStr,
+  evalSurveyProgress, setEvalSurveyWindow, clearEvalSurveyWindow, remindEvalSurvey,
+  evalSurveyStudents, keyEvalSurveyPaper, tallyEvalSurvey
+} from "../supabase-client.js?v=20261227-2";
 
 const session = await requireAuth();
 if (!session) {
@@ -197,7 +217,8 @@ if (!session) {
   const esc = value => String(value ?? "").replace(/[&<>"']/g, ch =>
     ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[ch]);
   const state = { forms:[], rounds:[], staff:[], years:[], deptPositions:"", data:null, form:null, resultData:null,
-    showForm:false, editing:false, showPicker:false, search:"", preview:null, previewWarnings:[], editingTarget:null };
+    showForm:false, editing:false, showPicker:false, search:"", preview:null, previewWarnings:[], editingTarget:null,
+    surveyDates:null, surveyPaper:null, publishStale:[] };
   let toastTimer = null;
   const toast = (message, error = false) => {
     const box = el("toast"); box.textContent = message; box.classList.toggle("err", error);
@@ -223,7 +244,9 @@ if (!session) {
   const variantOf = code => variantSection()?.variants.find(variant => variant.code === code);
   const targetAssignments = id => (state.data?.assignments || []).filter(row => row.target_id === id);
   const targetEntry = id => (state.data?.section4 || []).find(row => row.target_id === id);
-  const targetParent = id => state.data?.parentResults?.find(row => row.target_id === id);
+  const surveyUsesApp = () => Boolean(state.data?.survey && state.data.survey.state !== "none");
+  const surveyBeforeTally = () => surveyUsesApp() && state.data.survey.state !== "tallied";
+  const targetParent = id => surveyBeforeTally() ? null : state.data?.parentResults?.find(row => row.target_id === id);
   const parentSplit = (target, parentResult = targetParent(target.id)) =>
     evalHomeroomSplit({ form:state.form, target, parentResult });
   const hasParent = () => Boolean(evalHomeroomSplit({ form:state.form }));
@@ -247,6 +270,7 @@ if (!session) {
       ? await loadEvalRoundResults(selected.id) : null;
     const draft = keepScores && selected?.id === state.data?.round.id ?
       [...(cardOf(keepScores.id)?.querySelectorAll(keepScores.fields) || [])].map(field => [field.id, field.value]) : [];
+    if (selected?.id !== state.data?.round.id) Object.assign(state, { surveyDates:null, surveyPaper:null, publishStale:[] });
     Object.assign(state, { rounds, form, data, resultData });
     const url = new URL(location.href);
     if (selected) url.searchParams.set("round", selected.id);
@@ -340,6 +364,18 @@ if (!session) {
   function renderParentEditor(target) {
     const entry = targetParent(target.id), split = parentSplit(target, entry);
     if (!split) return "";
+    if (surveyUsesApp()) {
+      if (split.state === "none") return "";
+      const title = '<fieldset class="score-fields"><legend>ผลผู้ปกครอง (' + esc(split.parentCode) + ')</legend>';
+      if (surveyBeforeTally() || !entry) return title + '<p class="hint">ผลจะเข้าเองหลังรวมผล</p></fieldset>';
+      const variant = state.form.sections.find(section => section.code === split.parentCode)?.variants?.[0];
+      const scores = entry.avg_score == null ? "" : '<dl><dt>' + esc(variant?.avg_label || "ค่าเฉลี่ย") + '</dt><dd class="num">' +
+        Number(entry.avg_score).toFixed(2) + '</dd>' + (variant?.star_items || []).map(item =>
+          '<dt>★ ' + esc(item.code + " " + item.label) + '</dt><dd class="num">' +
+          (entry.star_values?.[item.code] == null ? "—" : Number(entry.star_values[item.code]).toFixed(2)) + '</dd>').join("") + '</dl>';
+      return title + '<p class="hint">รวมผลจากแบบสอบถามแล้ว · อ่านอย่างเดียว</p><p class="num">' +
+        esc(parentStatusText(split, target) || (split.respondents + " จาก " + split.students + " คน")) + '</p>' + scores + '</fieldset>';
+    }
     const attrs = 'data-target="' + esc(target.id) + '"';
     const clear = entry ? actionButton("clear-parent", "ล้างผลผู้ปกครอง", "danger", attrs) : "";
     if (split.state === "none") return entry ? '<div class="actions"><p class="hint">มีผลผู้ปกครองที่ไม่ใช้แล้ว</p>' + clear + '</div>' : "";
@@ -441,6 +477,164 @@ if (!session) {
     }
     return html + '</article>';
   }
+  function surveyCount(row) {
+    const { students, linked, app, paper } = row;
+    const respondents = app + paper;
+    const minPercent = Number(state.form.rules.homeroom_split.min_percent);
+    return { respondents, minPercent, percent:students > 0 ? Math.floor(respondents * 100 / students) : 0,
+      hit:students > 0 && respondents * 100 >= students * minPercent,
+      lowLinks:students > 0 && linked * 100 < students * minPercent };
+  }
+  function surveyRange(window) {
+    const { opens_on:opens, closes_on:closes } = window;
+    if (opens === closes) return thaiShortDateText(opens);
+    const start = opens.slice(0, 7) === closes.slice(0, 7) ? Number(opens.slice(-2)) : thaiShortDateText(opens);
+    return start + "–" + thaiShortDateText(closes);
+  }
+  function surveyCanKey(survey, round) {
+    return ["open", "closed"].includes(round.status) && ["open", "paused", "closed"].includes(survey.state);
+  }
+  function surveyActions(survey, round) {
+    if (round.status === "published") return "";
+    const btn = (name, label, kind, attrs) => actionButton("survey-" + name, label, kind, attrs);
+    const withAnswers = survey.rows.some(row => row.app + row.paper > 0);
+    const reminded = survey.window?.reminded_on === survey.today;
+    const firstDay = survey.window?.opens_on === survey.today;
+    const paper = surveyCanKey(survey, round) ? btn("paper", "คีย์ใบกระดาษ") : "";
+    const edit = btn("edit-close", "แก้วันปิดรับ", survey.state === "closed" ||
+      (survey.state === "open" && survey.rows.length) ? "ghost" : "primary");
+    let buttons = "", help = "";
+    switch (survey.state) {
+      case "none":
+        buttons = btn("dates", "ตั้งวันเปิดรับ", "primary");
+        break;
+      case "scheduled":
+        buttons = btn("dates", "แก้วันเปิดรับ", "primary") + btn("clear", "ยกเลิกการใช้แอป", "danger",
+          withAnswers ? 'disabled aria-describedby="survey-action-help"' : "");
+        if (withAnswers) help = "มีคนตอบแล้ว ยกเลิกการใช้แอปไม่ได้";
+        break;
+      case "open":
+        if (survey.rows.length) buttons = btn("remind", "เตือนคนที่ยังไม่ตอบ", "primary",
+          reminded ? 'disabled aria-describedby="survey-action-help"' : "");
+        buttons += paper + edit + btn("close", "ปิดรับเลย", "danger", firstDay ? 'disabled aria-describedby="survey-action-help"' : "");
+        help = [reminded ? "วันนี้เตือนแล้ว" : "", firstDay ? "ปิดรับทันทีได้ตั้งแต่วันถัดจากวันเปิดรับ" : ""].filter(Boolean).join(" · ");
+        break;
+      case "paused":
+        buttons = edit + paper;
+        break;
+      case "closed":
+        buttons = btn("tally", "รวมผล", "primary") + paper + edit;
+        break;
+      case "tallied":
+        if (state.admin) buttons = btn("reopen", "เปิดรับใหม่", "primary");
+        break;
+    }
+    return (buttons ? '<div class="actions">' + buttons + '</div>' : "") +
+      (help ? '<p class="hint" id="survey-action-help">' + help + '</p>' : "");
+  }
+  function renderSurveyDates(survey) {
+    const draft = state.surveyDates;
+    if (!draft) return "";
+    const answered = survey.rows.some(row => row.app + row.paper > 0);
+    const lockOpens = answered || draft.mode === "edit-close" || draft.mode === "reopen";
+    const opensHelp = answered ? "มีคนตอบแล้ว เปลี่ยนวันเปิดรับไม่ได้" : lockOpens ? "ใช้วันเปิดรับเดิม" : "";
+    return '<form id="survey-dates" class="survey-subform" novalidate><h3>' +
+      (draft.mode === "reopen" ? "เปิดรับใหม่" : survey.state === "none" ? "ตั้งวันเปิดรับ" :
+        draft.mode === "edit-close" ? "แก้วันปิดรับ" : "แก้วันเปิดรับ") + '</h3><div class="row2">' +
+      scoreField("survey-opens", "วันเปิดรับ", 'type="date" required' + (lockOpens ? " disabled" : ""), draft.opens, opensHelp) +
+      scoreField("survey-closes", "วันปิดรับ", 'type="date" required', draft.closes, "เปิดรับได้ไม่เกิน 60 วัน") +
+      '</div><div class="actions"><button type="submit" class="primary">' + (draft.mode === "reopen" ? "เปิดรับใหม่" : "บันทึกวันเปิดรับ") +
+      '</button>' + actionButton("survey-cancel-dates", "ยกเลิก") + '</div></form>';
+  }
+  function surveyStudentOptions(draft) {
+    const query = draft.query.trim().toLocaleLowerCase("th");
+    return '<option value="">— เลือกนักเรียน —</option>' + draft.students.filter(row =>
+      row.student_id === draft.studentId || (row.grade_level + "/" + row.classroom + " " + row.name).toLocaleLowerCase("th").includes(query))
+      .map(row => '<option value="' + esc(row.student_id) + '"' + (row.student_id === draft.studentId ? " selected" : "") + '>' +
+        esc(row.grade_level + "/" + row.classroom + " · " + row.name) + '</option>').join("");
+  }
+  function surveyPaperDefinition(survey) {
+    return state.form.sections.find(section => section.kind === "parent_survey")
+      ?.variants?.find(variant => variant.code === survey.variant_code)?.survey;
+  }
+  function renderSurveyPaper(survey, round) {
+    const draft = state.surveyPaper;
+    if (!draft) return "";
+    const definition = surveyPaperDefinition(survey);
+    const ready = definition?.items?.length === 7 && definition.scale?.length === 4 && definition.open_questions?.length === 2;
+    const canKey = surveyCanKey(survey, round) && ready;
+    const teachers = state.data.targets.filter(target => target.homeroom_rooms?.length && target.staff_id !== draft.staffId);
+    const teacherOptions = '<option value="">— เลือกครูประจำชั้น —</option>' + teachers.map(target =>
+      '<option value="' + esc(target.id) + '"' + (draft.targetId === target.id ? " selected" : "") + '>' +
+      esc(staffName(target.staff_id) + " · " + surveyRoomNames(target)) + '</option>').join("");
+    return '<form id="survey-paper" class="survey-subform mini" novalidate><h3>คีย์ใบกระดาษ</h3>' +
+      (canKey ? "" : '<p class="banner warn">' + (ready ? "ขณะนี้บันทึกใบกระดาษเพิ่มไม่ได้" : "โหลดข้อคำถามสำหรับคีย์ใบกระดาษไม่ครบ") + '</p>') +
+      '<div class="row2"><div class="field"><label for="survey-teacher">ครูประจำชั้น</label>' +
+      '<select id="survey-teacher" aria-describedby="survey-teacher-error"' + (draft.teacherError ? ' aria-invalid="true"' : "") +
+      (canKey ? "" : " disabled") + '>' + teacherOptions +
+      '</select><p class="field-error" role="alert" id="survey-teacher-error">' + esc(draft.teacherError || "") + '</p></div>' +
+      '<div class="field"><label for="survey-student-search">ค้นหานักเรียนด้วยชื่อหรือชั้น/ห้อง</label>' +
+      '<input type="search" id="survey-student-search" value="' + esc(draft.query) + '"' + (canKey && draft.students.length ? "" : " disabled") + '>' +
+      '<label for="survey-student">นักเรียน</label><select id="survey-student" aria-describedby="survey-student-error"' +
+      (draft.studentError ? ' aria-invalid="true"' : "") +
+      (canKey && draft.students.length ? "" : " disabled") + '>' + surveyStudentOptions(draft) + '</select>' +
+      '<p class="field-error" role="alert" id="survey-student-error">' + esc(draft.studentError || "") + '</p>' +
+      (draft.targetId && !draft.teacherError && !draft.students.length ? '<p class="hint">ไม่มีรายชื่อนักเรียนสำหรับครูคนนี้</p>' : "") +
+      '</div></div>' +
+      (ready ? definition.items.map(item => {
+        const id = "survey-item-" + item.no;
+        return '<fieldset class="score-fields" aria-describedby="' + id + '-error"' + (canKey ? "" : " disabled") + '><legend>' +
+          esc(item.no + ". " + item.text) + '</legend><div class="survey-choices">' + definition.scale.map(option =>
+            '<label><input type="radio" name="' + id + '" value="' + esc(option.score) +
+            '" aria-describedby="' + id + '-error"' + (draft.scores[item.no] === option.score ? " checked" : "") +
+            '> ' + esc(option.label) + '</label>').join("") + '</div><p class="field-error" role="alert" id="' + id + '-error"></p></fieldset>';
+      }).join("") + definition.open_questions.map(question => '<div class="field"><label for="survey-comment-' +
+        esc(question.key) + '">' + esc(question.label) + ' (ไม่บังคับ)</label><textarea id="survey-comment-' +
+        esc(question.key) + '" data-survey-comment="' + esc(question.key) + '" maxlength="1000"' + (canKey ? "" : " disabled") + '>' +
+        esc(draft.comments[question.key] || "") + '</textarea></div>').join("") : "") +
+      '<div class="actions"><button type="submit" class="primary"' + (canKey ? "" : " disabled") + '>บันทึกใบนี้</button>' +
+      actionButton("survey-cancel-paper", "ปิด") + '</div></form>';
+  }
+  function surveyRoomNames(target) {
+    return (target?.homeroom_rooms || []).map(room => room.grade_level + "/" + room.classroom).join(", ");
+  }
+  function renderSurvey(round) {
+    const survey = state.data.survey;
+    if (!hasParent() || !survey) return "";
+    const { state:phase, window, rows } = survey;
+    const range = window ? "เปิดรับ " + surveyRange(window) : "";
+    const daysLeft = phase === "open" ? Math.round((Date.parse(window.closes_on) - Date.parse(survey.today)) / 86400000) : 0;
+    const status = {
+      none:"ยังไม่ได้ตั้งวันเปิดรับ ถ้าไม่ใช้แอป คีย์ค่าเฉลี่ยจากกระดาษในรายครูได้เหมือนเดิม",
+      scheduled:range,
+      open:range + (daysLeft > 0 ? " เหลืออีก " + daysLeft + " วัน" : " · ปิดรับวันนี้"),
+      paused:"รอบยังไม่เปิดรับคะแนน ผู้ปกครองจึงยังตอบไม่ได้",
+      closed:"ปิดรับแล้ว ยังไม่ได้รวมผล คีย์ใบกระดาษที่ค้างให้ครบก่อนรวมผล",
+      tallied:window?.tallied_at ? "รวมผลแล้ว " + thaiShortDateText(evalThaiDateStr(window.tallied_at)) : "รวมผลแล้ว"
+    };
+    const counts = rows.map(row => ({ row, ...surveyCount(row) })).sort((a, b) => Number(a.hit) - Number(b.hit));
+    const reached = counts.filter(row => row.hit).length;
+    const min = state.form.rules.homeroom_split.min_percent;
+    return '<section class="card" id="survey-card"><h2>แบบสอบถามผู้ปกครอง</h2><p class="hint">' + esc(status[phase]) + '</p>' +
+      (round.status === "published" ? "" : state.surveyDates || state.surveyPaper ?
+        renderSurveyDates(survey) + renderSurveyPaper(survey, round) : surveyActions(survey, round)) +
+      (counts.length ? '<p class="num" role="status"><b>' + reached + '</b> ห้องถึง ' + min + '% แล้ว · <b>' +
+        (counts.length - reached) + '</b> ห้องยังไม่ถึง</p><ul class="survey-rooms">' + counts.map(({ row, respondents, percent, hit, lowLinks }) => {
+        const target = state.data.targets.find(target => target.id === row.target_id);
+        return '<li class="survey-room"><b>' + esc(staffName(target?.staff_id)) + '</b> · ' + esc(surveyRoomNames(target)) +
+          '<div class="survey-rate" aria-hidden="true" style="--threshold:' + min + '%"><span class="' + (hit ? "hit" : "") +
+          '" style="width:' + Math.min(percent, 100) + '%"></span></div><p class="num">ตอบ ' + respondents + ' จาก ' + row.students +
+          ' คน (แอป ' + row.app + ' กระดาษ ' + row.paper + ')</p><p class="num"><b>' + percent + '% · ' +
+          (hit ? "ถึง " : "ยังไม่ถึง ") + min + '%</b></p><p class="hint num">ผูกแอปแล้ว ' + row.linked + ' คน</p>' +
+          (row.new_links > 0 ? '<p class="hint">ผูกบัญชีใหม่หลังเปิดรับ ' + row.new_links + ' บัญชี</p>' : "") +
+          (lowLinks ? '<p class="banner warn">ผู้ปกครองผูกแอปไม่ถึงครึ่งห้อง ควรแจกใบกระดาษด้วย</p>' : "") +
+          '</li>';
+      }).join("") + '</ul>' : '<p class="empty">ยังไม่มีครูประจำชั้นในรอบนี้</p>') + '</section>';
+  }
+  function surveyTargetStatus(target, row) {
+    if (!row) return target.homeroom_rooms?.length ? "ยังไม่มีจำนวนผู้ตอบ" : "";
+    return "ผู้ปกครอง " + surveyCount(row).respondents + "/" + row.students + " · รอรวมผล";
+  }
   function renderProgress() {
     const targets = state.data.targets, sections = state.form.sections;
     const parent = hasParent();
@@ -450,7 +644,7 @@ if (!session) {
     const noSection4 = variantSection() ? targets.filter(target => !targetEntry(target.id)).length : 0;
     let html = '<section class="card"><h2>ความคืบหน้า</h2><div class="kpis">' +
       [[targets.length,"ครูในรอบ"],[done,"ส่งครบทุกส่วน"],[targets.length - done,"ยังค้าง"],[noSection4,"ยังไม่คีย์ส่วนที่ 4"]]
-        .concat(parent ? [[targets.filter(target => parentSplit(target)?.state === "missing").length,"ยังไม่คีย์ผู้ปกครอง"]] : [])
+        .concat(parent && !surveyUsesApp() ? [[targets.filter(target => parentSplit(target)?.state === "missing").length,"ยังไม่คีย์ผู้ปกครอง"]] : [])
         .map(([number,label]) => '<div class="kpi"><b>' + number + '</b><span>' + label + '</span></div>').join("") +
       '</div>';
     if (!targets.length) return html + '<div class="empty">ยังไม่มีครูในรอบนี้</div></section>';
@@ -467,7 +661,9 @@ if (!session) {
           html += '<td>' + (entry ? esc(entry.variant_code) + ' · ' + Number(entry.avg_score).toFixed(2) : "ยังไม่คีย์") + '</td>';
         } else if (section.kind === "parent_survey") {
           const split = parentSplit(target), entry = targetParent(target.id);
-          html += '<td class="num">' + (!split ? "—" : split.state === "none" ? "ไม่ใช่ครูประจำชั้น" :
+          const surveyRow = state.data.survey?.rows.find(row => row.target_id === target.id);
+          html += '<td class="num">' + (surveyBeforeTally() && (surveyRow || target.homeroom_rooms?.length) ?
+            esc(surveyTargetStatus(target, surveyRow)) : !split ? "—" : split.state === "none" ? "ไม่ใช่ครูประจำชั้น" :
             split.state === "unknown" ? "ยังไม่ได้ดึงห้อง" : split.state === "missing" ? "ยังไม่คีย์" :
             split.respondents > split.students ? "ผู้ตอบเกินจำนวนนักเรียน" :
             split.respondents + '/' + split.students + ' · ' + (entry.avg_score == null ? "—" : Number(entry.avg_score).toFixed(2))) + '</td>';
@@ -486,6 +682,7 @@ if (!session) {
         }
       }
       const decision = state.resultData?.decisions.find(row => row.target_id === target.id);
+      const stale = state.data.round.status === "closed" && evalDecisionIsStale(target);
       const ack = state.resultData?.acknowledgements.find(row => row.target_id === target.id);
       const commentLink = ack?.comment?.trim()
         ? '<br><a class="ack-comment-link" href="eval-result.html?target=' + encodeURIComponent(target.id) +
@@ -493,7 +690,7 @@ if (!session) {
         : '';
       html += '<td>' + (targetSnapshot(target.id) ? "ล็อกแล้ว" : "ยังไม่ล็อกตัวเลข") + '</td>' +
         '<td>' + (state.resultData ? '<a href="eval-result.html?target=' + encodeURIComponent(target.id) + '">' +
-          esc(decision ? evalDecisionLabel(decision.final) : "ยังไม่ยืนยัน") + '</a>' : "—") + '</td>' +
+          esc(stale ? "ต้องยืนยันใหม่" : decision ? evalDecisionLabel(decision.final) : "ยังไม่ยืนยัน") + '</a>' : "—") + '</td>' +
         (state.data.round.status === "published" ? '<td>' + (ack ? "รับทราบแล้ว " +
           esc(thaiShortDateText(evalThaiDateStr(ack.acknowledged_at))) : "ยังไม่รับทราบ") + commentLink + '</td>' : '') + '</tr>';
     }
@@ -541,15 +738,23 @@ if (!session) {
     if (round.status === "open") return '<div class="next-step"><p><b>กำลังรับคะแนน</b> · ติดตามการส่ง คีย์ส่วนที่ 4 และล็อกตัวเลขเวลาเข้างาน แล้วปิดรับเมื่อครบกำหนด</p>' +
       actionButton("close-round", "ปิดรับคะแนน", "primary") + '</div>';
     if (round.status === "closed") {
-      const undecided = state.data.targets.length - (state.resultData?.decisions.length || 0);
+      const missing = state.data.targets.length - (state.resultData?.decisions.length || 0);
+      const undecided = missing + state.data.targets.filter(evalDecisionIsStale).length;
       return '<div class="next-step"><p>' + (undecided ? '<b>ยังไม่ยืนยันผล ' + undecided + ' คน</b> · ' : '<b>ยืนยันผลครบแล้ว</b> · ') +
         '<a href="eval-result.html?round=' + encodeURIComponent(round.id) + '">ไปหน้าสรุปผลประเมิน</a></p>' +
         actionButton("reopen-round", "เปิดรับคะแนนอีกครั้ง") +
-        actionButton("publish-round", "ประกาศผล", "primary", undecided ? "disabled" : "") + '</div>';
+        actionButton("publish-round", "ประกาศผล", "primary", missing ? "disabled" : "") + '</div>' +
+        renderPublishStale();
     }
     const commentCount = state.resultData?.acknowledgements.filter(row => row.comment?.trim()).length || 0;
     return '<div class="next-step"><p><b>ประกาศผลแล้ว</b> · ครูเห็นผลของตัวเองใน “งานประเมินของฉัน” · ดูการรับทราบในตารางด้านล่าง' +
       (commentCount ? ' · มีคำชี้แจง ' + commentCount + ' คน' : '') + '</p></div>';
+  }
+  function renderPublishStale() {
+    if (!state.publishStale?.length) return "";
+    return '<div class="banner warn" id="publish-stale" role="alert" tabindex="-1">มีการแก้หลังยืนยันผล กรุณายืนยันผลใหม่ก่อน: ' +
+      state.publishStale.map(target => '<a href="eval-result.html?target=' + encodeURIComponent(target.id) + '">' +
+        esc(staffName(target.staff_id)) + '</a>').join(", ") + '</div>';
   }
   function renderHead(round) {
     const at = STEP_ORDER.indexOf(round.status);
@@ -604,13 +809,17 @@ if (!session) {
       else status = !variantSection() ? "" : entry ? '<span class="chip ok">คีย์ส่วนที่ 4 แล้ว</span>' : '<span class="chip warn">ยังไม่คีย์ส่วนที่ 4</span>';
       const open = state.editingTarget === target.id;
       const label = round.status === "setup" ? (mineIssues.length ? "จัด" : "แก้") : keying ? (entry ? "แก้ส่วนที่ 4" : "คีย์ส่วนที่ 4") : "";
+      const surveyRow = state.data.survey?.rows.find(row => row.target_id === target.id);
+      const parentStatus = surveyBeforeTally() ? surveyTargetStatus(target, surveyRow) : "";
+      const chip = parentStatus ? '<br><span class="chip parent-chip warn">' + esc(parentStatus) + '</span>' :
+        keying && !surveyBeforeTally() ? parentChip(split) : "";
       let html = '<div class="trow' + (open ? " open" : "") + '" id="row-' + esc(target.id) + '">' +
         '<span class="who"><b>' + esc(staffName(target.staff_id)) + '</b>' + rooms + (target.workload ? '<span class="muted">' + esc(target.workload) + '</span>' : "") + '</span>' +
         '<span class="cell"' + (depts.length ? ' title="' + esc(depts.map(staffName).join(", ")) + '"' : '') + '><span class="cell-label">หัวหน้าฝ่าย </span>' +
         (depts.length ? depts.length + ' คน' : '<span class="muted">—</span>') + '</span>' +
         '<span class="cell"><span class="cell-label">เพื่อนครู: </span>' + (peers.length ? esc(peers.join(", ")) : '<span class="muted">—</span>') + '</span>' +
         '<span class="cell"><span class="cell-label">ส่วนที่ 4: </span>' + esc(target.variant_code || "—") + (entry ? " · " + Number(entry.avg_score).toFixed(2) : "") + '</span>' +
-        '<span class="cell">' + status + (keying ? parentChip(split) : "") + '</span>' +
+        '<span class="cell">' + status + chip + '</span>' +
         '<span class="act">' + (label ? actionButton(open ? "close-editor" : "open-editor", open ? "ปิด" : label, open ? "ghost" : (round.status === "setup" && mineIssues.length) || (keying && !entry) ? "primary" : "ghost",
           'data-target="' + esc(target.id) + '" aria-expanded="' + open + '"') : "") + '</span></div>';
       if (open) html += '<div class="editor">' + renderTarget(target) + '</div>';
@@ -644,7 +853,7 @@ if (!session) {
         '>' + esc(roundLabel(row)) + ' · ' + esc(STATUS_LABELS[row.status] || row.status) + '</option>').join("") + '</select>' +
       actionButton("new-round", "＋ เปิดรอบใหม่", "ghost") + '</div></section>' + renderRoundForm();
     const round = state.data.round;
-    html += renderHead(round);
+    html += renderHead(round) + renderSurvey(round);
     if (round.status !== "published") html += renderTeachers(round);
     if (round.status !== "setup") html += renderProgress() + renderAttendance();
     el("app").innerHTML = html;
@@ -840,6 +1049,7 @@ if (!session) {
     await refreshScores(id, "parent"); toast("บันทึกส่วนที่ 4 แล้ว");
   }
   async function saveParent(id) {
+    await assertManualParent();
     const card = cardOf(id), target = state.data.targets.find(row => row.id === id);
     const split = parentSplit(target);
     const count = card.querySelector('[data-parent="respondents"]');
@@ -857,7 +1067,17 @@ if (!session) {
       note:card.querySelector('[data-parent="note"]').value.trim() || null });
     await refreshScores(id, "s4"); toast("บันทึกผลผู้ปกครองแล้ว");
   }
+  async function assertManualParent() {
+    if (surveyUsesApp() || (state.data.survey && (await evalSurveyProgress(state.data.round.id))?.state !== "none"))
+      throw new Error("รอบนี้ใช้แบบสอบถามในแอป กรุณาโหลดหน้าล่าสุดเพื่อดูผลส่วนที่ 4ค");
+  }
   function parentCloseWarnings() {
+    if (surveyBeforeTally()) {
+      const phase = state.data.survey.state;
+      if (phase === "open") return ["แบบสอบถามผู้ปกครองยังไม่ปิดรับ"];
+      if (phase === "closed") return ["ยังไม่รวมผลแบบสอบถามผู้ปกครอง"];
+      return [];
+    }
     return state.data.targets.flatMap(target => {
       const split = parentSplit(target);
       if (!split || split.state === "none") return [];
@@ -869,8 +1089,7 @@ if (!session) {
         " ไม่ถึง " + split.minPercent + "% จะไม่คิดคะแนน " + split.parentCode] : [];
     });
   }
-  async function checkParentBeforePublish(roundId) {
-    const data = await loadEvalRoundResults(roundId);
+  function checkParentBeforePublish(data) {
     const toReview = data.targets.filter(target => {
       const saved = data.decisions.find(row => row.target_id === target.id)?.computed;
       if (!saved) return true;
@@ -884,6 +1103,152 @@ if (!session) {
     });
     if (toReview.length) throw new Error("กรุณาตรวจและยืนยันผลส่วนที่ 4ค ใหม่ก่อนประกาศผล: " +
       toReview.map(target => staffName(target.staff_id)).join(", "));
+  }
+  async function checkStaleBeforePublish(roundId) {
+    const data = await loadEvalRoundResults(roundId);
+    state.publishStale = data.targets.filter(evalDecisionIsStale);
+    el("publish-stale")?.remove();
+    if (state.publishStale.length) {
+      el("app").querySelector('[data-action="publish-round"]').closest(".next-step")
+        .insertAdjacentHTML("afterend", renderPublishStale());
+      el("publish-stale").focus();
+      return null;
+    }
+    return data;
+  }
+  async function saveSurveyDates() {
+    const draft = state.surveyDates, { survey, round } = state.data;
+    if (!draft) return;
+    const opens = el("survey-opens"), closes = el("survey-closes");
+    const start = draft.opens, end = draft.closes;
+    const error = !end ? "ระบุวันปิดรับ" : end < start ? "วันปิดรับต้องไม่ก่อนวันเปิดรับ" :
+      start && end > addDaysStr(start, 60) ? "เปิดรับได้ไม่เกิน 60 วัน" :
+      draft.mode === "reopen" && end < survey.today ? "วันปิดรับใหม่ต้องเป็นวันนี้หรือหลังจากวันนี้" :
+      end < addDaysStr(survey.today, -1) ? "วันปิดรับผ่านมาแล้ว" : "";
+    setScoreError(opens, start ? "" : "ระบุวันเปิดรับ");
+    setScoreError(closes, error);
+    if (!start || error) { (start ? closes : opens).focus(); return; }
+    const reopening = draft.mode === "reopen";
+    if (reopening && !await window.crsAskConfirm({ title:"เปิดรับแบบสอบถามใหม่",
+      message:"ผล 4ค ที่รวมไว้จะถูกลบ คำตอบเดิมยังอยู่ หากรอบปิดรับคะแนนอยู่ ผู้ปกครองจะตอบได้เมื่อเปิดรับคะแนนอีกครั้ง",
+      okLabel:"เปิดรับใหม่", danger:true })) return;
+    const fields = [opens, closes].filter(field => !field.disabled);
+    fields.forEach(field => { field.disabled = true; });
+    try {
+      await setEvalSurveyWindow(round.id, start, end);
+      state.surveyDates = null;
+      render();
+      toast(reopening ? "เปิดช่วงรับแบบสอบถามใหม่แล้ว" : "บันทึกวันเปิดรับแล้ว");
+      await refresh(round.id);
+    } finally { fields.forEach(field => { field.disabled = false; }); }
+    el("survey-card")?.querySelector("button:not(:disabled)")?.focus({ preventScroll:true });
+  }
+  function paperHasDraft() {
+    const draft = state.surveyPaper;
+    return Boolean(draft && (draft.studentId || Object.keys(draft.scores).length ||
+      Object.values(draft.comments).some(value => value.trim())));
+  }
+  async function confirmDiscardPaper() {
+    return !paperHasDraft() || await window.crsAskConfirm({ title:"ปิดใบกระดาษที่กรอกค้าง",
+      message:"คำตอบของใบที่ยังไม่ได้บันทึกจะหายไป", okLabel:"ปิดใบนี้", danger:true });
+  }
+  async function selectSurveyTeacher(teacherId) {
+    const draft = state.surveyPaper;
+    Object.assign(draft, { targetId:teacherId, studentId:"", students:[], query:"", studentError:"", teacherError:"" });
+    try { if (teacherId) draft.students = await evalSurveyStudents(teacherId); }
+    catch (error) { draft.teacherError = error.message; draft.targetId = ""; }
+    render();
+    el(draft.students.length ? "survey-student-search" : "survey-teacher")?.focus();
+  }
+  async function saveSurveyPaper() {
+    const { survey, round } = state.data, draft = state.surveyPaper;
+    if (!surveyCanKey(survey, round)) return;
+    const definition = surveyPaperDefinition(survey);
+    const validScores = new Set(definition.scale.map(option => option.score));
+    const missing = definition.items.filter(item => !validScores.has(draft.scores[item.no]));
+    for (const item of definition.items) {
+      const id = "survey-item-" + item.no;
+      el(id + "-error").textContent = missing.includes(item) ? "เลือกคำตอบข้อนี้" : "";
+    }
+    const teacher = el("survey-teacher"), student = el("survey-student");
+    setScoreError(teacher, draft.targetId ? "" : "เลือกครูประจำชั้น");
+    draft.studentError = draft.students.some(row => row.student_id === draft.studentId) ? "" : "เลือกนักเรียนของครูคนนี้";
+    setScoreError(student, draft.targetId ? draft.studentError : "");
+    if (!draft.targetId) { teacher.focus(); return; }
+    if (draft.studentError) { (student.disabled ? teacher : student).focus(); return; }
+    if (missing.length) {
+      el("survey-paper").querySelector('[name="survey-item-' + missing[0].no + '"]').focus();
+      return;
+    }
+    const comments = Object.fromEntries(definition.open_questions.map(({ key }) => [key, (draft.comments[key] || "").trim()]));
+    const fields = [...el("survey-paper").elements].filter(field => !field.disabled);
+    fields.forEach(field => { field.disabled = true; });
+    try {
+      const saved = await keyEvalSurveyPaper(draft.targetId, draft.studentId, draft.scores, comments);
+      if (!saved.ok && saved.error === "already_answered") {
+        draft.studentError = "นักเรียนคนนี้มีคำตอบแล้ว ใบนี้ไม่ถูกนับ";
+        setScoreError(student, draft.studentError);
+      } else if (!saved.ok) throw new Error("บันทึกใบกระดาษไม่สำเร็จ");
+      else {
+        Object.assign(draft, { studentId:"", query:"", scores:{}, comments:{}, studentError:"" });
+        render();
+        toast("บันทึกใบกระดาษแล้ว");
+        await refresh(round.id);
+      }
+    } finally {
+      fields.forEach(field => { field.disabled = false; });
+      el("survey-student")?.focus({ preventScroll:true });
+    }
+  }
+  async function handleSurveyAction(action) {
+    const { survey, round } = state.data;
+    if (round.status === "published") return;
+    if (["dates", "edit-close", "reopen"].includes(action)) {
+      const opens = survey.window?.opens_on || survey.today;
+      let closes = survey.window?.closes_on || opens;
+      if (action === "reopen" && closes < survey.today) closes = survey.today;
+      state.surveyDates = { mode:action, opens, closes };
+      render();
+      el(action === "dates" && !el("survey-opens").disabled ? "survey-opens" : "survey-closes").focus();
+      return;
+    }
+    if (action === "cancel-dates" || action === "cancel-paper") {
+      if (action === "cancel-paper" && !await confirmDiscardPaper()) return;
+      state.surveyDates = null; state.surveyPaper = null;
+      render();
+      el("survey-card").querySelector("button:not(:disabled)")?.focus();
+      return;
+    }
+    if (action === "paper") {
+      state.surveyPaper = { staffId:await myStaffId(), targetId:"", studentId:"", students:[], query:"", scores:{}, comments:{} };
+      render(); el("survey-teacher").focus();
+      return;
+    }
+    let message;
+    if (action === "remind") {
+      if (!await window.crsAskConfirm({ title:"เตือนคนที่ยังไม่ตอบ",
+        message:"ส่งเข้าแอปเฉพาะบ้านที่ยังไม่ตอบ ส่งได้วันละ 1 ครั้ง", okLabel:"ส่งเตือน" })) return;
+      const { students } = await remindEvalSurvey(round.id);
+      message = students ? "ส่งถึงผู้ปกครองของนักเรียน " + students + " คน" : "ไม่มีบ้านที่ต้องเตือน";
+    } else if (action === "clear") {
+      if (!await window.crsAskConfirm({ title:"ยกเลิกการใช้แอป",
+        message:"จะยกเลิกกำหนดวันเปิดรับและกลับไปคีย์ผลผู้ปกครองรายครู", okLabel:"ยกเลิกการใช้แอป", danger:true })) return;
+      await clearEvalSurveyWindow(round.id);
+      message = "ยกเลิกการใช้แอปแล้ว";
+    } else if (action === "close") {
+      if (!await window.crsAskConfirm({ title:"ปิดรับแบบสอบถามเลย",
+        message:"ผู้ปกครองจะส่งคำตอบในแอปไม่ได้ทันที ฝ่ายบุคคลยังคีย์ใบกระดาษได้จนกว่าจะรวมผล", okLabel:"ปิดรับเลย", danger:true })) return;
+      await setEvalSurveyWindow(round.id, survey.window.opens_on, addDaysStr(survey.today, -1));
+      message = "ปิดรับแบบสอบถามแล้ว";
+    } else if (action === "tally") {
+      const count = state.data.targets.filter(target => target.homeroom_rooms?.length).length;
+      if (!await window.crsAskConfirm({ title:"รวมผลแบบสอบถามผู้ปกครอง",
+        message:"หลังรวมผลจะรับคำตอบและคีย์ใบกระดาษเพิ่มไม่ได้ ระบบจะใส่ผลเข้าส่วนที่ 4ค ให้ครูประจำชั้น " + count + " คน",
+        okLabel:"รวมผล" })) return;
+      const tallied = await tallyEvalSurvey(round.id);
+      message = "รวมผลส่วนที่ 4ค แล้ว " + tallied + " คน";
+    }
+    if (message) { toast(message); await refresh(round.id); }
   }
   async function previewAttendance() {
     const round = state.data.round;
@@ -911,10 +1276,13 @@ if (!session) {
   let savingScores = false;
   async function run(handler, scoreButton = null) {
     const picker = scoreButton && el("round-select");
+    const originalLabel = scoreButton?.dataset.action?.startsWith("survey-") || scoreButton?.type === "submit"
+      ? scoreButton.textContent : null;
     if (scoreButton) {
       savingScores = true;
       scoreButton.disabled = true;
       scoreButton.setAttribute("aria-busy", "true");
+      if (originalLabel) scoreButton.textContent = "กำลังดำเนินการ…";
       if (picker) picker.disabled = true;
     }
     try { await handler(); }
@@ -924,12 +1292,14 @@ if (!session) {
         savingScores = false;
         scoreButton.disabled = false;
         scoreButton.removeAttribute("aria-busy");
+        if (originalLabel) scoreButton.textContent = originalLabel;
         if (picker) picker.disabled = false;
-        if (document.activeElement === document.body) {
+        if (document.activeElement === document.body && scoreButton.dataset.action) {
           const { action, target } = scoreButton.dataset;
           const replacement = el("app").querySelector('[data-action="' + action + '"]' +
             (target ? '[data-target="' + CSS.escape(target) + '"]' : ''));
-          (replacement || cardOf(target)?.querySelector("button.ghost"))?.focus({ preventScroll:true });
+          (replacement || (action.startsWith("survey-") && el("survey-card")?.querySelector("button:not(:disabled)")) ||
+            cardOf(target)?.querySelector("button.ghost"))?.focus({ preventScroll:true });
         }
       }
     }
@@ -955,15 +1325,26 @@ if (!session) {
     el("app").innerHTML = '<div class="card">กำลังโหลดรอบประเมิน…</div>';
     el("app").hidden = false;
     try {
-      [state.forms, state.staff, state.years, state.deptPositions] = await Promise.all([
-        listEvalForms(), listStaffPicker(), getAcademicYears(), getSetting("eval_dept_head_positions")
+      const [forms, staff, years, deptPositions, profile] = await Promise.all([
+        listEvalForms(), listStaffPicker(), getAcademicYears(), getSetting("eval_dept_head_positions"), getProfile(session.user.id)
       ]);
+      Object.assign(state, { forms, staff, years, deptPositions, admin:profile?.role === "admin" });
       await refresh();
     } catch (error) {
       el("app").innerHTML = '<div class="card banner err">โหลดหน้ารอบประเมินไม่สำเร็จ: ' +
         esc(error.message) + '</div>';
     }
     el("app").addEventListener("input", event => {
+      const field = event.target, paper = state.surveyPaper, dates = state.surveyDates;
+      if (dates && ["survey-opens", "survey-closes"].includes(field.id)) {
+        dates[field.id === "survey-opens" ? "opens" : "closes"] = field.value;
+        setScoreError(field, "");
+      }
+      if (paper && field.id === "survey-student-search") {
+        paper.query = field.value;
+        el("survey-student").innerHTML = surveyStudentOptions(paper);
+      }
+      if (paper && field.dataset.surveyComment) paper.comments[field.dataset.surveyComment] = field.value;
       if (event.target.matches('[data-parent="respondents"]')) updateParentEditor(event.target.closest(".teacher-card"));
       else if (event.target.matches(".score-fields input[aria-invalid]")) setScoreError(event.target, "");
       if (event.target.id === "staff-search") {
@@ -974,10 +1355,34 @@ if (!session) {
       }
     });
     el("app").addEventListener("change", event => {
+      const field = event.target, paper = state.surveyPaper;
+      if (paper && field.id === "survey-teacher") {
+        const id = field.value;
+        field.disabled = true;
+        run(async () => { try { await selectSurveyTeacher(id); } finally { field.disabled = false; } },
+          el("survey-paper").querySelector('button[type="submit"]'));
+      }
+      if (paper && field.id === "survey-student") {
+        paper.studentId = field.value; paper.studentError = ""; setScoreError(field, "");
+      }
+      if (paper && field.type === "radio" && field.name.startsWith("survey-item-")) {
+        paper.scores[field.name.slice("survey-item-".length)] = Number(field.value);
+        el(field.name + "-error").textContent = "";
+      }
       if (event.target.name === "picked-staff") updatePickCount();
       if (event.target.id === "round-select") run(async () => {
-        state.showForm = false; state.showPicker = false; state.preview = null; state.editingTarget = null;
-        await refresh(event.target.value);
+        const current = state.data.round.id, next = event.target.value;
+        savingScores = true;
+        event.target.disabled = true;
+        try {
+          if (!await confirmDiscardPaper()) { event.target.value = current; return; }
+          state.showForm = false; state.showPicker = false; state.preview = null; state.editingTarget = null;
+          await refresh(next);
+        } finally {
+          savingScores = false;
+          event.target.disabled = false;
+          event.target.value = state.data.round.id;
+        }
       });
       const card = event.target.closest(".teacher-card");
       if (card && event.target.matches('[data-role="dept-add"]')) {
@@ -992,13 +1397,23 @@ if (!session) {
       if (card && event.target.matches('[data-role="dept"], [data-role="dept-add"], [data-role="peer"], [data-role="variant"]'))
         showCardProblems(card.dataset.target, projectedProblems(card.dataset.target, cardValues(card.dataset.target)));
     });
+    el("app").addEventListener("submit", event => {
+      const form = event.target;
+      if (!["survey-dates", "survey-paper"].includes(form.id)) return;
+      event.preventDefault();
+      const button = form.querySelector('button[type="submit"]');
+      if (savingScores || button.disabled) return;
+      run(form.id === "survey-dates" ? saveSurveyDates : saveSurveyPaper, button);
+    });
     el("app").addEventListener("click", event => {
       const button = event.target.closest("[data-action]");
       if (!button || button.disabled || savingScores) return;
       const action = button.dataset.action, id = button.dataset.target;
-      const scoreButton = hasParent() && ["save-section4","clear-section4","save-parent","clear-parent","refresh-homeroom","publish-round"].includes(action) ? button : null;
+      const scoreButton = action.startsWith("survey-") || action === "publish-round" ||
+        (hasParent() && ["save-section4","clear-section4","save-parent","clear-parent","refresh-homeroom"].includes(action)) ? button : null;
       run(async () => {
-        if (action === "new-round" || action === "edit-round") {
+        if (action.startsWith("survey-")) await handleSurveyAction(action.slice("survey-".length));
+        else if (action === "new-round" || action === "edit-round") {
           state.showForm = true; state.editing = action === "edit-round"; render();
           el("round-form-card").scrollIntoView({ block:"start" });
         } else if (action === "cancel-round") { state.showForm = false; render(); }
@@ -1070,10 +1485,12 @@ if (!session) {
           await deleteEvalSection4(id); await refreshScores(id, "parent"); toast("ล้างค่าส่วนที่ 4 แล้ว");
         } else if (action === "save-parent") await saveParent(id);
         else if (action === "clear-parent") {
+          if (surveyUsesApp()) return;
           const target = state.data.targets.find(row => row.id === id);
           if (!await window.crsAskConfirm({ title:"ล้างผลผู้ปกครอง",
             message:"ผลผู้ปกครองของ " + staffName(target.staff_id) + " จะถูกลบ",
             okLabel:"ล้างผลผู้ปกครอง", danger:true })) return;
+          await assertManualParent();
           await deleteEvalParentResult(id); await refreshScores(id, "s4"); toast("ล้างผลผู้ปกครองแล้ว");
         } else if (action === "refresh-homeroom") {
           const count = await refreshEvalHomeroom(state.data.round.id);
@@ -1129,12 +1546,15 @@ if (!session) {
           await setEvalRoundStatus(state.data.round.id, "open");
           await refresh(state.data.round.id); toast("เปิดรับคะแนนอีกครั้งแล้ว");
         } else if (action === "publish-round") {
+          const roundId = state.data.round.id;
+          if (!await checkStaleBeforePublish(roundId)) return;
           if (!await window.crsAskConfirm({ title:"ประกาศผลรอบ " + roundLabel(state.data.round),
             message:"ครูทุกคนในรอบจะเห็นผลของตัวเองทันที และแก้ผลไม่ได้อีก",
             requireText:"ประกาศผล", danger:false, okLabel:"ประกาศผล" })) return;
-          const roundId = state.data.round.id;
-          if (hasParent()) await checkParentBeforePublish(roundId);
-          await publishEvalRound(state.data.round.id);
+          const fresh = await checkStaleBeforePublish(roundId);
+          if (!fresh) return;
+          if (hasParent()) checkParentBeforePublish(fresh);
+          await publishEvalRound(roundId);
           await refresh(roundId); toast("ประกาศผลแล้ว");
         }
       }, scoreButton);

@@ -1,4 +1,4 @@
-import { sb, fetchAllRows } from "../supabase-client.js?v=20261227-1";
+import { sb, fetchAllRows } from "../supabase-client.js?v=20261227-2";
 
 export const LITERACY_TITLE = "การอ่าน คิดวิเคราะห์ และเขียน";
 export const LITERACY_ITEM_NAME = "ผลการประเมินรวม";
