@@ -81,9 +81,21 @@ export function receiptTypeSummary(types = []) {
   }).filter(Boolean).join(" · ");
 }
 
+export function purchaseQuantityText({ description, qty, unit }) {
+  return `${description} ${Number(qty)} ${unitLabel(unit)}`;
+}
+
+function splitEventText(detail) {
+  const moved = detail.items?.map(purchaseQuantityText).join(" · ");
+  const dropped = detail.dropped?.map(purchaseQuantityText).join(" · ");
+  const split = detail.to ? `แยกส่วนที่เหลือไป ${detail.to}${moved ? `: ${moved}` : ""}`
+    : detail.from ? `แยกมาจาก ${detail.from}` : "";
+  return [split, dropped && `ไม่ซื้อแล้ว: ${dropped}`].filter(Boolean).join(" · ");
+}
+
 export function eventText(event) {
   const detail = event.detail || {};
-  const text = {
+  const text = event.action === "split" ? splitEventText(detail) : {
     submit:"ส่งขอ", approve:"ผู้จัดการอนุมัติ", return:`ส่งกลับให้แก้: ${detail.note || ""}`,
     reject:`ไม่อนุมัติ: ${detail.note || ""}`, bought:`ซื้อแล้ว ${formatMoney(detail.total)}`,
     received:"ได้รับของแล้ว", cancel:`ยกเลิก: ${detail.reason || ""}`,
@@ -128,6 +140,27 @@ export async function getPurchaseAccess(roles) {
 
 export function statusChip(request) {
   return `<span class="chip" data-status="${esc(request.status)}">${STATUS_TEXT[request.status] || ""}</span>`;
+}
+
+export function splitSourceChip(request) {
+  return request.split_from_label
+    ? `<span class="chip split-source">ส่วนที่เหลือจาก ${esc(request.split_from_label)}</span>` : "";
+}
+
+export function splitDestination(events) {
+  return events.find(event => event.action === "split" && UUID.test(event.detail?.to_id) && event.detail.to)?.detail;
+}
+
+export function splitLinksMarkup(request, events, route = "?id=") {
+  const destination = splitDestination(events);
+  const link = (text, id) => `<p class="meta split-link"><a href="${route}${id}">${esc(text)}</a></p>`;
+  return (UUID.test(request.split_from) && request.split_from_label
+    ? link(`ส่วนที่เหลือจาก ${request.split_from_label}`, request.split_from) : "")
+    + (destination ? link(`แยกส่วนที่เหลือไป ${destination.to}`, destination.to_id) : "");
+}
+
+export function splitReceiptHint(destination) {
+  return destination ? `ได้รับของตามรายการในใบนี้ครบแล้วกดปุ่มนี้ ส่วนที่เหลืออยู่ใน ${destination.to}` : "";
 }
 
 export function neededMarkup(request, today) {
@@ -192,12 +225,16 @@ export function itemsMarkup(items, status) {
   return list(items.slice(0, 5)) + extra + `<p class="meta">${estimate}</p>`;
 }
 
+export function loadPurchaseEvents(id) {
+  return fetchAllRows(() => sb.from("purchase_events").select("*").eq("request_id", id)).then(valueOf);
+}
+
 export async function loadDetails(request) {
   const byRequest = (table, order) => fetchAllRows(() => sb.from(table).select("*")
     .eq("request_id", request.id), order).then(valueOf);
   const [items, events, files] = await Promise.all([
     byRequest("purchase_items", ["sort_no","id"]),
-    byRequest("purchase_events"),
+    loadPurchaseEvents(request.id),
     request.bought_at ? byRequest("purchase_files", ["uploaded_at","id"]) : []
   ]);
   return { request, items, events, files };
@@ -235,6 +272,7 @@ export function detailsMarkup({ request, items, events, files, received = [] }, 
     )}</li>`).join("")}</ul>` : "";
   return `
     <p class="chips">${statusChip(request)} ${request.self_approved ? '<span class="chip">อนุมัติใบของตนเอง</span>' : ""}</p>
+    ${splitLinksMarkup(request, events)}
     <p class="multiline purpose">${esc(request.purpose)}</p>
     ${neededMarkup(request, today)}
     ${note ? `<p class="notice multiline">${cancelled ? "เหตุผลที่ยกเลิก" : "เหตุผลที่ไม่อนุมัติ"} · ${esc(note)}</p>` : ""}

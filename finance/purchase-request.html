@@ -52,6 +52,8 @@
   .notice { color:var(--amber); background:var(--amber-soft); }
   .notice[role="alert"] { color:var(--danger); background:var(--danger-soft); }
   .chip { display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; font-size:13px; font-weight:700; color:var(--muted); background:var(--bg); }
+  .chip.split-source { white-space:nowrap; }
+  .split-link a { display:inline-flex; align-items:center; min-height:44px; color:var(--teal); }
   .chip:is([data-status="waiting"],[data-status="returned"],[data-status="approved"],[data-status="soon"],[data-status="awaiting-receipt"]) { color:var(--amber); background:var(--amber-soft); }
   .chip:is([data-status="rejected"],[data-status="cancelled"],[data-status="late"]) { color:var(--danger); background:var(--danger-soft); }
   .chip:is([data-status="bought"],[data-status="received"],[data-status="issued"]) { color:var(--teal); background:var(--teal-soft); }
@@ -195,9 +197,10 @@ import {
   sb, requireAuth, myStaffId, fetchAllRows, applyRestrictedMenuAccess, financeVisibleHrefs, getFinanceRoles, signOut, bangkokNow, toDateStr
 } from "../supabase-client.js?v=20261227-7";
 import {
-  UUID, bindReceipts, detailsMarkup, esc, hasUnitLetters, loadDetails, loadStockCatalog, receiptGroups,
-  neededMarkup, purchaseError, reqLabel, sameStockUnit, statusChip, stockAvailability, timelineMarkup, valueOf
-} from "./purchase-core.js?v=20261224-2";
+  UUID, bindReceipts, detailsMarkup, esc, hasUnitLetters, loadDetails, loadPurchaseEvents, loadStockCatalog, receiptGroups,
+  neededMarkup, purchaseError, reqLabel, sameStockUnit, splitDestination, splitReceiptHint, splitSourceChip,
+  statusChip, stockAvailability, timelineMarkup, valueOf
+} from "./purchase-core.js?v=20261228-1";
 
 const session = await requireAuth();
 if (session) {
@@ -282,7 +285,7 @@ if (session) {
       <div class="request-entry">
         <a class="request-row" href="?id=${esc(row.id)}">
           <span class="request-copy">
-            <span class="chips"><strong>${reqLabel(row, true)}</strong> ${requesterStatusChip(row)}</span>
+            <span class="chips"><strong>${reqLabel(row, true)}</strong> ${requesterStatusChip(row)} ${splitSourceChip(row)}</span>
             <span class="short-purpose">${esc(row.purpose)}</span>
             <span class="meta">${row.purchase_items[0]?.count || 0} รายการ</span>${neededMarkup(row, today)}
           </span>
@@ -305,7 +308,7 @@ if (session) {
     target.innerHTML = '<p class="empty" role="status">กำลังโหลดใบขอซื้อ…</p>';
     try {
       const rows = valueOf(await fetchAllRows(() => requestQuery().select(
-        "id,req_year,req_no,status,purpose,needed_by,created_at,for_stock,purchase_items(count)"
+        "id,req_year,req_no,status,purpose,needed_by,created_at,for_stock,split_from_label,purchase_items(count)"
       ).eq("requester_staff_id", staffId)));
       if (revision !== ticket) return;
       const groups = [[], [], []];
@@ -520,15 +523,16 @@ if (session) {
       bindReceipts(body, [...currentFiles, ...replaced], el("receipt-dialog"));
       if (own && !row.for_stock && row.status === "waiting") actions.innerHTML = '<div class="actions"><button type="button" class="danger" id="cancel-request">ยกเลิกคำขอ</button></div>';
       if (own && awaitingReceipt(row)) {
+        const destination = splitDestination(data.events);
         body.querySelector('.chip[data-status="bought"]').outerHTML = requesterStatusChip(row);
         el("detail-receive").innerHTML = `
-          <p class="hint">ผู้จัดการซื้อของให้แล้ว ได้รับครบแล้วกดปุ่มนี้</p>
+          <p class="hint">${esc(splitReceiptHint(destination) || "ผู้จัดการซื้อของให้แล้ว ได้รับครบแล้วกดปุ่มนี้")}</p>
           <button type="button" class="primary" id="receive-request">ได้รับของแล้ว</button>`;
+        el("receive-request")?.addEventListener("click", () => receiveRequest(destination));
       }
     }
     el("delete-draft")?.addEventListener("click", deleteDraft);
     el("cancel-request")?.addEventListener("click", cancelRequest);
-    el("receive-request")?.addEventListener("click", receiveRequest);
     if (listReceiptPending) syncListReceiptControls();
     if (focus) detailTitle.focus();
   }
@@ -840,9 +844,10 @@ if (session) {
     }, async (id, { reason }) => valueOf(await sb.rpc("purchase_cancel", { p_request:id, p_reason:reason })), "ยกเลิกคำขอแล้ว");
   }
 
-  function receiveOptions(row) {
+  function receiveOptions(row, destination) {
     return {
-      title:"ได้รับของแล้ว", message:`ยืนยันว่าได้รับของตามใบ ${reqLabel(row)} · ${row.purpose}`,
+      title:"ได้รับของแล้ว",
+      message:[`ยืนยันว่าได้รับของตามใบ ${reqLabel(row)} · ${row.purpose}`, splitReceiptHint(destination)].filter(Boolean).join("\n"),
       okLabel:"ได้รับของแล้ว", danger:false
     };
   }
@@ -851,9 +856,9 @@ if (session) {
     valueOf(await sb.rpc("purchase_receive", { p_request:id }));
   }
 
-  function receiveRequest() {
+  function receiveRequest(destination) {
     if (!current) return;
-    return changeStatus(receiveOptions(current), recordReceipt, "บันทึกการรับของแล้ว");
+    return changeStatus(receiveOptions(current, destination), recordReceipt, "บันทึกการรับของแล้ว");
   }
 
   async function receiveFromList(row, button) {
@@ -866,7 +871,9 @@ if (session) {
     let returnFocus = false;
     let saving = false;
     try {
-      if (!await window.crsAskConfirm(receiveOptions(row))) {
+      const destination = splitDestination(await loadPurchaseEvents(row.id));
+      if (revision !== ticket) return;
+      if (!await window.crsAskConfirm(receiveOptions(row, destination))) {
         returnFocus = true;
         return;
       }
