@@ -9,26 +9,42 @@ import { loadCatalog, loadCohort, getCohortCell } from "./transcript-data.js?v=2
 import { escapeHtml as e, FORM_FONT, GARUDA_URL, SHEET_WIDTH_PT, renderTranscriptForm,
   transcriptLayoutIssues } from "./transcript-form-2551.js?v=20261228-2";
 import { isPrintSetupMissing, loadPrintData, loadSigners, loadPrintHistory, loadPrintDocuments, loadOfficialPrintKeys, savePrintSchool, savePrintDocuments,
-  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261228-2";
+  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261228-4";
+import { CERTIFICATE_FONT, CERTIFICATE_SIDES, certificateAffiliation, certificateDigits, certificatePages,
+  certificateValues, renderCertificateForm } from "./certificate-form.js?v=20261228-4";
+import { TRANSCRIPT_TITLE, ordinaryNavClick, printSection, transcriptSections, updateTranscriptNav } from "./transcript-nav.js?v=20261228-4";
 
 const $ = id => document.getElementById(id);
 const scopeUrl = new URL(location.href);
 const settingsLink = '<a href="academic-settings.html#curricula-card">ตั้งค่าที่หลักสูตรที่ใช้</a>';
 const staffLink = '<a href="../personnel/staff.html">กำหนดผู้ถือตำแหน่งที่ฝ่ายบุคคล</a>';
 const missingSetup = "ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ ปพ.1 กรุณาแจ้งผู้ดูแลระบบ";
+const certificateSetup = "ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ ปพ.2 กรุณาแจ้งผู้ดูแลระบบ";
 const paperSettings = "ตั้งกระดาษ Letter · ขนาด 100% · พิมพ์สองหน้าพลิกด้านยาว";
+const certificatePaper = "ตั้งกระดาษ A5 แนวนอน · ขนาด 100%";
 const firstFields = DOCUMENT_FIELDS.slice(0, 4);
-const fieldLabels = new Map([...DOCUMENT_FIELDS, ...SCHOOL_FIELDS]);
+const certificateFields = [["cert_no", "เลขที่ ปพ.2"], firstFields[2]];
+const affiliationField = ["certificate_affiliation", "สังกัดบน ปพ.2"];
+const fieldLabels = new Map([...DOCUMENT_FIELDS, ...SCHOOL_FIELDS, ...certificateFields, affiliationField]);
 const draft = new Map();
 const selected = new Set();
-const bulk = new Set();
+const tabState = Object.fromEntries(Object.keys(transcriptSections).filter(key => transcriptSections[key].doc)
+  .map(key => [key, { filter:"all", bulk:new Set(), bulkOpen:false, bulkStarted:false, printerOpen:false }]));
+let activeDoc = printSection(scopeUrl);
+let pendingDoc;
 let catalog, scope, model, printData, roster, busy = false, dialogStudent;
+let activeRosterStudent = "";
 let schoolDirty = false;
 let detailDraftAtOpen;
 let errors = [];
-let toastTimer, assetRequest, garudaRequest;
-const numberFields = new Set(["set_no", "doc_no"]);
-const offsetKey = "crs-transcript-print-offset";
+let toastTimer, assetRequest, garudaRequest, certificateMeasure;
+const numberFields = new Set(["set_no", "doc_no", "cert_no"]);
+const offsetKeys = { pp1:"crs-transcript-print-offset", pp2:"crs-certificate-print-offset" };
+const offsetByDoc = {};
+const isCertificate = () => activeDoc === "pp2";
+const certificateAvailable = () => scope?.grade === "ม.3" && printData?.certificateInstalled;
+const schoolFields = () => certificateAvailable() ? [...SCHOOL_FIELDS, affiliationField] : SCHOOL_FIELDS;
+const bulkSelection = () => tabState[activeDoc].bulk;
 
 const toText = value => String(value ?? "").trim();
 const option = (value, label, checked = false, disabled = false) =>
@@ -65,6 +81,11 @@ function setBusy(value, message = "") {
     status(message);
     clearTimeout(toastTimer);
   }
+  if (!value && pendingDoc) {
+    const doc = pendingDoc;
+    pendingDoc = null;
+    queueMicrotask(() => changeDocument(doc, "replace"));
+  }
 }
 
 function currentScope() {
@@ -87,6 +108,69 @@ function scopeLink(page, extra = {}) {
   return page + "?" + new URLSearchParams({ grade:scope.grade, year:scope.year, ...extra });
 }
 
+function updateDocumentUrl(method = "replace") {
+  const url = new URL(location.href);
+  for (const [key, value] of Object.entries(scope ?? {})) if (value) url.searchParams.set(key, value);
+  url.searchParams.set("doc", activeDoc);
+  history[method + "State"](null, "", url);
+  updateTranscriptNav($("transcript-nav"), activeDoc, scope ?? Object.fromEntries(url.searchParams));
+}
+
+function changeDocument(doc, method = "push") {
+  if (doc === activeDoc) return;
+  if (busy) {
+    pendingDoc = doc;
+    return;
+  }
+  const current = tabState[activeDoc];
+  current.filter = $("filter").value;
+  current.bulkOpen = $("bulk-panel").open;
+  current.printerOpen = $("printer-settings").open;
+  current.approved = $("bulk-approved").value;
+  offsetByDoc[activeDoc] = offsets();
+  $("student-dialog").close();
+  $("preview-dialog").close();
+  activeDoc = doc;
+  const next = tabState[activeDoc];
+  $("filter").value = next.filter;
+  $("bulk-panel").open = next.bulkOpen;
+  $("printer-settings").open = next.printerOpen;
+  $("bulk-approved").value = next.approved ?? "";
+  renderOffsets();
+  if (printData && next.bulkStarted) renderBulk();
+  else $("bulk-roster").replaceChildren();
+  status("");
+  updateDocumentUrl(method);
+  renderDocumentView();
+}
+
+function renderDocumentView() {
+  const certificate = isCertificate();
+  const grade = scope?.grade;
+  const supported = transcriptSections[activeDoc].grades.includes(grade);
+  const workspace = supported && Boolean(printData) && (!certificate || certificateAvailable());
+  const message = grade === "ม.6" ? `ยังไม่มีแบบฟอร์ม ${certificate ? "ปพ.2" : "ปพ.1"} ระดับ ม.ปลาย`
+    : certificate && grade === "ป.6" ? "ระดับประถมไม่มี ปพ.2"
+    : certificate && printData && !certificateAvailable() ? certificateSetup : "";
+  $("document-message").textContent = message;
+  $("document-message").hidden = !message;
+  $("forms").hidden = !supported || (certificate && Boolean(printData));
+  for (const node of $("print-app").querySelectorAll("[data-pp1], [data-pp2]")) {
+    node.hidden = certificate ? node.hasAttribute("data-pp1") : node.hasAttribute("data-pp2");
+  }
+  $("bulk-school-label").hidden = certificate || grade !== "ม.3";
+  $("workspace").hidden = $("cohort-status").hidden = !workspace;
+  $("printer").hidden = !supported;
+  $("certificate-side-panel").hidden = !workspace || !certificate || !roster?.length;
+  if (workspace) {
+    renderSchool(false);
+    renderRoster();
+  } else {
+    $("roster").replaceChildren();
+    $("print-bar").hidden = true;
+  }
+}
+
 function schoolGaps(school) {
   return SCHOOL_FIELDS.filter(([key]) => !toText(key === "name" ? schoolNameOnForm(school.name) : school[key]));
 }
@@ -103,15 +187,20 @@ function signerGaps(signers) {
 function renderSchool(resetFields = true) {
   const { school, signers } = printData;
   const gaps = schoolGaps(school);
-  $("school-summary").textContent = gaps.length ? "ยังขาด " + gaps.map(([, label]) => label).join(" · ")
+  $("school-summary").textContent = isCertificate() ? [schoolNameOnForm(school.name), school.province,
+    certificateAffiliation(school.certificate_affiliation) || "ยังขาดสังกัดบน ปพ.2"].filter(Boolean).join(" · ")
+    : gaps.length ? "ยังขาด " + gaps.map(([, label]) => label).join(" · ")
     : [schoolNameOnForm(school.name), school.affiliation, school.subdistrict, school.district, school.province, school.area_office].join(" · ");
   const problems = signerGaps(signers);
   $("signers").innerHTML = problems.length ? `<p class="warning">${problems.map(e).join(" · ")} · ${staffLink}</p>`
     : `<p>นายทะเบียน ${e(signers.registrar_name)} · ผู้อำนวยการ ${e(signers.director_name)} · ${staffLink}</p>`;
   if (!resetFields) return;
-  $("school-fields").innerHTML = SCHOOL_FIELDS.map(([key, label]) => `<div class="field">
+  $("school-fields").innerHTML = schoolFields().map(([key, label]) => `<div class="field"
+    ${key === affiliationField[0] ? 'data-pp2 hidden' : ["name", "province"].includes(key) ? "" : "data-pp1"}>
     <label for="school-${key}">${e(label)}</label>
-    <input type="text" id="school-${key}" name="${key}" value="${e(school[key])}" aria-describedby="error-school-${key}" required>
+    <input type="text" id="school-${key}" name="${key}" value="${e(school[key])}"
+      aria-describedby="error-school-${key}${key === affiliationField[0] ? " certificate-affiliation-help" : ""}">
+    ${key === affiliationField[0] ? '<p class="hint" id="certificate-affiliation-help">ใช้กับ ปพ.2 เท่านั้น เว้นว่างได้หากยังไม่พิมพ์ ปพ.2</p>' : ""}
     <small class="error" id="error-school-${key}"></small></div>`).join("");
   $("save-school").disabled = true;
 }
@@ -124,10 +213,16 @@ function guardianName(studentId, relation) {
 }
 
 function storedDocument(row) {
-  return documentSaveRow(row.id, printData.documents.get(row.id));
+  return documentRow(row.id);
+}
+function documentRow(id, patch, source = printData.documents) {
+  const stored = source.get(id);
+  const row = documentSaveRow(id, stored, patch);
+  if (certificateAvailable()) row.cert_no = documentNumber(patch?.cert_no ?? stored?.cert_no ?? "") || null;
+  return row;
 }
 function effectiveDocument(row, useDraft = false) {
-  const doc = documentSaveRow(row.id, printData.documents.get(row.id), useDraft ? draft.get(row.id) : null);
+  const doc = documentRow(row.id, useDraft ? draft.get(row.id) : null);
   for (const [key, value] of Object.entries(row.defaults)) if (!doc[key]) doc[key] = value;
   return doc;
 }
@@ -178,15 +273,26 @@ function buildRoster() {
       ...PROFILE_FIELDS.filter(([key]) => !toText(profile[key]))
         .map(([, label]) => ({ label:"ยังขาด " + label, link:profileLink }))
     ];
-    return { ...row, reasons, warnings:optional.filter(([value]) => !toText(value))
+    const certificateReasons = [];
+    if (certificateAvailable()) {
+      if (!doc.cert_no) certificateReasons.push({ label:"ยังไม่ได้กรอกเลขที่ ปพ.2", key:"cert_no" });
+      if (!certificateAffiliation(printData.school.certificate_affiliation)) {
+        certificateReasons.push({ label:"ยังขาดสังกัดบน ปพ.2", target:"school-certificate_affiliation" });
+      }
+    }
+    return { ...row, reasons, certificateReasons, warnings:optional.filter(([value]) => !toText(value))
       .map(([, label, link]) => ({ label:"ยังไม่มี" + label + " · ลง “-” บนใบ", link })) };
   });
 }
 
 const studentById = id => roster?.find(row => row.id === id);
 const hasDrafts = () => draft.size > 0 || schoolDirty;
+const printReasons = row => isCertificate() ? [...row.reasons, ...row.certificateReasons] : row.reasons;
+const canPrint = row => !row.reasons.length && (!isCertificate() || !row.certificateReasons.length);
+const readinessLabel = row => canPrint(row) ? "พิมพ์ได้" : isCertificate() && row.reasons.length
+  ? "ยังติด ปพ.1 " + row.reasons.length + " ข้อ" : "ยังติด " + printReasons(row).length + " ข้อ";
 const visibleRows = () => (roster ?? []).filter(row => $("filter").value === "all" ||
-  ($("filter").value === "ready") === !row.reasons.length);
+  ($("filter").value === "ready") === canPrint(row));
 
 function documentInput(row, [key, label], inDetail) {
   const rowId = (inDetail ? "detail-" : "row-") + row.id + "-" + key;
@@ -204,46 +310,55 @@ function documentInput(row, [key, label], inDetail) {
 
 function reasonList(row, issues, short = false) {
   if (!issues.length) return "";
-  return `<ul>${(short ? issues.slice(0, 2) : issues).map(({ label, link, hint, key }) => {
+  return `<ul${short ? ` id="reasons-${e(row.id)}"` : ""}>${(short ? issues.slice(0, 2) : issues).map(({ label, link, hint, key, target:field }) => {
     const target = key ? `<a href="#${e("row-" + row.id + "-" + key)}" data-field-link="${key}" data-student="${e(row.id)}">${e(label)}</a>` :
+      field ? `<a href="#${e(field)}" data-focus="${e(field)}">${e(label)}</a>` :
       link ? `<a href="${e(link)}">${e(label)}</a>` : e(label);
     return `<li>${target}${hint ? " · " + e(hint) : ""}</li>`;
   }).join("")}</ul>`;
 }
 
+function selectRosterStudent(id) {
+  if (!id || id === activeRosterStudent) return;
+  activeRosterStudent = id;
+  $("roster").querySelector(".is-active-student")?.classList.remove("is-active-student");
+  $("roster").querySelector(`[data-roster-student="${CSS.escape(id)}"]`)?.classList.add("is-active-student");
+}
+
 function renderRoster() {
-  let ready = 0;
-  for (const row of roster) {
-    if (row.reasons.length) selected.delete(row.id);
-    else ready++;
-  }
+  const ready = roster.filter(canPrint).length;
+  const certificate = isCertificate();
+  const fields = certificate ? certificateFields : firstFields;
   $("readiness-count").textContent = `พิมพ์ได้ ${ready} จาก ${roster.length} คน`;
   const rows = visibleRows();
   $("bulk-panel").hidden = !roster.length;
   $("save-controls").hidden = !roster.length;
   $("roster").innerHTML = !rows.length ? `<p class="empty">${roster.length ? "ไม่มีนักเรียนตามตัวกรองนี้" : "ยังไม่มีนักเรียนในรุ่นที่เลือก"}</p>` :
     `<label class="check-line select-visible"><input type="checkbox" id="select-visible"> เลือกทุกคนที่พิมพ์ได้ในรายการนี้</label>
-    <table role="table" aria-label="ข้อมูลใบของนักเรียน"><thead role="rowgroup"><tr role="row">
-    ${["เลือก", "ชื่อ", "สถานะ", ...firstFields.map(([, label]) => label), "ดูข้อมูล"].map(text => `<th role="columnheader" scope="col">${e(text)}</th>`).join("")}
+    <div class="roster-frame"><table role="table" ${certificate ? 'class="certificate-table"' : ""} aria-label="ข้อมูลใบของนักเรียน"><thead role="rowgroup"><tr role="row">
+    ${["เลือก", "ชื่อ", certificate ? "สถานะ ปพ.2" : "สถานะ", ...fields.map(([, label]) => label), "ดูข้อมูล"].map(text => `<th role="columnheader" scope="col">${e(text)}</th>`).join("")}
     </tr></thead><tbody role="rowgroup">${rows.map(row => {
       const rowId = e(row.id);
-      return `<tr role="row">
+      const reasons = printReasons(row);
+      const ready = canPrint(row);
+      return `<tr role="row" data-roster-student="${rowId}"${row.id === activeRosterStudent ? ' class="is-active-student"' : ""}>
         <td role="cell" class="select-cell"><label class="check-line">
-          <input type="checkbox" data-select-print="${rowId}" aria-describedby="state-${rowId}"
-            ${selected.has(row.id) ? "checked" : ""} ${row.reasons.length ? "disabled" : ""}>
+          <input type="checkbox" data-select-print="${rowId}" aria-describedby="state-${rowId}${reasons.length ? " reasons-" + rowId : ""}"
+            ${ready && selected.has(row.id) ? "checked" : ""} ${ready ? "" : "disabled"}>
           <span class="sr-only">เลือกพิมพ์ ${e(row.name)}</span></label></td>
         <td role="cell" class="name-cell"><strong>${e(row.name)}</strong><span class="meta">${e(row.student_no)} · ห้อง ${e(row.classroom)}</span></td>
-        <td role="cell" class="status-cell"><span id="state-${rowId}" class="state ${row.reasons.length ? "warning" : "ready"}">
-          ${row.reasons.length ? "ยังติด " + row.reasons.length + " ข้อ" : "พิมพ์ได้"}</span>
-          ${reasonList(row, row.reasons, true)}
-          ${row.reasons.length > 2 ? `<button class="ghost" type="button" data-student-detail="${rowId}">อีก ${row.reasons.length - 2} ข้อ<span class="sr-only"> · ${e(row.name)}</span></button>` : ""}
-          ${row.warnings.length ? `<p class="hint">เตือน ${row.warnings.length} รายการ</p>` : ""}</td>
-        ${firstFields.map(field => `<td role="cell" class="document-cell${field[0].endsWith("_date") ? " document-date" : ""}">${documentInput(row, field, false)}</td>`).join("")}
+        <td role="cell" class="status-cell"><span id="state-${rowId}" class="state ${ready ? "ready" : "warning"}">
+          ${readinessLabel(row)}</span>
+          ${reasonList(row, reasons, true)}
+          ${reasons.length > 2 ? `<button class="ghost" type="button" data-student-detail="${rowId}">อีก ${reasons.length - 2} ข้อ<span class="sr-only"> · ${e(row.name)}</span></button>` : ""}
+          ${!certificate && row.warnings.length ? `<p class="hint">เตือน ${row.warnings.length} รายการ</p>` : ""}</td>
+        ${fields.map(field => `<td role="cell" class="document-cell${field[0].endsWith("_date") ? " document-date" : ""}
+          ${field[0] === "cert_no" ? "certificate-number" : ""}">${documentInput(row, field, false)}</td>`).join("")}
         <td role="cell" class="action-cell"><div class="row-actions">
           <button class="ghost" type="button" data-preview="${rowId}">ดูตัวอย่าง<span class="sr-only"> · ${e(row.name)}</span></button>
           <button class="ghost" type="button" data-student-detail="${rowId}">รายละเอียด<span class="sr-only"> · ${e(row.name)}</span></button>
         </div></td></tr>`;
-    }).join("")}</tbody></table>`;
+    }).join("")}</tbody></table></div>`;
   updatePrintSelection();
   updateDirty();
 }
@@ -251,14 +366,15 @@ function renderRoster() {
 function updatePrintSelection() {
   const visible = $("select-visible");
   if (visible) {
-    const ready = visibleRows().filter(row => !row.reasons.length);
+    const ready = visibleRows().filter(canPrint);
     const count = ready.filter(row => selected.has(row.id)).length;
     visible.checked = ready.length > 0 && count === ready.length;
     visible.indeterminate = count > 0 && count < ready.length;
     visible.disabled = !ready.length;
   }
-  $("print-bar").hidden = selected.size === 0;
-  $("selected-count").textContent = "เลือก " + selected.size + " คน";
+  const count = roster.filter(row => selected.has(row.id) && canPrint(row)).length;
+  $("print-bar").hidden = !count;
+  $("selected-count").textContent = "เลือก " + count + " คน";
 }
 
 function updateDirty() {
@@ -272,7 +388,14 @@ function clearWorkspace() {
   errors = [];
   draft.clear();
   selected.clear();
-  bulk.clear();
+  activeRosterStudent = "";
+  for (const state of Object.values(tabState)) {
+    state.bulk.clear();
+    state.bulkOpen = false;
+    state.bulkStarted = false;
+    state.filter = "all";
+    state.approved = "";
+  }
   schoolDirty = false;
   updateDirty();
   showErrors([]);
@@ -289,12 +412,11 @@ function clearWorkspace() {
 
 async function load(next = currentScope()) {
   scope = next;
-  for (const [key, value] of Object.entries(scope)) if (value) scopeUrl.searchParams.set(key, value);
-  history.replaceState(null, "", scopeUrl);
+  updateDocumentUrl();
   clearWorkspace();
   renderFilters();
   $("retry").hidden = true;
-  $("printer").hidden = !scope.grade || scope.grade === "ม.6";
+  renderDocumentView();
   loadMessage("กำลังโหลดรุ่น…");
   setBusy(true);
   try {
@@ -303,7 +425,7 @@ async function load(next = currentScope()) {
       return;
     }
     if (scope.grade === "ม.6") {
-      loadMessage("ยังไม่มีแบบฟอร์ม ปพ.1 ระดับ ม.ปลาย");
+      loadMessage("");
       return;
     }
     model = await loadCohort(catalog, scope.grade, scope.year, { withNames:true });
@@ -326,13 +448,11 @@ async function load(next = currentScope()) {
     }
     roster = buildRoster();
     renderSchool();
-    renderRoster();
-    $("bulk-school-label").hidden = scope.grade !== "ม.3";
-    $("workspace").hidden = $("cohort-status").hidden = false;
+    renderDocumentView();
     loadMessage("");
   } catch (error) {
     const notInstalled = isPrintSetupMissing(error);
-    loadMessage(notInstalled ? missingSetup : "โหลดข้อมูล ปพ.1 ไม่สำเร็จ · " + error.message, true);
+    loadMessage(notInstalled ? writeError(error) : "โหลดข้อมูลสำหรับพิมพ์ ปพ. ไม่สำเร็จ · " + error.message, true);
     $("retry").hidden = notInstalled;
     $("load-message").focus();
   } finally {
@@ -359,40 +479,58 @@ function showErrors(items, focus = false) {
     if (item) input.setAttribute("aria-invalid", "true");
     $("error-" + input.id).textContent = item?.message ?? "";
   }
+  const bulkIssue = items.find(item => item.target === "bulk-cert-first");
+  $("bulk-cert-first").toggleAttribute("aria-invalid", Boolean(bulkIssue));
+  if (bulkIssue) $("bulk-cert-first").setAttribute("aria-invalid", "true");
+  $("error-bulk-cert-first").textContent = bulkIssue?.message ?? "";
   if (focus && items.length) box.focus();
 }
 
 function writeError(error) {
-  if (isPrintSetupMissing(error)) return missingSetup;
+  if (isPrintSetupMissing(error)) return isCertificate() ? certificateSetup : missingSetup;
+  if (isCertificateDuplicate(error)) return "เลขที่ ปพ.2 ซ้ำกับนักเรียนคนอื่นที่จบปีเดียวกัน";
   if (error.code === "23505") return "ชุดที่และเลขที่ซ้ำกับนักเรียนคนอื่น กรุณาตรวจเลขทั้งสองช่อง";
   if (error.code === "23514" && /dates_ok/.test(error.message)) return "วันออกต้องตรงกับหรือหลังวันอนุมัติจบ";
-  if (/เคยพิมพ์ลงใบจริง/.test(error.message)) return error.message;
   return error.message || "กรุณาลองอีกครั้ง";
 }
+
+const isCertificateDuplicate = error => error.code === "23505" &&
+  [error.constraint, error.message, error.details].some(value => value?.includes("transcript_documents_cert_uq"));
 
 function validateDocuments(rows) {
   const changed = new Set(rows.map(row => row.student_id));
   const issues = rows.flatMap(row => documentIssues(row).map(issue => ({ ...issue, id:row.student_id })));
-  const numbers = new Map();
-  for (const student of roster) {
-    const row = documentSaveRow(student.id, printData.documents.get(student.id), draft.get(student.id));
-    if (!row.set_no || !row.doc_no || documentIssues(row).some(issue => numberFields.has(issue.key))) continue;
-    const key = row.set_no + "|" + row.doc_no;
-    if (!numbers.has(key)) numbers.set(key, []);
-    numbers.get(key).push(student);
-  }
-  for (const list of numbers.values()) {
-    if (list.length < 2) continue;
-    for (const row of list.filter(item => changed.has(item.id))) {
-      issues.push({ id:row.id, key:"doc_no", message:"ชุดที่และเลขที่ซ้ำกับ " + list.find(item => item.id !== row.id).name });
+  for (const row of rows) {
+    if (row.cert_no && !validDocumentNumber(row.cert_no)) {
+      issues.push({ id:row.student_id, key:"cert_no", message:"ใช้ตัวเลข 1–20 หลัก" });
     }
   }
+  const current = roster.map(student => ({ student, doc:documentRow(student.id, draft.get(student.id)) }));
+  const duplicates = (key, groupKey, message) => {
+    const groups = new Map();
+    for (const { student, doc } of current) {
+      const group = groupKey(doc);
+      if (!group) continue;
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(student);
+    }
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      for (const row of list.filter(item => changed.has(item.id))) {
+        issues.push({ id:row.id, key, message:message + list.find(item => item.id !== row.id).name });
+      }
+    }
+  };
+  duplicates("doc_no", row => validDocumentNumber(row.set_no) && validDocumentNumber(row.doc_no)
+    ? row.set_no + "|" + row.doc_no : null, "ชุดที่และเลขที่ซ้ำกับ ");
+  if (certificateAvailable()) duplicates("cert_no", row => row.approved_date && validDocumentNumber(row.cert_no)
+    ? row.approved_date.slice(0, 4) + "|" + row.cert_no : null, "เลขที่ ปพ.2 ซ้ำในปีที่จบเดียวกันกับ ");
   return issues;
 }
 
 async function saveDocuments() {
   if (busy || !draft.size) return;
-  const rows = [...draft].map(([id, patch]) => documentSaveRow(id, printData.documents.get(id), patch));
+  const rows = [...draft].map(([id, patch]) => documentRow(id, patch));
   const problems = validateDocuments(rows);
   if (problems.length) {
     showErrors(problems, true);
@@ -405,16 +543,21 @@ async function saveDocuments() {
     for (const row of rows) printData.documents.set(row.student_id, row);
     draft.clear();
     roster = buildRoster();
+    for (const row of roster) if (row.reasons.length) selected.delete(row.id);
     renderRoster();
     status("บันทึกข้อมูลใบแล้ว " + rows.length + " คน");
   } catch (error) {
     status("บันทึกข้อมูลใบไม่สำเร็จ", false);
     const message = writeError(error);
-    const match = (error.message ?? "").match(/ชุดที่ (\d+) เลขที่ (\d+)/u) ||
-      (error.details ?? "").match(/=\([^,]+, [^,]+, (\d+), (\d+)\)/u);
-    const fields = rows.filter(row => match ? row.set_no === match[1] && row.doc_no === match[2]
-      : error.code === "23505" && row.set_no && row.doc_no);
-    showErrors(fields.length ? fields.map(row => ({ id:row.student_id, key:"doc_no", message })) : [{ message }], true);
+    const certificate = isCertificateDuplicate(error);
+    const match = certificate ? (error.details ?? "").match(/=\([^)]*,\s*(\d{4}),\s*(\d{1,20})\)/u)
+      : (error.message ?? "").match(/ชุดที่ (\d+) เลขที่ (\d+)/u) ||
+        (error.details ?? "").match(/=\([^,]+, [^,]+, (\d+), (\d+)\)/u);
+    const fields = rows.filter(row => certificate
+      ? row.cert_no && (!match || (row.cert_no === match[2] && row.approved_date?.startsWith(match[1])))
+      : match ? row.set_no === match[1] && row.doc_no === match[2] : error.code === "23505" && row.set_no && row.doc_no);
+    const key = certificate ? "cert_no" : "doc_no";
+    showErrors(fields.length ? fields.map(row => ({ id:row.student_id, key, message })) : [{ message }], true);
   } finally {
     setBusy(false);
     updateDirty();
@@ -422,7 +565,7 @@ async function saveDocuments() {
 }
 
 function schoolValues() {
-  return Object.fromEntries(SCHOOL_FIELDS.map(([key]) => [key, toText($("school-" + key).value)]));
+  return Object.fromEntries(schoolFields().map(([key]) => [key, toText($("school-" + key).value)]));
 }
 
 async function saveSchool(event) {
@@ -442,7 +585,7 @@ async function saveSchool(event) {
   setBusy(true, "กำลังบันทึกข้อมูลโรงเรียน…");
   try {
     printData.school = await savePrintSchool(Object.fromEntries(Object.entries(patch)
-      .map(([key, value]) => [key, value || null])));
+      .map(([key, value]) => [key, value || null])), certificateAvailable());
     schoolDirty = false;
     try {
       printData.signers = await loadSigners();
@@ -453,7 +596,8 @@ async function saveSchool(event) {
     }
     renderSchool();
     roster = buildRoster();
-    renderRoster();
+    for (const row of roster) if (row.reasons.length) selected.delete(row.id);
+    renderDocumentView();
   } catch (error) {
     status("บันทึกข้อมูลโรงเรียนไม่สำเร็จ", false);
     showErrors([{ message:writeError(error) }], true);
@@ -485,6 +629,8 @@ function applyField(input) {
 }
 
 function renderBulk() {
+  const bulk = bulkSelection();
+  tabState[activeDoc].bulkStarted = true;
   $("bulk-roster").innerHTML = roster.map(row => `<label class="check-line">
     <input type="checkbox" data-bulk-student="${e(row.id)}" ${bulk.has(row.id) ? "checked" : ""}>
     <span>${e(row.name)} <span class="meta">${e(row.student_no)} · ห้อง ${e(row.classroom)}</span></span></label>`).join("");
@@ -492,6 +638,7 @@ function renderBulk() {
 }
 
 function selectBulk(all) {
+  const bulk = bulkSelection();
   bulk.clear();
   if (all) for (const row of roster) bulk.add(row.id);
   renderBulk();
@@ -500,19 +647,21 @@ function selectBulk(all) {
 async function applyBulk(event) {
   event.preventDefault();
   if (busy) return;
-  const rows = roster.filter(row => bulk.has(row.id));
+  const rows = roster.filter(row => bulkSelection().has(row.id));
+  const certificate = isCertificate();
   const fields = {};
   const issues = [];
-  const set = documentNumber($("bulk-set").value);
-  const first = documentNumber($("bulk-first").value);
+  const set = certificate ? "" : documentNumber($("bulk-set").value);
+  const firstInput = certificate ? "bulk-cert-first" : "bulk-first";
+  const first = documentNumber($(firstInput).value);
   const sequence = first ? sequenceDocumentNumbers(first, rows.length) : null;
   if (!rows.length) issues.push({ message:"เลือกนักเรียนที่จะกรอกข้อมูล", target:"bulk-all" });
   if (set && !validDocumentNumber(set)) issues.push({ message:"ชุดที่ต้องเป็นตัวเลข 1–20 หลัก", target:"bulk-set" });
-  if (first && !sequence) issues.push({ message:"เลขที่เริ่มหรือเลขสุดท้ายต้องเป็นตัวเลข 1–20 หลัก", target:"bulk-first" });
+  if (first && !sequence) issues.push({ message:"เลขที่เริ่มหรือเลขสุดท้ายต้องเป็นตัวเลข 1–20 หลัก", target:firstInput });
   if ($("bulk-approved").value) fields.approved_date = $("bulk-approved").value;
-  if ($("bulk-left").value) fields.left_date = $("bulk-left").value;
+  if (!certificate && $("bulk-left").value) fields.left_date = $("bulk-left").value;
   if (set) fields.set_no = set;
-  if (scope.grade === "ม.3" && $("bulk-school").checked) {
+  if (!certificate && scope.grade === "ม.3" && $("bulk-school").checked) {
     const { name, province } = printData.school;
     if (!schoolNameOnForm(name) || !toText(province) || schoolDirty) {
       issues.push({ message:"บันทึกชื่อโรงเรียนและจังหวัดก่อนใช้ข้อมูลโรงเรียนนี้", target:"school-name" });
@@ -530,7 +679,7 @@ async function applyBulk(event) {
   showErrors([]);
   let replaced = 0;
   const changes = rows.map((row, index) => {
-    const patch = sequence ? { ...fields, doc_no:sequence[index] } : fields;
+    const patch = sequence ? { ...fields, [certificate ? "cert_no" : "doc_no"]:sequence[index] } : fields;
     const current = effectiveDocument(row, true);
     const fieldsToWrite = Object.entries(patch).filter(([key, value]) => current[key] !== value);
     if (fieldsToWrite.some(([key]) => current[key])) replaced++;
@@ -562,14 +711,17 @@ function openStudent(id) {
   dialogStudent = id;
   detailDraftAtOpen = JSON.stringify(draft.get(id) ?? {});
   $("student-title").textContent = row.name;
-  $("student-detail").innerHTML = `<p class="${row.reasons.length ? "warning" : "ready"}">
-    ${row.reasons.length ? "ยังติด " + row.reasons.length + " ข้อ" : "พิมพ์ได้"}</p>
-    ${reasonList(row, row.reasons)}
-    ${row.warnings.length ? `<h3>ข้อมูลที่ควรตรวจ</h3>${reasonList(row, row.warnings)}` : ""}
+  const certificate = isCertificate();
+  $("student-detail").innerHTML = `<p class="${canPrint(row) ? "ready" : "warning"}">${readinessLabel(row)}</p>
+    ${reasonList(row, printReasons(row))}
+    ${!certificate && row.warnings.length ? `<h3>ข้อมูลที่ควรตรวจ</h3>${reasonList(row, row.warnings)}` : ""}
     <fieldset><legend>ข้อมูลใบของนักเรียน</legend><div class="row2">
-      ${DOCUMENT_FIELDS.map(field => `<div class="field">${documentInput(row, field, true)}</div>`).join("")}
+      ${(certificate ? certificateFields : DOCUMENT_FIELDS).map(field => `<div class="field">${documentInput(row, field, true)}</div>`).join("")}
     </div><p class="hint">ค่าที่แก้เก็บเป็นฉบับร่าง กดบันทึกข้อมูลใบที่รายชื่อเพื่อบันทึก</p></fieldset>
-    <button class="ghost" type="button" id="save-detail">บันทึกข้อมูลใบทั้งหมดที่แก้</button>
+    <div class="actions">
+      ${certificate ? `<button class="ghost no-print" type="button" data-preview="${e(id)}">ดูตัวอย่าง ปพ.2</button>` : ""}
+      <button class="ghost" type="button" id="save-detail">บันทึกข้อมูลใบทั้งหมดที่แก้</button>
+    </div>
     <details id="history-panel"><summary>ประวัติพิมพ์</summary><div id="history-body" role="status"></div></details>`;
   $("save-detail").disabled = !draft.size;
   $("save-detail").onclick = () => {
@@ -588,11 +740,12 @@ async function renderHistory(id) {
   if (!target) return;
   target.textContent = "กำลังโหลดประวัติ…";
   try {
-    const history = await loadPrintHistory(id, scope.grade);
+    const history = (await loadPrintHistory(id, scope.grade)).filter(row => (row.mode === "ปพ.2") === isCertificate());
     if (dialogStudent !== id || !target.isConnected) return;
     target.innerHTML = history.length ? `<ul>${history.map(row => `<li>
       ${e(new Date(row.printed_at).toLocaleString("th-TH", { timeZone:"Asia/Bangkok" }))} ·
-      ${e(row.author || "ไม่พบชื่อผู้พิมพ์")} · ${e(row.mode)} · ชุดที่ ${e(row.set_no)} เลขที่ ${e(row.doc_no)}
+      ${e(row.author || "ไม่พบชื่อผู้พิมพ์")} · ${e(row.mode)} ·
+      ${row.mode === "ปพ.2" ? "เลขที่ " + e(certificateDigits(row.doc_no)) : "ชุดที่ " + e(row.set_no) + " เลขที่ " + e(row.doc_no)}
       </li>`).join("")}</ul>` : '<p class="empty">ยังไม่มีประวัติพิมพ์</p>';
   } catch (error) {
     target.innerHTML = `<p class="error">${e(writeError(error))}</p><button id="retry-history" class="ghost" type="button">ลองโหลดประวัติอีกครั้ง</button>`;
@@ -600,36 +753,54 @@ async function renderHistory(id) {
   }
 }
 
+function textMeasurer(family) {
+  const canvas = document.createElement("canvas").getContext("2d");
+  if (!canvas) throw new Error("วัดขนาดข้อความบนใบไม่สำเร็จ");
+  const ptPerPx = 72 / 96;
+  const sizes = new Map();
+  return (value, size, bold) => {
+    const font = `${bold ? 700 : 400} ${size}pt "${family}"`;
+    const key = font + "|" + value;
+    if (!sizes.has(key)) {
+      canvas.font = font;
+      const width = canvas.measureText(value).width * ptPerPx;
+      // จำกัดแคชของเครื่องนี้เมื่อดูหลายรุ่น
+      if (sizes.size > 8000) sizes.clear();
+      sizes.set(key, width);
+    }
+    return sizes.get(key);
+  };
+}
+
+async function loadFont(family, weight, sample) {
+  const faces = await document.fonts.load(`${weight} 12pt "${family}"`, sample);
+  if (!faces.length || faces.some(face => face.status !== "loaded")) throw new Error("โหลดฟอนต์ไม่สำเร็จ");
+}
+
 function loadFonts() {
   if (!assetRequest) {
     const sample = "ระเบียนแสดงผลการเรียน 0123456789";
-    assetRequest = Promise.all([400, 700].map(weight =>
-      document.fonts.load(`${weight} 12pt "${FORM_FONT}"`, sample))).then(fonts => {
-      if (fonts.some(faces => faces.length === 0 || faces.some(face => face.status !== "loaded"))) {
-        throw new Error("โหลดฟอนต์ใบ ปพ.1 ไม่สำเร็จ");
-      }
-      const canvas = document.createElement("canvas").getContext("2d");
-      if (!canvas) throw new Error("วัดขนาดข้อความบนใบไม่สำเร็จ");
-      const ptPerPx = 72 / 96;
-      const sizes = new Map();
-      return (value, size, bold) => {
-        const font = `${bold ? 700 : 400} ${size}pt "${FORM_FONT}"`;
-        const key = font + "|" + value;
-        if (!sizes.has(key)) {
-          canvas.font = font;
-          const width = canvas.measureText(value).width * ptPerPx;
-          // จำกัดแคชของเครื่องนี้เมื่อดูหลายรุ่น
-          if (sizes.size > 8000) sizes.clear();
-          sizes.set(key, width);
-        }
-        return sizes.get(key);
-      };
-    }).catch(() => {
+    assetRequest = Promise.all([400, 700].map(weight => loadFont(FORM_FONT, weight, sample)))
+      .then(() => textMeasurer(FORM_FONT)).catch(() => {
       assetRequest = null;
       throw new Error("โหลดฟอนต์ใบ ปพ.1 ไม่สำเร็จ · กรุณาลองอีกครั้ง");
     });
   }
   return assetRequest;
+}
+
+async function prepareCertificate(values) {
+  const sample = new Set("ก ( ) ๐๑๒๓๔๕๖๗๘๙");
+  for (const fields of values) {
+    for (const value of Object.values(fields)) for (const char of certificateDigits(value)) sample.add(char);
+  }
+  try {
+    await loadFont(CERTIFICATE_FONT, 700, [...sample].join(""));
+    certificateMeasure ??= textMeasurer(CERTIFICATE_FONT);
+    return certificateMeasure;
+  } catch {
+    throw new Error("โหลดฟอนต์ Charm สำหรับ ปพ.2 ไม่สำเร็จ · กรุณาลองโหลดหน้าอีกครั้ง");
+  }
 }
 
 async function prepareAssets() {
@@ -697,6 +868,22 @@ function testForm(mode) {
   });
 }
 
+function studentCertificate(row, preview = false) {
+  return certificateValues({
+    student:row, birthDate:row.profile.birth_date, document:effectiveDocument(row, preview),
+    school:printData.school, signers:printData.signers
+  });
+}
+
+function testCertificate() {
+  return certificateValues({
+    student:{ prefix:"เด็กหญิง", first_name:"ตัวอย่าง", last_name:"ทดสอบ" }, birthDate:"2012-02-21",
+    document:{ cert_no:"12", approved_date:"2027-03-31" },
+    school:{ name:"โรงเรียนตัวอย่างทดสอบ", province:"จังหวัดสมมติ", certificate_affiliation:"สำนักงานการศึกษาเอกชนจังหวัดสมมติ" },
+    signers:{ registrar_name:"นางตัวอย่าง ทะเบียน", director_name:"นายตัวอย่าง ผู้อำนวยการ", director_position:"ผู้อำนวยการโรงเรียน" }
+  });
+}
+
 function fitPreview() {
   if (!$("preview-dialog").open) return;
   $("preview-sheets").style.setProperty("--preview-scale",
@@ -707,26 +894,45 @@ async function previewStudent(id) {
   const row = studentById(id);
   if (busy || !row) return;
   setBusy(true);
+  const certificate = isCertificate();
+  $("preview-title").textContent = certificate ? "ดูตัวอย่าง ปพ.2" : "ดูตัวอย่าง ปพ.1";
   $("preview-sheets").replaceChildren();
   $("preview-status").textContent = "กำลังเตรียมตัวอย่างของ " + row.name + "…";
   $("preview-dialog").showModal();
   try {
-    const measure = await prepareAssets();
-    if (!$("preview-dialog").open) return;
-    const data = studentForm(row, "ให้นักเรียน", true);
-    let rendered = renderTranscriptForm(data, measure);
-    if (rendered.issues.length && data.watermark !== "ยังพิมพ์ไม่ได้") {
-      data.watermark = "ยังพิมพ์ไม่ได้";
+    let rendered, watermark;
+    if (certificate) {
+      const values = studentCertificate(row, true);
+      const measure = await prepareCertificate([values]);
+      if (!$("preview-dialog").open) return;
+      watermark = canPrint(row) && !hasDrafts() ? "ตัวอย่าง" : "ยังพิมพ์ไม่ได้";
+      const pages = ["front", "back"].map(side => renderCertificateForm(values, side, measure, { guides:true, watermark }));
+      rendered = { html:pages.map(page => page.html).join(""), issues:pages.flatMap(page => page.issues) };
+      if (rendered.issues.length) watermark = "ยังพิมพ์ไม่ได้";
+    } else {
+      const measure = await prepareAssets();
+      if (!$("preview-dialog").open) return;
+      const data = studentForm(row, "ให้นักเรียน", true);
       rendered = renderTranscriptForm(data, measure);
+      if (rendered.issues.length && data.watermark !== "ยังพิมพ์ไม่ได้") {
+        data.watermark = "ยังพิมพ์ไม่ได้";
+        rendered = renderTranscriptForm(data, measure);
+      }
+      watermark = data.watermark;
     }
     $("preview-status").textContent = rendered.issues.length ? row.name + " · " + rendered.issues.join(" · ") :
-      row.name + (data.watermark === "ยังพิมพ์ไม่ได้" ? " · ยังพิมพ์ไม่ได้" : " · ตัวอย่างบนจอ");
+      row.name + (watermark === "ยังพิมพ์ไม่ได้" ? " · ยังพิมพ์ไม่ได้" : " · ตัวอย่างบนจอ");
     $("preview-sheets").innerHTML = rendered.html;
     for (const sheet of [...$("preview-sheets").children]) {
       const frame = document.createElement("div");
-      frame.className = "preview-frame";
+      frame.className = certificate ? "preview-frame certificate-frame" : "preview-frame";
       sheet.replaceWith(frame);
       frame.append(sheet);
+    }
+    if (certificate && watermark === "ยังพิมพ์ไม่ได้") {
+      for (const mark of $("preview-sheets").querySelectorAll(".certificate-watermark")) {
+        mark.textContent = "ยังพิมพ์ไม่ได้ · " + CERTIFICATE_SIDES[mark.parentElement.dataset.certificateSide];
+      }
     }
     fitPreview();
   } catch (error) {
@@ -754,11 +960,24 @@ function rememberOffsets() {
   const { x, y } = offsets();
   $("offset-x").value = x;
   $("offset-y").value = y;
+  offsetByDoc[activeDoc] = { x, y };
   try {
-    localStorage.setItem(offsetKey, JSON.stringify({ x, y }));
+    localStorage.setItem(offsetKeys[activeDoc], JSON.stringify({ x, y }));
   } catch {
     status("จำตำแหน่งในเครื่องไม่ได้ · ตำแหน่งที่ตั้งใช้ได้จนกว่าจะปิดหน้านี้", false);
   }
+}
+
+function renderOffsets() {
+  let saved = offsetByDoc[activeDoc];
+  try {
+    saved ??= JSON.parse(localStorage.getItem(offsetKeys[activeDoc]) || "{}");
+  } catch { /* ใช้ค่า 0 เมื่อเครื่องนี้อ่านค่าที่เก็บไว้ไม่ได้ */ }
+  $("offset-x").value = saved?.x ?? 0;
+  $("offset-y").value = saved?.y ?? 0;
+  const { x, y } = offsets();
+  $("offset-x").value = x;
+  $("offset-y").value = y;
 }
 
 function openPrintJob(html) {
@@ -787,6 +1006,18 @@ function numberRange(rows) {
     docs.sort((a, b) => a.localeCompare(b, "en", { numeric:true }));
     return "ชุดที่ " + set + " เลขที่ " + docs[0] + (docs.length > 1 ? "–" + docs.at(-1) : "");
   }).join("\n");
+}
+
+async function checkLatestDocuments(rows, certificate = false) {
+  const current = await loadPrintDocuments(scope.grade, rows.map(row => row.id), certificate);
+  const fields = (certificate ? [...DOCUMENT_FIELDS, certificateFields[0]] : DOCUMENT_FIELDS);
+  const changed = rows.filter(row => {
+    const latest = documentRow(row.id, null, current);
+    const prepared = storedDocument(row);
+    return fields.some(([key]) => latest[key] !== prepared[key]);
+  });
+  if (changed.length) throw new Error(changed.map(row => row.name).join(", ") +
+    " · ข้อมูลใบเปลี่ยนระหว่างเตรียมพิมพ์ กรุณาโหลดหน้าอีกครั้ง");
 }
 
 async function printSelected(mode) {
@@ -826,17 +1057,68 @@ async function printSelected(mode) {
     status("กำลังลงทะเบียนพิมพ์…");
     clearTimeout(toastTimer);
     // ตรวจข้อมูลใบอีกครั้งหลังยืนยัน เผื่อเปิดหลายแท็บพร้อมกัน
-    const current = await loadPrintDocuments(scope.grade, ids);
-    const changed = rows.filter(row => {
-      const latest = documentSaveRow(row.id, current.get(row.id));
-      const prepared = storedDocument(row);
-      return DOCUMENT_FIELDS.some(([key]) => latest[key] !== prepared[key]);
-    });
-    if (changed.length) throw new Error(changed.map(row => row.name).join(", ") +
-      " · ข้อมูลใบเปลี่ยนระหว่างเตรียมพิมพ์ กรุณาโหลดหน้าอีกครั้ง");
+    await checkLatestDocuments(rows);
     await logTranscriptPrint(scope.grade, mode, ids);
     openPrintJob(sheets.map(sheet => sheet.html).join(""));
     status("ลงทะเบียนพิมพ์แล้ว " + rows.length + " คน");
+  } catch (error) {
+    status("เปิดงานพิมพ์ไม่สำเร็จ · " + writeError(error), false);
+  } finally {
+    setBusy(false);
+    updateDirty();
+  }
+}
+
+async function printCertificate() {
+  if (busy || !certificateAvailable() || $("print-job").hasAttribute("data-authorized")) return;
+  if (hasDrafts()) {
+    status("มีข้อมูลที่ยังไม่บันทึก · บันทึกก่อนพิมพ์", false);
+    return;
+  }
+  const rows = roster.filter(row => selected.has(row.id) && canPrint(row));
+  if (!rows.length) return;
+  const side = $("certificate-side").value;
+  const hasFront = side === "front" || side === "duplex";
+  const ids = rows.map(row => row.id);
+  const people = rows.map(row => ({ row, values:studentCertificate(row), pages:{} }));
+  setBusy(true, "กำลังเตรียมใบ ปพ.2…");
+  try {
+    const [measure, keys] = await Promise.all([
+      prepareCertificate(people.map(person => person.values)),
+      hasFront ? loadOfficialPrintKeys(scope.grade, ids, "ปพ.2") : new Set()
+    ]);
+    const issues = [];
+    for (const person of people) {
+      for (const face of ["front", "back"]) {
+        person.pages[face] = renderCertificateForm(person.values, face, measure);
+      }
+      const messages = new Set(Object.values(person.pages).flatMap(page => page.issues));
+      if (messages.size) issues.push(person.row.name + " · " + [...messages].join(" · "));
+    }
+    if (issues.length) throw new Error(issues.join("\n"));
+    const pages = certificatePages(people, side);
+    const numbers = people.map(person => person.values.cert_no).sort((a, b) => a.localeCompare(b, "en", { numeric:true }));
+    const range = certificateDigits(numbers[0] + (numbers.length > 1 ? "–" + numbers.at(-1) : ""));
+    const repeated = people.filter(({ row, values }) => keys.has(printKey(row.id, { set_no:null, doc_no:values.cert_no })));
+    const ok = await window.crsAskConfirm({
+      title:"พิมพ์ ปพ.2", okLabel:"พิมพ์ ปพ.2", danger:false, enterConfirms:false,
+      message:[
+        `พิมพ์ ${people.length} คน · ${pages.length} หน้า · ${CERTIFICATE_SIDES[side]}`,
+        "เลขที่ ปพ.2 " + range,
+        repeated.length ? "พิมพ์ซ้ำด้วยเลขเดิม " + repeated.length + " คน · " + repeated.map(({ row }) => row.name).join(", ") : "",
+        certificatePaper, side !== "front" ? "ตรวจชื่อด้านหลังให้ตรงกับด้านหน้าทุกใบ" : ""
+      ].filter(Boolean).join("\n")
+    });
+    if (!ok) {
+      status("");
+      return;
+    }
+    status(hasFront ? "กำลังลงทะเบียนพิมพ์…" : "กำลังตรวจข้อมูลก่อนพิมพ์…");
+    clearTimeout(toastTimer);
+    await checkLatestDocuments(rows, true);
+    if (hasFront) await logTranscriptPrint(scope.grade, "ปพ.2", ids);
+    openPrintJob(pages.map(([person, face]) => person.pages[face].html).join(""));
+    status((hasFront ? "ลงทะเบียนพิมพ์แล้ว " : "เปิดงานพิมพ์ด้านหลังแล้ว ") + people.length + " คน");
   } catch (error) {
     status("เปิดงานพิมพ์ไม่สำเร็จ · " + writeError(error), false);
   } finally {
@@ -850,11 +1132,23 @@ async function printTest() {
   const mode = $("test-mode").value;
   setBusy(true, "กำลังเตรียมใบทดสอบ…");
   try {
-    const measure = await prepareAssets();
-    const { html, issues } = renderTranscriptForm(testForm(mode), measure);
+    const certificate = isCertificate();
+    let html, issues;
+    if (certificate) {
+      const values = testCertificate();
+      const measure = await prepareCertificate([values]);
+      const pages = ["front", "back"].map(face => renderCertificateForm(values, face, measure, { guides:true }));
+      html = pages.map(page => page.html).join("");
+      issues = pages.flatMap(page => page.issues);
+    } else {
+      const measure = await prepareAssets();
+      ({ html, issues } = renderTranscriptForm(testForm(mode), measure));
+    }
     if (issues.length) throw new Error(issues.join(" · "));
     const ok = await window.crsAskConfirm({
-      title:"พิมพ์ใบทดสอบตำแหน่ง", message:`ใบทดสอบ ${mode === "ใบจริง" ? "ไม่มีหัว" : "มีหัว"} · 2 หน้า\n${paperSettings}`,
+      title:"พิมพ์ใบทดสอบตำแหน่ง", message:certificate
+        ? "ใบทดสอบ ปพ.2 · ข้อมูลสมมติ · ด้านหน้าและด้านหลัง 2 หน้า\n" + certificatePaper
+        : `ใบทดสอบ ${mode === "ใบจริง" ? "ไม่มีหัว" : "มีหัว"} · 2 หน้า\n${paperSettings}`,
       okLabel:"พิมพ์ใบทดสอบ", danger:false, enterConfirms:false
     });
     if (ok) openPrintJob(html);
@@ -891,6 +1185,8 @@ async function changeScope() {
 }
 
 function focusField(id, key) {
+  const targetDoc = key === "cert_no" ? "pp2" : key === "approved_date" ? activeDoc : "pp1";
+  if (targetDoc !== activeDoc) changeDocument(targetDoc);
   const rowInput = $("row-" + id + "-" + key);
   if ($("student-dialog").open && dialogStudent === id) {
     $("detail-" + id + "-" + key)?.focus();
@@ -905,14 +1201,15 @@ function focusField(id, key) {
 }
 
 function guardNavigation(event, link, accept = () => { location.href = link.href; }) {
-  if (!hasDrafts() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || link.target === "_blank") return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || link.target === "_blank") return;
+  if (!hasDrafts() && !busy) return;
   event.preventDefault();
   if (busy) return;
   const dialog = link.closest("dialog");
   if (dialog) dialog.close();
   setBusy(true);
   void window.crsAskConfirm({
-    title:"ออกจากหน้าพิมพ์ ปพ.1", message:"ข้อมูลใบหรือข้อมูลโรงเรียนที่ยังไม่ได้บันทึกจะหาย",
+    title:"ออกจากหน้า" + TRANSCRIPT_TITLE, message:"ข้อมูลใบหรือข้อมูลโรงเรียนที่ยังไม่ได้บันทึกจะหาย",
     okLabel:"ออกจากหน้านี้", danger:true
   }).then(ok => {
     setBusy(false);
@@ -927,6 +1224,8 @@ function guardNavigation(event, link, accept = () => { location.href = link.href
 }
 
 document.addEventListener("click", event => {
+  const row = event.target.closest("[data-roster-student]");
+  if (row && !event.target.closest(".select-cell")) selectRosterStudent(row.dataset.rosterStudent);
   const control = event.target.closest("button,a");
   if (!control) return;
   if (control.hasAttribute("data-close")) {
@@ -945,6 +1244,8 @@ document.addEventListener("click", event => {
     const target = $(control.dataset.focus || "school-panel");
     if (target) {
       if (control.closest("dialog")) control.closest("dialog").close();
+      const fieldTab = target.closest("[data-pp1], [data-pp2]");
+      if (fieldTab?.hidden) changeDocument(fieldTab.hasAttribute("data-pp1") ? "pp1" : "pp2");
       const details = target.closest("details");
       if (details) details.open = true;
       (target.matches("details") ? target.querySelector("summary") : target).focus();
@@ -964,9 +1265,11 @@ document.addEventListener("input", event => {
     updateDirty();
   } else if (input.matches("#school-fields input")) {
     const values = schoolValues();
-    schoolDirty = SCHOOL_FIELDS.some(([key]) => values[key] !== toText(printData.school[key]));
+    schoolDirty = schoolFields().some(([key]) => values[key] !== toText(printData.school[key]));
     if (errors.length) showErrors(errors.filter(error => error.target !== input.id));
     updateDirty();
+  } else if (input.id === "bulk-cert-first" && errors.length) {
+    showErrors(errors.filter(error => error.target !== input.id));
   }
 });
 
@@ -986,6 +1289,7 @@ document.addEventListener("change", event => {
     }
     updatePrintSelection();
   } else if (input.dataset.bulkStudent) {
+    const bulk = bulkSelection();
     if (input.checked) bulk.add(input.dataset.bulkStudent);
     else bulk.delete(input.dataset.bulkStudent);
     $("bulk-count").textContent = "เลือก " + bulk.size + " คน";
@@ -998,6 +1302,17 @@ export function requestSignOut(event, signOut) {
 }
 
 $("grade").onchange = $("year").onchange = () => { void changeScope(); };
+$("transcript-nav").addEventListener("click", event => {
+  const link = event.target.closest("a");
+  if (!link || !ordinaryNavClick(event, link) || link.dataset.transcriptSection === "courses") return;
+  event.preventDefault();
+  if (!busy) changeDocument(link.dataset.transcriptSection);
+});
+window.addEventListener("popstate", () => {
+  const doc = printSection(new URL(location.href));
+  if (busy) pendingDoc = doc;
+  else if (doc !== activeDoc) changeDocument(doc, "replace");
+});
 $("filter").onchange = renderRoster;
 $("school-form").onsubmit = saveSchool;
 $("bulk-form").onsubmit = applyBulk;
@@ -1005,14 +1320,16 @@ $("bulk-all").onclick = () => selectBulk(true);
 $("bulk-none").onclick = () => selectBulk(false);
 $("bulk-panel").addEventListener("toggle", () => {
   if ($("bulk-panel").open && !$("bulk-roster").hasChildNodes()) {
-    for (const id of selected) bulk.add(id);
+    for (const row of roster) if (selected.has(row.id) && canPrint(row)) bulkSelection().add(row.id);
     renderBulk();
   }
 });
 $("save-documents").onclick = saveDocuments;
 $("print-official").onclick = () => printSelected("ใบจริง");
 $("print-student").onclick = () => printSelected("ให้นักเรียน");
+$("print-certificate").onclick = printCertificate;
 $("print-test").onclick = printTest;
+$("certificate-side").innerHTML = Object.entries(CERTIFICATE_SIDES).map(([key, label]) => option(key, label)).join("");
 $("offset-x").onchange = $("offset-y").onchange = rememberOffsets;
 $("reset-offset").onclick = () => {
   $("offset-x").value = $("offset-y").value = 0;
@@ -1054,6 +1371,10 @@ new ResizeObserver(() => {
   document.documentElement.style.setProperty("--print-bar-height", $("print-bar").offsetHeight + "px");
 }).observe($("print-bar"));
 document.addEventListener("focusin", event => {
+  const field = event.target;
+  if (field.matches("#student-detail input[data-field]")) selectRosterStudent(field.dataset.student);
+  const row = field.closest("[data-roster-student]");
+  if (row && !field.closest(".select-cell")) selectRosterStudent(row.dataset.rosterStudent);
   const bar = $("print-bar");
   if (bar.hidden || bar.contains(event.target) || event.target.closest("dialog")) return;
   const bounds = event.target.getBoundingClientRect();
@@ -1081,20 +1402,14 @@ async function start() {
       return;
     }
     catalog = await loadCatalog();
-    try {
-      const saved = JSON.parse(localStorage.getItem(offsetKey) || "{}") || {};
-      $("offset-x").value = saved.x ?? 0;
-      $("offset-y").value = saved.y ?? 0;
-      const { x, y } = offsets();
-      $("offset-x").value = x;
-      $("offset-y").value = y;
-    } catch { /* ใช้ 0 เมื่อเครื่องนี้อ่านค่าที่เก็บไว้ไม่ได้ */ }
+    renderOffsets();
     $("print-app").hidden = false;
+    $("transcript-nav").hidden = false;
     $("retry").onclick = () => load(scope);
     await load();
   } catch (error) {
     const notInstalled = isPrintSetupMissing(error);
-    loadMessage(notInstalled ? missingSetup : "เปิดหน้าพิมพ์ ปพ.1 ไม่สำเร็จ · " + error.message, true);
+    loadMessage(notInstalled ? writeError(error) : "เปิดหน้าพิมพ์ ปพ. ไม่สำเร็จ · " + error.message, true);
     $("retry").onclick = start;
     $("retry").hidden = notInstalled;
   }

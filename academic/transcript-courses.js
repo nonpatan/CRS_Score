@@ -5,6 +5,7 @@ import {
   COURSE_TYPES, CRITERIA_FIELDS, checkCourseCriteria, courseTotals, ONET_SUBJECTS, parseOnetScore, previewExcel
 } from "../shared/transcript.js?v=20261228-4";
 import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey } from "./transcript-data.js?v=20261228-2";
+import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261228-4";
 
 const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>
@@ -21,6 +22,7 @@ let formDirty = false;
 let sourceNote = "";
 let readinessFilter = "all";
 let selectedStudent = "";
+let activeGradeStudent = "";
 let mobileCourse = "";
 let management = null;
 let paste = null;
@@ -91,6 +93,7 @@ function cohortFilters() {
 function writeUrl() {
   for (const [key, value] of Object.entries(filters)) if (value) url.searchParams.set(key, value);
   history.replaceState(null, "", url);
+  updateTranscriptNav($("transcript-nav"), "courses", filters);
 }
 
 function getCell(studentId, course) {
@@ -212,6 +215,25 @@ function compareCourse(a, b) {
     a.seq - b.seq || a.id.localeCompare(b.id);
 }
 
+function gradeStudentAttrs(student) {
+  return `data-grade-student="${e(student.id)}"${student.id === activeGradeStudent ? ' class="is-active-student"' : ""}`;
+}
+
+function selectGradeStudent(target) {
+  const row = target.closest("[data-grade-student]");
+  if (!row || row.dataset.gradeStudent === activeGradeStudent) return;
+  activeGradeStudent = row.dataset.gradeStudent;
+  for (const active of $("grades-form").querySelectorAll(".is-active-student")) active.classList.remove("is-active-student");
+  for (const match of $("grades-form").querySelectorAll(`[data-grade-student="${CSS.escape(activeGradeStudent)}"]`)) {
+    match.classList.add("is-active-student");
+  }
+}
+
+function gradeColumn(target) {
+  const cell = target.closest(".grade-grid tbody td");
+  return cell?.closest("table").tHead.rows[0].cells[cell.cellIndex];
+}
+
 function renderGrades() {
   const courses = [...selectedCourses()].sort(compareCourse);
   if (!courses.length) return '<p class="empty">ยังไม่มีรายการวิชาในปีนี้</p>' + button("courses-tab", "ไปเพิ่มรายการวิชา");
@@ -246,7 +268,7 @@ function renderGrades() {
         <div class="table-frame" tabindex="0" role="region" aria-labelledby="term-${term ?? "year"}">
           <table class="grade-grid" aria-labelledby="term-${term ?? "year"}"><thead><tr><th scope="col">นักเรียน</th>
             ${columns.map(row => `<th scope="col">${e(row.name)}<small class="meta">${e(row.code || row.course_type)}</small></th>`).join("")}</tr></thead>
-          <tbody>${model.students.map(student => `<tr><th scope="row">${e(student.name)}
+          <tbody>${model.students.map(student => `<tr ${gradeStudentAttrs(student)}><th scope="row">${e(student.name)}
             <small class="meta">${e(student.student_no)} · ห้อง ${e(student.classroom)}</small></th>
             ${columns.map(row => "<td>" + renderCell(student, row, "desktop") + "</td>").join("")}</tr>`).join("")}</tbody></table>
         </div>
@@ -256,7 +278,7 @@ function renderGrades() {
       <div class="field"><label for="mobile-course">วิชาหรือกิจกรรม</label><select id="mobile-course">
         ${courses.map(row => option(row.id, row.name + (row.term ? " · ภาค " + row.term : ""), row.id === mobileCourse)).join("")}
       </select></div>
-      <ul class="entries">${model.students.map(student => `<li><strong>${e(student.name)}</strong>
+      <ul class="entries">${model.students.map(student => `<li ${gradeStudentAttrs(student)}><strong>${e(student.name)}</strong>
         <small class="meta">${e(student.student_no)} · ห้อง ${e(student.classroom)}</small>${renderCell(student, course, "mobile")}</li>`).join("")}</ul>
     </div>
     <button id="save-grades" type="submit" class="primary"${draftGrades.size ? "" : " disabled"}>บันทึกเกรด${draftGrades.size ? " " + draftGrades.size + " ช่อง" : ""}</button>
@@ -527,7 +549,7 @@ async function load(next = filters, focus = false) {
     $("transcript-app").inert = false;
     render(focus);
   } catch (error) {
-    $("load-message").textContent = "โหลดรายการวิชา ปพ.1 ไม่สำเร็จ · " + (error.message || "กรุณาลองอีกครั้ง");
+    $("load-message").textContent = "โหลดรายการวิชาและเกรดไม่สำเร็จ · " + (error.message || "กรุณาลองอีกครั้ง");
     $("retry").hidden = false;
     $("retry").onclick = () => load(next, focus);
   } finally {
@@ -550,6 +572,7 @@ async function changeScope(patch) {
     const next = { ...filters, ...patch };
     if (next.grade !== filters.grade || next.year !== filters.year) {
       selectedStudent = "";
+      activeGradeStudent = "";
       mobileCourse = "";
       await load({ ...next, course_year:next.year }, true);
     } else {
@@ -1054,6 +1077,7 @@ async function onAction(target) {
 }
 
 $("transcript-app").addEventListener("click", event => {
+  selectGradeStudent(event.target);
   const errorLink = event.target.closest("[data-grade-error]");
   if (errorLink) {
     event.preventDefault();
@@ -1120,7 +1144,13 @@ $("panel").addEventListener("input", event => {
   }
 });
 
+$("panel").addEventListener("focusin", event => {
+  selectGradeStudent(event.target);
+  gradeColumn(event.target)?.classList.add("is-focus-column");
+});
+
 $("panel").addEventListener("focusout", event => {
+  gradeColumn(event.target)?.classList.remove("is-focus-column");
   if (event.target.dataset.gradeKey) validateGradeInput(event.target);
 });
 
@@ -1137,6 +1167,17 @@ $("panel").addEventListener("submit", event => {
     "add-link":() => saveLink(form, submitter, false), "update-link":() => saveLink(form, submitter, true)
   };
   void handlers[form.dataset.form]?.().catch(error => status(writeError(error), false));
+});
+
+$("transcript-nav").addEventListener("click", async event => {
+  const link = event.target.closest("a");
+  if (!link || !ordinaryNavClick(event, link)) return;
+  event.preventDefault();
+  if (busy || confirming || link.dataset.transcriptSection === "courses") return;
+  if (await discardDrafts()) {
+    window.crsLeavingConfirmed = true;
+    location.href = link.href;
+  }
 });
 
 window.crsHasUnsavedChanges = hasDrafts;
@@ -1156,6 +1197,8 @@ async function start() {
       $("load-message").textContent = "หน้านี้สำหรับฝ่ายวิชาการ";
       return;
     }
+    updateTranscriptNav($("transcript-nav"), "courses", Object.fromEntries(url.searchParams));
+    $("transcript-nav").hidden = false;
     await load();
   } catch (error) {
     $("load-message").textContent = "ตรวจสิทธิ์ไม่สำเร็จ · " + (error.message || "กรุณาลองอีกครั้ง");

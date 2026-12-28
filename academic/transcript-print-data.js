@@ -7,8 +7,10 @@ const fields = list => list.map(([key]) => key).join(",");
 const documentFields = "student_id," + fields(DOCUMENT_FIELDS);
 const schoolFields = "id," + fields(SCHOOL_FIELDS);
 
+export const isCertificateColumnMissing = error => ["42703", "PGRST204"].includes(error?.code);
+
 export function isPrintSetupMissing(error) {
-  return ["42P01", "42883", "PGRST202", "PGRST205"].includes(error?.code) ||
+  return isCertificateColumnMissing(error) || ["42P01", "42883", "PGRST202", "PGRST205"].includes(error?.code) ||
     /could not find (?:the )?(?:table|function)|relation .* does not exist|function .* does not exist/i.test(error?.message ?? "");
 }
 
@@ -17,27 +19,42 @@ export async function loadSigners() {
   return rows[0] ?? {};
 }
 
-export async function loadPrintDocuments(grade, ids) {
-  const rows = getRows(await fetchAllRowsByIds(chunk => sb.from("transcript_documents").select(documentFields)
+export async function loadPrintDocuments(grade, ids, certificate = false) {
+  const columns = certificate ? documentFields + ",cert_no" : documentFields;
+  const rows = getRows(await fetchAllRowsByIds(chunk => sb.from("transcript_documents").select(columns)
     .eq("form", FORM_2551).eq("exit_grade", grade).in("student_id", chunk), ids, "student_id"));
   return new Map(rows.map(row => [row.student_id, row]));
 }
 
-export async function loadOfficialPrintKeys(grade, ids) {
+export async function loadOfficialPrintKeys(grade, ids, mode = "ใบจริง") {
   const rows = getRows(await fetchAllRowsByIds(chunk => sb.from("transcript_prints").select("id,student_id,set_no,doc_no")
-    .eq("form", FORM_2551).eq("exit_grade", grade).eq("mode", "ใบจริง").in("student_id", chunk), ids));
+    .eq("form", FORM_2551).eq("exit_grade", grade).eq("mode", mode).in("student_id", chunk), ids));
   return new Set(rows.map(row => printKey(row.student_id, row)));
+}
+
+async function withCertificateFallback(load, includeCertificate) {
+  try {
+    return { value:await load(includeCertificate), installed:includeCertificate };
+  } catch (error) {
+    if (!includeCertificate || !isCertificateColumnMissing(error)) throw error;
+    return { value:await load(false), installed:false };
+  }
 }
 
 export async function loadPrintData(grade, year, cohort) {
   const ids = cohort.students.map(row => row.id);
-  const [school, signers, documents] = await Promise.all([
-    fetchAllRows(() => sb.from("transcript_school").select(schoolFields).eq("id", true)),
+  const includeCertificate = grade === "ม.3";
+  const [school, signers, docs] = await Promise.all([
+    withCertificateFallback(async certificate => getRows(await fetchAllRows(() =>
+      sb.from("transcript_school").select(certificate ? schoolFields + ",certificate_affiliation" : schoolFields)
+        .eq("id", true)))[0], includeCertificate),
     loadSigners(),
-    loadPrintDocuments(grade, ids)
+    withCertificateFallback(async certificate => {
+      if (certificate && !ids.length) getRows(await sb.from("transcript_documents").select("cert_no").limit(0));
+      return loadPrintDocuments(grade, ids, certificate);
+    }, includeCertificate)
   ]);
-  const schoolRow = getRows(school)[0];
-  if (!schoolRow) throw Object.assign(new Error("ไม่พบแถวข้อมูลโรงเรียน"), { code:"PGRST205" });
+  if (!school.value) throw Object.assign(new Error("ไม่พบแถวข้อมูลโรงเรียน"), { code:"PGRST205" });
   const [profiles, guardians, results, items, literacyIds] = await Promise.all([
     fetchAllRowsByIds(chunk => sb.from("student_profiles")
       .select("student_id,citizen_id,birth_date,gender,nationality,religion,enrolled_date,previous_school")
@@ -50,7 +67,7 @@ export async function loadPrintData(grade, year, cohort) {
   ]);
   const usesLiteracy = gradeUsesLiteracy(cohort.subjectsByScope.get(scopeKey(grade, year)) ?? [], grade, literacyIds);
   return {
-    school:schoolRow, signers, documents,
+    school:school.value, signers, documents:docs.value, certificateInstalled:school.installed && docs.installed,
     profiles:new Map(getRows(profiles).map(row => [row.student_id, row])),
     guardians:groupBy(getRows(guardians), row => row.student_id),
     assessments:groupBy(getRows(results), row => row.student_id),
@@ -71,9 +88,9 @@ export async function loadPrintHistory(id, grade) {
     .map(row => ({ ...row, author:authors.get(row.printed_by)?.name }));
 }
 
-export async function savePrintSchool(row) {
+export async function savePrintSchool(row, certificate = false) {
   const { data, error } = await sb.from("transcript_school").update(row).eq("id", true)
-    .select(schoolFields).single();
+    .select(certificate ? schoolFields + ",certificate_affiliation" : schoolFields).single();
   if (error) throw error;
   return data;
 }

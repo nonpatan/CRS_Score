@@ -462,8 +462,7 @@ function syncFinanceKpiTones() {
             ["students.html", "รายชื่อนักเรียน"],
             ["rollover.html", "ขึ้นปีใหม่"],
             ["transfer-results.html", "โอนผลย้ายเข้า"],
-            ["transcript-courses.html", "รายการวิชา ปพ.1", { academicDepartment:true }],
-            ["transcript-print.html", "พิมพ์ ปพ.1", { academicDepartment:true }]
+            ["transcript-print.html", "พิมพ์ ปพ.", { academicDepartment:true }]
           ]
         },
         {
@@ -592,13 +591,13 @@ function syncFinanceKpiTones() {
           steps: ["เลือกชั้น", "ตรวจรายชื่อ", "บันทึก"]
         },
         "transcript-courses.html": {
-          title: "รายการวิชา ปพ.1",
+          title: "พิมพ์ ปพ.",
           description: "ตรวจความพร้อม ลงเกรด และจัดรายการวิชาของรุ่นที่จะจบ",
           steps: []
         },
         "transcript-print.html": {
-          title: "พิมพ์ ปพ.1",
-          description: "ตรวจความพร้อม กำหนดเลขที่ และพิมพ์ระเบียนแสดงผลการเรียน",
+          title: "พิมพ์ ปพ.",
+          description: "ตรวจความพร้อม กำหนดเลขที่ และพิมพ์ระเบียนแสดงผลการเรียนกับประกาศนียบัตร",
           steps: []
         },
         "student-registry.html": {
@@ -1368,6 +1367,9 @@ function syncFinanceKpiTones() {
     return { moduleKey, current: page || MODULES[moduleKey].home };
   }
 
+  const currentMenuPage = (moduleKey, page) =>
+    moduleKey === "academic" && page === "transcript-courses.html" ? "transcript-print.html" : page;
+
   let academicUsesCompetency = true;
   let syncAcademicCompetencyNav = () => {};
   const menuItemLabel = (moduleKey, name, label) =>
@@ -1497,7 +1499,7 @@ function syncFinanceKpiTones() {
     const user = knownUser ?? await getStaffUser();
     if (!user) return new Set();
     // ให้สร้างเมนูฝ่ายที่มีรายการใหม่ตามสิทธิ์อีกครั้งในแท็บที่เคยเปิด
-    const menuRevision = moduleKey === "academic" ? "v4" : moduleKey === "general-affairs" ? "v5" : "v2";
+    const menuRevision = moduleKey === "academic" ? "v5" : moduleKey === "general-affairs" ? "v5" : "v2";
     const cacheKey = "crs.menu-visible:" + menuRevision + ":" + user.id + ":" + moduleKey;
     const persistent = legacyPage === undefined && !hrefs;
     const cached = legacyPage === undefined || moduleKey === "finance" ? readStaffMenuCache(cacheKey) : null;
@@ -1732,7 +1734,7 @@ function syncFinanceKpiTones() {
     `;
     document.body.appendChild(dialog);
     const { moduleKey, current } = staffLocation();
-    const currentHref = moduleKey === "system" ? current : moduleKey + "/" + current;
+    const currentHref = moduleKey === "system" ? current : moduleKey + "/" + currentMenuPage(moduleKey, current);
     const modules = Object.keys(staffModuleLabels);
     const search = dialog.querySelector("#staff-menu-search");
     const chips = dialog.querySelector(".staff-menu-chips");
@@ -2132,6 +2134,7 @@ function syncFinanceKpiTones() {
 
   const { moduleKey, current } = staffLocation();
   const mod = MODULES[moduleKey];
+  const menuPage = currentMenuPage(moduleKey, current);
 
   nav.setAttribute("aria-label", "เมนู" + mod.label);
 
@@ -2145,7 +2148,7 @@ function syncFinanceKpiTones() {
     // ส่ง cache version ไปกับลิงก์หน้า HTML ด้วย เพื่อให้การนำทางหลัง deploy
     // ไม่ดึง document รุ่นเก่าจาก browser/GitHub Pages cache
     if (shellVersion) target.searchParams.set("v", shellVersion);
-    const classes = [extraClass, href === current ? "active" : ""].filter(Boolean).join(" ");
+    const classes = [extraClass, href === menuPage ? "active" : ""].filter(Boolean).join(" ");
     // รายงานรายคนตรวจสิทธิ์ครูประจำชั้นแยกจากสิทธิ์รายงานทั่วไปในเมนูกลาง
     const attendanceReport = metadata?.attendanceReport ? ' data-attendance-report hidden' : "";
     const restricted = [...(mod.hrOnly || []), ...(mod.reportOnly || []), ...(mod.adminOnly || [])].includes(href)
@@ -2156,7 +2159,7 @@ function syncFinanceKpiTones() {
     const finance = moduleKey === "finance" ? ` data-finance-href="${href}" hidden` : "";
     const leaveApproval = metadata?.leaveApproval ? " data-leave-approval hidden" : "";
     const academicDepartment = metadata?.academicDepartment ? " data-academic-department hidden" : "";
-    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${finance}${leaveApproval}${academicDepartment}>${label}</a>`;
+    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === menuPage ? ' aria-current="page"' : ""}${restricted}${kgAccess}${finance}${leaveApproval}${academicDepartment}>${label}</a>`;
   };
 
   const dashboardLink = `<a href="${dashboardUrl}" class="dashboard-link">${dashboardIcon}ภาพรวม</a>`;
@@ -2165,7 +2168,7 @@ function syncFinanceKpiTones() {
     : "";
 
   nav.innerHTML = dashboardLink + moduleHomeLink + mod.groups.map(group => {
-    const isCurrent = group.items.some(([href]) => href === current);
+    const isCurrent = group.items.some(([href]) => href === menuPage);
     const scoringGroup = moduleKey === "academic" && group.label === "ลงคะแนน" ? " shell-scoring-group" : "";
     const links = group.items.map(([href, label, metadata]) => buildLink(href, label, "", metadata)).join("");
     const saraban = group.saraban ? " data-saraban-menu" : "";
