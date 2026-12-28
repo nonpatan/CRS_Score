@@ -461,7 +461,9 @@ function syncFinanceKpiTones() {
             ["student-registry.html", "ระเบียนนักเรียน"],
             ["students.html", "รายชื่อนักเรียน"],
             ["rollover.html", "ขึ้นปีใหม่"],
-            ["transfer-results.html", "โอนผลย้ายเข้า"]
+            ["transfer-results.html", "โอนผลย้ายเข้า"],
+            ["transcript-courses.html", "รายการวิชา ปพ.1", { academicDepartment:true }],
+            ["transcript-print.html", "พิมพ์ ปพ.1", { academicDepartment:true }]
           ]
         },
         {
@@ -588,6 +590,16 @@ function syncFinanceKpiTones() {
           title: "จัดการรายชื่อนักเรียน",
           description: "กรองรายชื่อก่อนเพิ่ม แก้ไข หรือนำข้อมูลจาก Excel เข้าระบบ",
           steps: ["เลือกชั้น", "ตรวจรายชื่อ", "บันทึก"]
+        },
+        "transcript-courses.html": {
+          title: "รายการวิชา ปพ.1",
+          description: "ตรวจความพร้อม ลงเกรด และจัดรายการวิชาของรุ่นที่จะจบ",
+          steps: []
+        },
+        "transcript-print.html": {
+          title: "พิมพ์ ปพ.1",
+          description: "ตรวจความพร้อม กำหนดเลขที่ และพิมพ์ระเบียนแสดงผลการเรียน",
+          steps: []
         },
         "student-registry.html": {
           title: "ระเบียนนักเรียน",
@@ -1449,6 +1461,7 @@ function syncFinanceKpiTones() {
     if (key === "academic") {
       if (metadata?.kgEntry && legacyPage !== "kg-entry.html") gates.push("kgEntry");
       if (metadata?.kgBook) gates.push("kgBook");
+      if (metadata?.academicDepartment) gates.push("academicDepartment");
       if (!legacy && name === "project-approval.html") gates.push("projectApproval");
     } else if (key === "personnel") {
       if (metadata?.leaveApproval) gates.push("leaveApproval");
@@ -1483,8 +1496,8 @@ function syncFinanceKpiTones() {
     const items = staffMenuGroups(moduleKey).flatMap(group => group.items).filter(item => !hrefs || hrefs.has(item.href));
     const user = knownUser ?? await getStaffUser();
     if (!user) return new Set();
-    // เมนูบริหารทั่วไปมีรายการใหม่ ให้สร้างรายการตามสิทธิ์ใหม่ในแท็บที่เคยเปิด
-    const menuRevision = moduleKey === "general-affairs" ? "v5" : "v2";
+    // ให้สร้างเมนูฝ่ายที่มีรายการใหม่ตามสิทธิ์อีกครั้งในแท็บที่เคยเปิด
+    const menuRevision = moduleKey === "academic" ? "v4" : moduleKey === "general-affairs" ? "v5" : "v2";
     const cacheKey = "crs.menu-visible:" + menuRevision + ":" + user.id + ":" + moduleKey;
     const persistent = legacyPage === undefined && !hrefs;
     const cached = legacyPage === undefined || moduleKey === "finance" ? readStaffMenuCache(cacheKey) : null;
@@ -1554,6 +1567,7 @@ function syncFinanceKpiTones() {
       const kgAccess = () => check("kgAccess", () => client.getKgEntryAccess(userId));
       const hasKgRoom = async () => [...(await rooms(true)).values()].some(year => [...year].some(room => room.startsWith("อ.")));
       const gates = {
+        academicDepartment: () => check("department:วิชาการ", () => rpcAllowed(sb.rpc("has_department", { p_department:"วิชาการ" }))),
         kgEntry: async () => {
           const { allowed, failed } = await check("kgEntry", async () => {
             if (currentKgEntryVisibility !== undefined) return { allowed: currentKgEntryVisibility };
@@ -2141,7 +2155,8 @@ function syncFinanceKpiTones() {
       : metadata?.kgBook ? ' data-kg-book hidden' : metadata?.kgHealth ? ` data-kg-health="${metadata.kgHealth}" hidden` : "";
     const finance = moduleKey === "finance" ? ` data-finance-href="${href}" hidden` : "";
     const leaveApproval = metadata?.leaveApproval ? " data-leave-approval hidden" : "";
-    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${finance}${leaveApproval}>${label}</a>`;
+    const academicDepartment = metadata?.academicDepartment ? " data-academic-department hidden" : "";
+    return `<a href="${target.href}"${classes ? ` class="${classes}"` : ""}${href === current ? ' aria-current="page"' : ""}${restricted}${kgAccess}${finance}${leaveApproval}${academicDepartment}>${label}</a>`;
   };
 
   const dashboardLink = `<a href="${dashboardUrl}" class="dashboard-link">${dashboardIcon}ภาพรวม</a>`;
@@ -2266,7 +2281,7 @@ function syncFinanceKpiTones() {
   // โหมดเมนูเดิมตรวจเฉพาะด่านที่ shell เคยตรวจตอนเปิดหน้านี้
   function applyLegacyStaffMenu() {
     const menuHref = name => moduleKey + "/" + name;
-    const gates = nav.querySelectorAll("[data-finance-href], [data-kg-entry], [data-kg-book], [data-kg-health], [data-leave-approval], [data-attendance-report], [data-supply-menu], [data-saraban-menu]");
+    const gates = nav.querySelectorAll("[data-finance-href], [data-academic-department], [data-kg-entry], [data-kg-book], [data-kg-health], [data-leave-approval], [data-attendance-report], [data-supply-menu], [data-saraban-menu]");
     if (!gates.length) return;
     let sarabanAccessStyle;
     if (moduleKey === "general-affairs") {
@@ -2315,7 +2330,7 @@ function syncFinanceKpiTones() {
         return;
       }
       const itemAllowed = link => allowed.has(new URL(link.href).pathname.slice(appRootUrl.pathname.length));
-      for (const link of nav.querySelectorAll("[data-kg-book], [data-kg-entry], [data-leave-approval], [data-attendance-report]")) {
+      for (const link of nav.querySelectorAll("[data-kg-book], [data-kg-entry], [data-leave-approval], [data-attendance-report], [data-academic-department]")) {
         if (link.hasAttribute("data-kg-entry") && current === "kg-entry.html") continue;
         if (link.hasAttribute("data-attendance-report") && current === "attendance-report.html") continue;
         link.hidden = !itemAllowed(link);

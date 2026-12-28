@@ -153,7 +153,7 @@
       <a href="academic-settings.html">ตั้งค่างานวิชาการ</a>
       <a href="#" id="btn-signout">ออกจากระบบ</a>
     </div>
-    <script src="../app-shell.js?v=20261228-2"></script>
+    <script src="../app-shell.js?v=20261228-3"></script>
     <script>(function(){ var current=window.location.pathname.split('/').pop(); document.querySelectorAll('.nav a').forEach(function(a){ if(a.getAttribute('href')===current) a.classList.add('active'); }); })();</script>
   </header>
   <main class="academic-content">
@@ -345,6 +345,7 @@
 </div>
 
 <script type="module">
+import { TRANSCRIPT_FORMS, enabledTranscriptForms, formLabel, newCurriculumTranscriptFlags } from "../shared/transcript.js?v=20261228-4";
 import { sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, distinctYears, isAcademicHead, fetchAllRows, checkDepartment, academicYearOf, bangkokNow, toDateStr } from "../supabase-client.js?v=20261227-7";
 import { EXIT_ITEMS_TITLE, loadTraitCatalog, traitUsedInYear } from "./trait-items.js?v=2";
 const session = await requireAuth();
@@ -891,10 +892,13 @@ const curriculumTrackingOptions = [
   ["track_lesson_plans", "ตามแผนการสอน", "ไม่ตามแผนการสอน"],
   ["track_theme_works", "ตามผลงานตามธีม", "ไม่ตามผลงานตามธีม"],
   ["uses_competency", "ประเมินสมรรถนะ 6 ด้าน", "ไม่ประเมินสมรรถนะ 6 ด้าน", competencyCurriculumKinds],
-  ["uses_literacy", "ประเมินอ่าน คิดวิเคราะห์ เขียน", "ไม่ประเมินอ่าน คิดวิเคราะห์ เขียน", ["สพฐ."]]
+  ["uses_literacy", "ประเมินอ่าน คิดวิเคราะห์ เขียน", "ไม่ประเมินอ่าน คิดวิเคราะห์ เขียน", ["สพฐ."]],
+  ...TRANSCRIPT_FORMS.map(form => [form.field, formLabel(form), "ปิดใช้ " + form.label, generalCurriculumKinds])
 ];
 const trackingValue = (row, field) => row?.[field] !== false;
-const curriculumOptionChecked = (row, field) => field === "uses_literacy" ? row.uses_literacy === true : trackingValue(row, field);
+const isTranscriptOption = field => TRANSCRIPT_FORMS.some(form => form.field === field);
+const curriculumOptionChecked = (row, field) => field === "uses_literacy" || isTranscriptOption(field)
+  ? row?.[field] === true : trackingValue(row, field);
 let curricula = [];
 let curriculumSubjectCounts = new Map();
 let editingCurriculum = null;
@@ -950,6 +954,10 @@ function renderCurricula() {
         (competencyCurriculumKinds.includes(row.kind)
           ? " · สมรรถนะ 6 ด้าน: " + (trackingValue(row, "uses_competency") ? "ประเมิน" : "ไม่ประเมิน") : "");
       if (row.kind === "สพฐ.") tracking.textContent += " · อ่าน คิดวิเคราะห์ เขียน: " + (row.uses_literacy === true ? "ประเมิน" : "ไม่ประเมิน");
+      if (generalCurriculumKinds.includes(row.kind)) {
+        const forms = enabledTranscriptForms([row]).map(formLabel);
+        tracking.textContent += " · ใช้พิมพ์: " + (forms.join(" / ") || "ยังไม่ได้เลือกแบบ ปพ.1");
+      }
       detail.append(tracking);
     }
     if (!row.active || !count) {
@@ -989,7 +997,7 @@ async function loadCurriculumSettings() {
   curriculaListState.textContent = "กำลังโหลดรายการหลักสูตร…";
   try {
     const [list, subjects] = await Promise.all([
-      fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,seq,active,track_lesson_plans,track_theme_works,uses_competency,uses_literacy"), ["seq", "id"]),
+      fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,seq,active,track_lesson_plans,track_theme_works,uses_competency,uses_literacy," + TRANSCRIPT_FORMS.map(form => form.field).join(",")), ["seq", "id"]),
       fetchAllRows(() => sb.from("subjects").select("id,curriculum_id"))
     ]);
     if (list.error || subjects.error) throw list.error || subjects.error;
@@ -1137,13 +1145,16 @@ async function saveCurriculum(event) {
       const latestSameKind = curricula
         .filter(item => item.kind === kind)
         .sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0))[0];
+      const latestTranscriptEdition = curricula.filter(item => item.kind === kind)
+        .sort((a, b) => (Number(b.edition) || 0) - (Number(a.edition) || 0) || (Number(b.seq) || 0) - (Number(a.seq) || 0))[0];
       const usesCompetency = kind === "อิสลามศึกษา" || (kind === "สพฐ." && edition === "2551")
         ? false : trackingValue(latestSameKind, "uses_competency");
       added = {
         kind, edition, name, active:true, seq:(last.data?.[0]?.seq ?? 0) + 1,
         track_lesson_plans: trackingValue(latestSameKind, "track_lesson_plans"),
         track_theme_works: trackingValue(latestSameKind, "track_theme_works"),
-        uses_competency: usesCompetency, uses_literacy: usesLiteracy
+        uses_competency: usesCompetency, uses_literacy: usesLiteracy,
+        ...newCurriculumTranscriptFlags(kind, latestTranscriptEdition)
       };
       query = sb.from("curricula").insert(added);
     }
@@ -1248,6 +1259,22 @@ async function toggleCurriculumTracking(row, field, input) {
   const next = Boolean(input.checked);
   if (next === previous) return;
   savingCurriculum = true;
+  if (!next && isTranscriptOption(field) && !enabledTranscriptForms([{ ...row, [field]:false }]).length) {
+    let confirmed = false;
+    try {
+      confirmed = await window.crsAskConfirm({
+        title:"ปิดแบบ ปพ.1 แบบสุดท้าย?",
+        message:row.name + "\nชั้นที่ใช้หลักสูตรนี้จะพิมพ์ ปพ.1 ไม่ได้ รายการวิชาและเกรดเดิมยังอยู่",
+        okLabel:"ปิดใช้แบบ ปพ.1", danger:true, enterConfirms:false
+      });
+    } catch { /* คืนค่าเดิมเมื่อเปิดกล่องยืนยันไม่ได้ */ }
+    if (!confirmed) {
+      savingCurriculum = false;
+      input.checked = previous;
+      input.focus();
+      return;
+    }
+  }
   if (field === "uses_literacy") {
     let confirmed = false;
     try { confirmed = await confirmCurriculumLiteracy(row, next); } catch { /* คืนสถานะเดิมเมื่อกล่องยืนยันเปิดไม่ได้ */ }
@@ -1294,11 +1321,13 @@ async function toggleCurriculumTracking(row, field, input) {
   curriculaFeedback.textContent = "กำลังบันทึก…";
   curriculaActionError.hidden = true;
   try {
-    const { data, error } = await sb.from("curricula")
-      .update({ [field]: next })
-      .eq("id", row.id)
-      .eq(field, previous)
-      .select("id");
+    let query = sb.from("curricula").update({ [field]: next }).eq("id", row.id).eq(field, previous);
+    if (isTranscriptOption(field)) {
+      for (const form of TRANSCRIPT_FORMS.filter(form => form.field !== field)) {
+        query = query.eq(form.field, row[form.field] === true);
+      }
+    }
+    const { data, error } = await query.select("id");
     if (error) throw error;
     if (data?.length !== 1) throw curriculumError("บันทึกการติดตามหลักสูตรไม่สำเร็จ กรุณาตรวจสิทธิ์หรือโหลดหน้าใหม่");
     row[field] = next;
