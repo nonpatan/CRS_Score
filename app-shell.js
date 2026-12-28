@@ -830,7 +830,7 @@ function syncFinanceKpiTones() {
       // รายงานนี้มีข้อมูลการทำงานรายครู — ซ่อนไว้ก่อน แล้วให้หน้าเว็บเปิดเฉพาะ
       // admin / ฝ่ายบริหารทั่วไป / ฝ่ายบุคลากรผ่าน applyRestrictedMenuAccess()
       reportOnly: ["homeroom-audit.html", "attendance-report.html", "absence-follow.html", "special-order.html", "sdq-report.html", "home-visit-report.html", "home-visit-settings.html",
-        "saraban-receive.html", "saraban-order.html", "saraban-register.html"],
+        "pickup-settings.html", "saraban-receive.html", "saraban-order.html", "saraban-register.html"],
       groups: [
         {
           label: "สารบรรณ",
@@ -877,7 +877,8 @@ function syncFinanceKpiTones() {
           label: "กำหนดค่า",
           items: [
             ["homeroom.html", "ครูประจำชั้น"],
-            ["home-visit-settings.html", "ขอบเขตเยี่ยมบ้าน"]
+            ["home-visit-settings.html", "ขอบเขตเยี่ยมบ้าน"],
+            ["pickup-settings.html", "ตั้งค่าการรับนักเรียน"]
           ]
         },
         {
@@ -912,6 +913,7 @@ function syncFinanceKpiTones() {
           steps: ["เลือกปีและห้อง", "เปิดหรือเพิ่มรายการ", "ตรวจรายชื่อเด็ก"]
         },
         "home-visit-settings.html": { title:"ขอบเขตเยี่ยมบ้าน", description:"กำหนดกลุ่มนักเรียนที่ต้องเยี่ยมในแต่ละปีการศึกษา", steps:["เลือกปี","กำหนดกลุ่มเป้าหมาย","บันทึกขอบเขต"] },
+        "pickup-settings.html": { title:"ตั้งค่าการรับนักเรียน", steps:["เปิดหรือปิดระบบ","กำหนดเวลา","บันทึกการตั้งค่า"] },
         "home-visit.html": { title:"บันทึกเยี่ยมบ้าน", description:"เลือกห้องและนักเรียน แล้วบันทึกผลเยี่ยมบ้าน", steps:["เลือกห้อง","เลือกนักเรียน","กรอกและบันทึก"] },
         "home-visit-report.html": { title:"รายงานเยี่ยมบ้าน", description:"ดูความคืบหน้าและผลเยี่ยมบ้านรายปี รายห้อง และรายคน", steps:["เลือกปี","ดูรายห้อง","ดูรายคน"] },
         "sdq.html": { title:"บันทึก SDQ", description:"เลือกห้อง แล้วกรอกแบบประเมินจุดแข็งและจุดอ่อนทีละคน ทั้งฉบับครู ผู้ปกครอง และนักเรียน", steps:["เลือกห้อง","เลือกนักเรียนและฉบับ","กรอกและบันทึก"] },
@@ -1482,7 +1484,7 @@ function syncFinanceKpiTones() {
     const user = knownUser ?? await getStaffUser();
     if (!user) return new Set();
     // เมนูบริหารทั่วไปมีรายการใหม่ ให้สร้างรายการตามสิทธิ์ใหม่ในแท็บที่เคยเปิด
-    const menuRevision = moduleKey === "general-affairs" ? "v4" : "v2";
+    const menuRevision = moduleKey === "general-affairs" ? "v5" : "v2";
     const cacheKey = "crs.menu-visible:" + menuRevision + ":" + user.id + ":" + moduleKey;
     const persistent = legacyPage === undefined && !hrefs;
     const cached = legacyPage === undefined || moduleKey === "finance" ? readStaffMenuCache(cacheKey) : null;
@@ -2023,6 +2025,7 @@ function syncFinanceKpiTones() {
       "academic/entry.html": '<path d="m5 16 11-11 3 3L8 19H5zM14 7l3 3"/>',
       "academic/lesson-logs.html": clipboard,
       "general-affairs/daily-attendance.html": checkmark,
+      "general-affairs/pickup-settings.html": '<path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>',
       "personnel/leave-request.html": clipboard,
       "academic/timetable.html": '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
       "academic/summary.html": chart,

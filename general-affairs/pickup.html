@@ -46,6 +46,15 @@
   .pickup-toolbar { justify-content:space-between; margin-bottom:12px; }
   #pickup-workspace { padding:16px; }
   #pickup-workspace .pickup-alert { margin-bottom:12px; }
+  .pickup-paused {
+    display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; margin-bottom:12px;
+    padding:4px 16px; border:1px solid var(--amber); border-radius:10px;
+    background:var(--amber-soft); color:var(--amber); min-height:48px;
+  }
+  .pickup-paused a {
+    display:inline-flex; align-items:center; min-height:48px; color:inherit; font-weight:700;
+    text-decoration:underline;
+  }
   .pickup-grid { display:grid; gap:12px; }
   .pickup-group { border:1px solid var(--line); border-radius:12px; background:var(--white); padding:14px; min-width:0; }
   .pickup-group[data-tone="near"] { border-color:var(--amber); }
@@ -169,7 +178,7 @@
     <script>
       if (document.documentElement.classList.contains("pickup-tv")) document.querySelector("#pickup-desk .nav").remove();
     </script>
-    <script src="../app-shell.js?v=20261228-1"></script>
+    <script src="../app-shell.js?v=20261228-2"></script>
   </header>
   <main class="academic-content">
     <section class="card" id="pickup-workspace" tabindex="-1">
@@ -178,6 +187,10 @@
         <a class="pickup-button ghost" id="open-tv" href="pickup.html?tv=1">เปิดจอทีวี</a>
       </div>
       <p class="pickup-alert" id="desk-alert" role="alert" hidden></p>
+      <div class="pickup-paused" id="desk-pickup-paused" hidden>
+        <p role="status">ปิดรับแจ้งจากผู้ปกครองอยู่</p>
+        <a id="desk-pickup-settings" href="pickup-settings.html" hidden>ตั้งค่าการรับนักเรียน</a>
+      </div>
       <p class="hint" id="desk-loading" role="status">กำลังโหลดรายการ…</p>
       <p class="empty pickup-empty" id="desk-empty" hidden>ยังไม่มีผู้ปกครองแจ้งมารับ</p>
       <div class="pickup-grid" id="desk-active"></div>
@@ -264,6 +277,7 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 })[char]);
 
 const latestLoad = latestPickupLoad();
+const latestSettings = latestPickupLoad();
 const photoCache = new Map();
 const busy = new Set();
 let board, anchor, channel, authSubscription, accessUser;
@@ -406,7 +420,9 @@ async function loadBoard() {
         hideForAuth(Boolean(data?.session));
         return;
       }
+      const firstSession = !accessUser;
       accessUser = data.session.user.id;
+      if (!tv && firstSession) void loadDeskSettings();
       if (!channel && !channelTimer) connectRealtime();
       const request = sb.rpc("pickup_board", { p_tv: tv });
       return typeof request.abortSignal === "function" ? request.abortSignal(controller.signal) : request;
@@ -854,6 +870,19 @@ async function requestWakeLock() {
   finally { wakePending = false; }
 }
 
+async function loadDeskSettings() {
+  const isLatest = latestSettings.begin();
+  let paused = false, canEdit = false;
+  try {
+    const { data, error } = await sb.rpc("pickup_settings");
+    paused = !error && data?.enabled === false;
+    canEdit = paused && data.can_edit === true;
+  } catch { /* ยังใช้กระดานได้เมื่ออ่านค่าตั้งไม่ได้ */ }
+  if (!running || !isLatest()) return;
+  el("desk-pickup-paused").hidden = !paused;
+  el("desk-pickup-settings").hidden = !canEdit;
+}
+
 function start() {
   if (running || ended) return;
   running = true;
@@ -888,6 +917,7 @@ document.addEventListener("visibilitychange", () => {
   if (!running || document.hidden) return;
   resyncPending = true;
   if (tv) void requestWakeLock();
+  else if (accessUser) void loadDeskSettings();
   void loadBoard();
 });
 window.addEventListener("offline", () => {
