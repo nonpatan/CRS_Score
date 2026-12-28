@@ -853,6 +853,7 @@ function syncFinanceKpiTones() {
           label: "บันทึก",
           items: [
             ["daily-attendance.html", "เช็คชื่อรายวัน"],
+            ["pickup.html", "รับนักเรียนกลับบ้าน"],
             ["sdq.html", "บันทึก SDQ"],
             ["home-visit.html", "บันทึกเยี่ยมบ้าน"],
             ["special-order.html", "สั่งพิเศษ (วัดตัว)"]
@@ -920,6 +921,10 @@ function syncFinanceKpiTones() {
           title: "เช็คชื่อประจำวัน",
           description: "เลือกวันที่และห้อง แล้วเปลี่ยนเฉพาะนักเรียนที่ไม่ได้มา ก่อนบันทึกทั้งห้อง",
           steps: ["เลือกห้อง", "เปลี่ยนสถานะ", "บันทึก"]
+        },
+        "pickup.html": {
+          title: "รับนักเรียนกลับบ้าน", card: "#pickup-workspace",
+          steps: ["ดูรายการแจ้ง", "ตรวจผู้แจ้ง", "ยืนยันการส่งตัว"]
         },
         "homeroom.html": {
           title: "กำหนดครูประจำชั้น",
@@ -1477,7 +1482,7 @@ function syncFinanceKpiTones() {
     const user = knownUser ?? await getStaffUser();
     if (!user) return new Set();
     // เมนูบริหารทั่วไปมีรายการใหม่ ให้สร้างรายการตามสิทธิ์ใหม่ในแท็บที่เคยเปิด
-    const menuRevision = moduleKey === "general-affairs" ? "v3" : "v2";
+    const menuRevision = moduleKey === "general-affairs" ? "v4" : "v2";
     const cacheKey = "crs.menu-visible:" + menuRevision + ":" + user.id + ":" + moduleKey;
     const persistent = legacyPage === undefined && !hrefs;
     const cached = legacyPage === undefined || moduleKey === "finance" ? readStaffMenuCache(cacheKey) : null;
