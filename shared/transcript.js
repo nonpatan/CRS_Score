@@ -7,6 +7,7 @@ export const TRANSCRIPT_FORMS = Object.freeze([
   { code:"ฐานสมรรถนะ", label:"ปพ.1 แบบฐานสมรรถนะ", field:"transcript_competency", ready:false }
 ].map(Object.freeze));
 export const FORM_2551 = TRANSCRIPT_FORMS[0].code;
+export const FIVE_TERM_MODE = "5 ภาคเรียน";
 export const formLabel = form => form.label + (form.ready ? "" : " (ยังไม่มีแบบฟอร์ม)");
 
 export function enabledTranscriptForms(curricula) {
@@ -159,6 +160,37 @@ export function readiness(student, years, coursesByYear, getCell) {
     }
   }
   return missing;
+}
+
+export function fiveTermPeriods(years, coursesByYear) {
+  return years.map((period, index) => {
+    const terms = index === years.length - 1 ? ["1"] : ["1", "2"];
+    const courses = (coursesByYear.get(period.year) ?? []).filter(course => terms.includes(course.term));
+    return { ...period, terms, courses };
+  });
+}
+
+export function fiveTermResults(periods, getCell) {
+  const missing = [], warnings = [];
+  const graded = periods.map(period => {
+    const { year, terms } = period;
+    if (!period.courses.length) {
+      missing.push({ year, term:terms.length === 1 ? terms[0] : null, name:period.grade, reason:"ยังไม่มีรายการวิชา" });
+    } else {
+      for (const term of terms.filter(term => !period.courses.some(course => course.term === term))) {
+        missing.push({ year, term, name:period.grade, reason:"ยังไม่มีรายการวิชา" });
+      }
+    }
+    const courses = period.courses.map(course => {
+      const { grade, reason } = getCell(course);
+      const item = { year, term:course.term, name:course.name };
+      if (grade == null) missing.push({ ...item, reason:reason && reason !== "ลงเกรดเอง" ? reason : "ยังไม่ได้ลงเกรด" });
+      else if (!passingGrade(String(grade))) warnings.push({ ...item, reason:"ผล " + displayGrade(grade) });
+      return { ...course, grade };
+    });
+    return { ...period, courses };
+  });
+  return { periods:graded, missing, warnings };
 }
 
 const AREA_BY_CODE = {

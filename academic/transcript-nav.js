@@ -2,6 +2,7 @@ export const TRANSCRIPT_TITLE = "พิมพ์ ปพ.";
 export const transcriptSections = {
   courses:{ label:"รายการวิชาและเกรด", page:"transcript-courses.html" },
   pp1:{ label:"ปพ.1 ระเบียนแสดงผลการเรียน", page:"transcript-print.html", doc:"pp1", grades:["ป.6", "ม.3"] },
+  pp1t5:{ label:"ปพ.1 5 ภาคเรียน", page:"transcript-print.html", doc:"pp1t5", grades:["ม.3"] },
   pp2:{ label:"ปพ.2 ประกาศนียบัตร", page:"transcript-print.html", doc:"pp2", grades:["ม.3"] }
 };
 

@@ -3,9 +3,9 @@ import {
   FORM_2551, formLabel, EXIT_LEVELS, SCHOOL_GRADES, normalizeGrade, displayGrade, validGrade,
   cellKey, gradeSaveRows, readiness, classifyCourseCode, replaceCourseGrade, courseIdentity, LEARNING_AREAS,
   COURSE_TYPES, CRITERIA_FIELDS, checkCourseCriteria, courseTotals, ONET_SUBJECTS, parseOnetScore, previewExcel
-} from "../shared/transcript.js?v=20261228-4";
-import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey } from "./transcript-data.js?v=20261228-2";
-import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261228-4";
+} from "../shared/transcript.js?v=20261229-1";
+import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey } from "./transcript-data.js?v=20261229-1";
+import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261229-1";
 
 const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>

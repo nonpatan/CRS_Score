@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261227-7";
-import { FORM_2551, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261228-4";
-import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261228-2";
+import { FORM_2551, FIVE_TERM_MODE, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-1";
+import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-1";
 import { loadTraitItems, loadLiteracyCurriculumIds, gradeUsesLiteracy, LITERACY_TITLE } from "./trait-items.js?v=2";
 
 const fields = list => list.map(([key]) => key).join(",");
@@ -104,5 +104,15 @@ async function writePrintRpc(name, grade, args, expected) {
 export const savePrintDocuments = (grade, rows) =>
   writePrintRpc("transcript_documents_save", grade, { p_rows:rows }, rows.length);
 
-export const logTranscriptPrint = (grade, mode, ids) =>
-  writePrintRpc("transcript_print_log", grade, { p_mode:mode, p_student_ids:ids }, ids.length);
+export async function logTranscriptPrint(grade, mode, ids) {
+  try {
+    await writePrintRpc("transcript_print_log", grade, { p_mode:mode, p_student_ids:ids }, ids.length);
+  } catch (error) {
+    const oldModeConstraint = error.code === "23514" &&
+      [error.constraint, error.message].some(value => value?.includes("transcript_prints_mode_ok"));
+    if (mode === FIVE_TERM_MODE && (oldModeConstraint || /ยังไม่มีชุดที่\s*เลขที่/u.test(error.message))) {
+      throw new Error("ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ 5 ภาคเรียน กรุณาแจ้งผู้ดูแลระบบ");
+    }
+    throw error;
+  }
+}
