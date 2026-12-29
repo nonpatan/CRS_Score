@@ -2,11 +2,40 @@
 import { MS_MAKEUP_GRADE_CAP, percentToGrade } from "./grades.js?v=20261127-1";
 import { traitLevel } from "./report-card.js?v=20261229-1";
 
+const AREA_BY_CODE = {
+  ท:"ภาษาไทย", ค:"คณิตศาสตร์", ว:"วิทยาศาสตร์และเทคโนโลยี", ส:"สังคมศึกษา ศาสนา และวัฒนธรรม",
+  พ:"สุขศึกษาและพลศึกษา", ศ:"ศิลปะ", ง:"การงานอาชีพ", อ:"ภาษาต่างประเทศ", ต:"ภาษาต่างประเทศ"
+};
+export const LEARNING_AREAS = [...new Set(Object.values(AREA_BY_CODE))];
+const GENERAL_KINDS = ["ฐานสมรรถนะ", "สพฐ."];
+export const ONET_SUBJECTS = ["ภาษาไทย", "คณิตศาสตร์", "วิทยาศาสตร์", "ภาษาอังกฤษ", "สังคมศึกษา"];
+const ISLAMIC_AREA_BY_CODE = {
+  อก:"อัลกุรอานและอัตตัฟซีร", อห:"อัลหะดีษ", อค:"อัลอัคลาก", อฟ:"อัลฟิกฮ์",
+  ออ:"อัลอะกีดะฮ์", อต:"อัตตารีค", อร:"ภาษาอาหรับ", อม:"ภาษามลายู"
+};
+const ISLAMIC_AREAS = Object.values(ISLAMIC_AREA_BY_CODE);
+const islamicGradeName = primary => "อิสลามศึกษา" + (primary ? "ตอนต้น" : "ตอนกลาง");
 export const TRANSCRIPT_FORMS = Object.freeze([
-  { code:"2551", label:"ปพ.1 แบบหลักสูตร 51", field:"transcript_2551", ready:true },
-  { code:"ฐานสมรรถนะ", label:"ปพ.1 แบบฐานสมรรถนะ", field:"transcript_competency", ready:false }
+  { code:"2551", label:"ปพ.1 แบบหลักสูตร 51", field:"transcript_2551", ready:true,
+    short:"ปพ.1", kinds:GENERAL_KINDS, curriculumScope:"สามัญ", areas:LEARNING_AREAS,
+    exam:"O-NET", examSubjects:ONET_SUBJECTS, certificate:true,
+    exitReason:primary => primary ? "จบการศึกษาระดับประถมศึกษา" : "จบการศึกษาภาคบังคับ" },
+  { code:"ฐานสมรรถนะ", label:"ปพ.1 แบบฐานสมรรถนะ", field:"transcript_competency", ready:false, kinds:GENERAL_KINDS },
+  { code:"อิสลามศึกษา", label:"ปอ.1 อิสลามศึกษา", field:"transcript_islamic", ready:true,
+    short:"ปอ.1", url:"islamic", kinds:["อิสลามศึกษา"], curriculumScope:"อิสลามศึกษา", areas:ISLAMIC_AREAS,
+    exam:"I-NET", examSubjects:[0, 1, 4, 3, 5, 2, 7, 6].map(i => ISLAMIC_AREAS[i]), certificate:false,
+    examPrintLabels:Object.freeze({ [ISLAMIC_AREAS[0]]:"อัลกุรอาน-อัตตัฟซีร" }),
+    exitReason:primary => "จบการศึกษาระดับ" + islamicGradeName(primary), gradeName:islamicGradeName,
+    secondaryAreas:["อัลกุรอาน", "วจนศาสดา", "จริยธรรม", "ศาสนบัญญัติ", "เอกภาพ", "ศาสนประวัติ", "ภาษาอาหรับ", "ภาษามลายู"] }
 ].map(Object.freeze));
-export const FORM_2551 = TRANSCRIPT_FORMS[0].code;
+export const [GENERAL_TRANSCRIPT, , ISLAMIC_TRANSCRIPT] = TRANSCRIPT_FORMS;
+export const FORM_2551 = GENERAL_TRANSCRIPT.code;
+export const transcriptFormFromUrl = params => params.get("form") === ISLAMIC_TRANSCRIPT.url ? ISLAMIC_TRANSCRIPT : GENERAL_TRANSCRIPT;
+export const transcriptSetupMessage = form => `ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ ${form.short} กรุณาแจ้งผู้ดูแลระบบ`;
+export const isIslamicColumnMissing = error => ["42703", "PGRST204"].includes(error?.code);
+export const IS_AREA = "การศึกษาค้นคว้าด้วยตนเอง (IS)";
+export const ADDITIONAL_AREA = "รายวิชาเพิ่มเติม";
+
 export const FIVE_TERM_MODE = "5 ภาคเรียน";
 export const FIVE_YEAR_MODE = "5 ปี";
 const interimModesByGrade = new Map([["ป.6", FIVE_YEAR_MODE], ["ม.3", FIVE_TERM_MODE]]);
@@ -15,13 +44,14 @@ export const isInterimPrintMode = mode => mode === FIVE_TERM_MODE || mode === FI
 export const formLabel = form => form.label + (form.ready ? "" : " (ยังไม่มีแบบฟอร์ม)");
 
 export function enabledTranscriptForms(curricula) {
-  return TRANSCRIPT_FORMS.filter(form => curricula.some(row => row?.[form.field] === true));
+  return TRANSCRIPT_FORMS.filter(form => curricula.some(row => row?.[form.field] === true && (!row.kind || form.kinds.includes(row.kind))));
 }
 
-export function newCurriculumTranscriptFlags(kind, latest) {
+export function newCurriculumTranscriptFlags(kind, latest, islamicInstalled = true) {
+  if (kind === ISLAMIC_TRANSCRIPT.code && islamicInstalled) return { [ISLAMIC_TRANSCRIPT.field]:true };
   if (kind === "สพฐ.") return { [TRANSCRIPT_FORMS[0].field]:true };
   if (kind === "ฐานสมรรถนะ") {
-    return Object.fromEntries(TRANSCRIPT_FORMS.map(({ field }) => [field, latest?.[field] === true]));
+    return Object.fromEntries(TRANSCRIPT_FORMS.filter(form => form.kinds.includes(kind)).map(({ field }) => [field, latest?.[field] === true]));
   }
   return {};
 }
@@ -203,11 +233,6 @@ export function fiveTermResults(periods, getCell) {
   return { periods:graded, missing, warnings };
 }
 
-const AREA_BY_CODE = {
-  ท:"ภาษาไทย", ค:"คณิตศาสตร์", ว:"วิทยาศาสตร์และเทคโนโลยี", ส:"สังคมศึกษา ศาสนา และวัฒนธรรม",
-  พ:"สุขศึกษาและพลศึกษา", ศ:"ศิลปะ", ง:"การงานอาชีพ", อ:"ภาษาต่างประเทศ", ต:"ภาษาต่างประเทศ"
-};
-export const LEARNING_AREAS = [...new Set(Object.values(AREA_BY_CODE))];
 export const COURSE_TYPES = ["พื้นฐาน", "เพิ่มเติม", "กิจกรรม"];
 const courseCodePattern = /^([ก-ฮ])([123])([1-6])([12])(\d{2})$/;
 
@@ -217,7 +242,14 @@ export function classifyCourseCode(code) {
   return { course_type:match ? COURSE_TYPES[Number(match[4]) - 1] : "", learning_area:AREA_BY_CODE[text[0]] || "" };
 }
 
-export function classifySubject(subject) {
+export function classifySubject(subject, form = GENERAL_TRANSCRIPT) {
+  if (form.code === ISLAMIC_TRANSCRIPT.code) {
+    const code = thaiDigits(subject.code).trim();
+    const prefix = code.slice(0, 2);
+    const learning_area = ISLAMIC_AREA_BY_CODE[prefix] || { ภร:ISLAMIC_AREAS[6], ภม:ISLAMIC_AREAS[7] }[prefix] || "";
+    return { course_type:learning_area && code[4] === "1" ? "พื้นฐาน" : "", learning_area, conflictingCodeType:"",
+      typeReason:code[4] === "2" ? "รหัสเดิมหลักที่ 5 เป็น 2 ระบุประเภทวิชาไม่ได้ กรุณาเลือกประเภท" : "" };
+  }
   const { course_type:codeType, learning_area } = classifyCourseCode(subject.code);
   const configuredType = subject.course_type;
   const course_type = configuredType === "พื้นฐาน" || configuredType === "เพิ่มเติม" ? configuredType : codeType;
@@ -231,9 +263,10 @@ function curriculumDigits(grade) {
   return number <= 3 ? [2, number] : [3, number - 3];
 }
 
-export function replaceCourseGrade(code, from, to) {
+export function replaceCourseGrade(code, from, to, form = GENERAL_TRANSCRIPT) {
   if (!code || from === to) return code;
-  const match = thaiDigits(code).match(courseCodePattern);
+  const pattern = form.url ? /^([ก-ฮ]{1,2})([123])([1-6])([123])(\d{2})$/ : courseCodePattern;
+  const match = thaiDigits(code).match(pattern);
   const before = curriculumDigits(from);
   const after = curriculumDigits(to);
   if (!after || !before || !match || match[2] + match[3] !== before.join("")) return null;
@@ -292,7 +325,6 @@ export function checkCourseCriteria(coursesByYear, years, criteria) {
   };
 }
 
-export const ONET_SUBJECTS = ["ภาษาไทย", "คณิตศาสตร์", "วิทยาศาสตร์", "ภาษาอังกฤษ", "สังคมศึกษา"];
 export function parseOnetScore(value) {
   const text = thaiDigits(value).trim();
   if (text === "") return null;
@@ -394,10 +426,10 @@ export const PROFILE_FIELDS = [
   ["birth_date", "วันเกิด"], ["citizen_id", "เลขประจำตัวประชาชน"], ["gender", "เพศ"]
 ];
 
-export function documentDefaults(profile, grade) {
+export function documentDefaults(profile, grade, form = GENERAL_TRANSCRIPT) {
   return {
     entry_date:profile?.enrolled_date || "", prev_school:profile?.previous_school || "",
-    left_reason:grade === "ป.6" ? "จบการศึกษาระดับประถมศึกษา" : "จบการศึกษาภาคบังคับ"
+    left_reason:form.exitReason(grade === "ป.6")
   };
 }
 
@@ -438,41 +470,65 @@ const traitThresholds = { excellent:250, good:150 };
 export const assessmentLabel = level => ["ไม่ผ่าน", "ผ่าน", "ดี", "ดีเยี่ยม"][level] ?? "-";
 const assessmentValid = level => Number.isInteger(level) && level >= 0 && level <= 3;
 
-export function transcriptAssessments(rows, traits, literacy, usesLiteracy) {
+export function islamicTraitSummary(items, getLevel) {
+  const issues = [];
+  if (!items.length) issues.push("ยังไม่มีรายการคุณลักษณะที่เปิดใช้");
+  const levels = items.map(item => {
+    const level = getLevel(item.id);
+    if (!assessmentValid(level)) issues.push(item.name + " ยังไม่ประเมิน");
+    else if (level === 0) issues.push(item.name + " ไม่ผ่าน");
+    return level;
+  });
+  if (!levels.length || !levels.every(assessmentValid)) return { trait:null, issues };
+  const passes = levels.filter(level => level === 1).length;
+  const excellent = levels.filter(level => level === 3).length;
+  const trait = levels.includes(0) ? 0 : !passes && excellent >= levels.length - 1 ? 3 : passes <= 1 ? 2 : 1;
+  return { trait, issues };
+}
+
+export function transcriptAssessments(rows, traits, literacy, usesLiteracy, islamic) {
   const issues = [];
   const levels = new Map(rows.filter(row => assessmentValid(row.level))
     .map(row => [cellKey(row.trait_id, row.term), row.level]));
   const yearLevel = item => ["1", "2"].every(term => levels.has(cellKey(item.id, term)))
     ? traitLevel(rows, item.id, { primary:true, half:"ปลายปี" }) : null;
-  if (!traits.length) issues.push("ปีนี้ยังไม่มีรายการคุณลักษณะที่เปิดใช้");
-  const ratings = traits.map(item => {
-    const level = yearLevel(item);
-    if (level == null) issues.push(item.name + " ยังประเมินไม่ครบทั้งสองภาค");
-    if (level === 0) issues.push(item.name + " ไม่ผ่าน");
-    return level;
-  });
-  let trait = null;
-  if (ratings.length && ratings.every(level => level != null)) {
-    const sum = ratings.reduce((a, b) => a + b, 0) * 100;
-    trait = ratings.includes(0) ? 0 : sum >= traitThresholds.excellent * ratings.length ? 3
-      : sum >= traitThresholds.good * ratings.length ? 2 : 1;
+  let trait = islamic?.trait ?? null;
+  if (!islamic) {
+    if (!traits.length) issues.push("ปีนี้ยังไม่มีรายการคุณลักษณะที่เปิดใช้");
+    const ratings = traits.map(item => {
+      const level = yearLevel(item);
+      if (level == null) issues.push(item.name + " ยังประเมินไม่ครบทั้งสองภาค");
+      if (level === 0) issues.push(item.name + " ไม่ผ่าน");
+      return level;
+    });
+    if (ratings.length && ratings.every(level => level != null)) {
+      const sum = ratings.reduce((a, b) => a + b, 0) * 100;
+      trait = ratings.includes(0) ? 0 : sum >= traitThresholds.excellent * ratings.length ? 3
+        : sum >= traitThresholds.good * ratings.length ? 2 : 1;
+    }
   }
   const literacyLevel = !literacy ? null : usesLiteracy ? yearLevel(literacy)
     : levels.get(cellKey(literacy.id, "2")) ?? null;
   if (literacyLevel == null) issues.push("การอ่าน คิดวิเคราะห์ และเขียน" +
     (usesLiteracy ? " ยังประเมินไม่ครบทั้งสองภาค" : " ยังไม่มีผลภาค 2"));
   if (literacyLevel === 0) issues.push("การอ่าน คิดวิเคราะห์ และเขียน ไม่ผ่าน");
-  return { trait, literacy:literacyLevel, issues };
+  return { trait, literacy:literacyLevel, issues, ...(islamic ? { traitIssues:islamic.issues } : {}) };
 }
 
 const formatHundredths = value => (value / 100).toFixed(2);
 
-export function transcriptAverages(courses, primary, onetScores, onetPercent) {
+export function transcriptAverages(courses, primary, onetScores, onetPercent, form = GENERAL_TRANSCRIPT) {
   // ชั่วโมงเป็นจำนวนเต็มและเกรดเดินทีละครึ่ง จึงคิดเศษส่วนจนถึงขั้นตัดทศนิยม
-  const areas = new Map(LEARNING_AREAS.map(area => [area, { hours:0, points:0 }]));
+  const islamic = form.code === ISLAMIC_TRANSCRIPT.code;
+  const areas = new Map(form.areas.map(area => [area, { hours:0, points:0 }]));
+  if (islamic && primary) areas.set(ADDITIONAL_AREA, { hours:0, points:0 });
+  const extraNames = new Set();
   const total = { hours:0, points:0 };
   for (const course of courses) {
-    const area = areas.get(course.learning_area);
+    const additional = islamic && primary && course.course_type === "เพิ่มเติม";
+    if (islamic && course.course_type === "กิจกรรม") continue;
+    const area = areas.get(additional ? ADDITIONAL_AREA : course.learning_area);
+    if (additional && Number(course.grade_level.at(-1)) >= 4 && course.name) extraNames.add(course.name);
     const grade = Number(course.grade);
     if (!area || (primary && Number(course.grade_level.at(-1)) < 4)) continue;
     if (course.grade == null || !grades.has(String(course.grade)) || !Number.isFinite(grade)) continue;
@@ -495,8 +551,11 @@ export function transcriptAverages(courses, primary, onetScores, onetPercent) {
   const combined = !percent || !weight ? summary.gpa : formatHundredths(Math.floor(
     (total.points * 50 * (100 - percent) * 25 * scores.length + sum * percent * total.hours) / (weight * 100)
   ));
+  const resultsByArea = new Map([...areas].map(([area, info]) => [area, describe(info)]));
+  const areaRows = primary ? [...form.areas, extraNames.size === 1 ? [...extraNames][0] : ADDITIONAL_AREA]
+    : [...(form.secondaryAreas ?? []), IS_AREA];
   return {
-    areas:new Map([...areas].map(([area, info]) => [area, describe(info)])), total:summary,
+    areas:resultsByArea, ...(islamic ? { areaRows } : {}), total:summary,
     schoolPercent:100 - percent, onetPercent:percent, combined,
     onetGpa:percent ? formatHundredths(Math.floor(sum / (scores.length * 25))) : "-"
   };

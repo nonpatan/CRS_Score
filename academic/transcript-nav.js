@@ -1,38 +1,44 @@
-import { FIVE_TERM_MODE, interimPrintMode } from "../shared/transcript.js?v=20261229-4";
+import { FIVE_TERM_MODE, GENERAL_TRANSCRIPT, ISLAMIC_TRANSCRIPT, interimPrintMode } from "../shared/transcript.js?v=20261229-5";
 
 export const TRANSCRIPT_TITLE = "พิมพ์ ปพ.";
 export const transcriptSections = {
   courses:{ label:"รายการวิชาและเกรด", page:"transcript-courses.html" },
-  pp1:{ label:"ปพ.1 ระเบียนแสดงผลการเรียน", page:"transcript-print.html", doc:"pp1", grades:["ป.6", "ม.3"] },
-  pp1t5:{ label:"ปพ.1 " + FIVE_TERM_MODE, page:"transcript-print.html", doc:"pp1t5", grades:["ป.6", "ม.3"] },
-  pp2:{ label:"ปพ.2 ประกาศนียบัตร", page:"transcript-print.html", doc:"pp2", grades:["ม.3"] }
+  pp1:{ label:"ปพ.1 ระเบียนแสดงผลการเรียน", doc:"pp1", form:GENERAL_TRANSCRIPT, kind:"final", grades:["ป.6", "ม.3"] },
+  pp1t5:{ doc:"pp1t5", form:GENERAL_TRANSCRIPT, kind:"interim", grades:["ป.6", "ม.3"] },
+  pp2:{ label:"ปพ.2 ประกาศนียบัตร", doc:"pp2", form:GENERAL_TRANSCRIPT, kind:"certificate", grades:["ม.3"] },
+  po1:{ label:ISLAMIC_TRANSCRIPT.label, doc:"po1", form:ISLAMIC_TRANSCRIPT, kind:"final", grades:["ป.6", "ม.3"] },
+  po1t5:{ doc:"po1t5", form:ISLAMIC_TRANSCRIPT, kind:"interim", grades:["ป.6", "ม.3"] }
 };
 
 export function printSection(url) {
   const doc = url.searchParams.get("doc");
-  return Object.values(transcriptSections).some(section => section.doc && section.doc === doc) ? doc : "pp1";
+  return Object.hasOwn(transcriptSections, doc) && transcriptSections[doc].doc ? doc : "pp1";
 }
 
 export function updateTranscriptNav(nav, active, scope) {
-  // สร้างลิงก์ครั้งเดียวเพื่อรักษาโฟกัสระหว่างสลับ ปพ.1 และ ปพ.2
+  const current = transcriptSections[active];
+  const labelFor = section => section.kind === "interim"
+    ? section.form.short + " " + (interimPrintMode(scope.grade) ?? FIVE_TERM_MODE)
+    : section.label;
+  // สร้างลิงก์ครั้งเดียวเพื่อรักษาโฟกัสระหว่างสลับแถบ
   if (!nav.childElementCount) {
     for (const [id, section] of Object.entries(transcriptSections)) {
       const link = nav.ownerDocument.createElement("a");
       link.dataset.transcriptSection = id;
-      link.textContent = section.label;
+      link.textContent = labelFor(section);
       nav.append(link);
     }
   }
   for (const link of nav.children) {
     const id = link.dataset.transcriptSection;
-    const { page, doc } = transcriptSections[id];
-    if (id === "pp1t5") {
-      const label = "ปพ.1 " + (interimPrintMode(scope.grade) ?? FIVE_TERM_MODE);
-      if (link.textContent !== label) link.textContent = label;
-    }
+    const section = transcriptSections[id];
+    const label = labelFor(section);
+    if (link.textContent !== label) link.textContent = label;
     const params = new URLSearchParams();
     for (const key of ["grade", "year"]) if (scope[key]) params.set(key, scope[key]);
-    if (doc) params.set("doc", doc);
+    if (section.doc) params.set("doc", section.doc);
+    else if (current.form?.url) params.set("form", current.form.url);
+    const page = section.page ?? "transcript-print.html";
     link.href = params.size ? page + "?" + params : page;
     if (id === active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");

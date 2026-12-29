@@ -1,24 +1,23 @@
 import { sb, requireAuth } from "../supabase-client.js?v=20261227-7";
 import {
-  FORM_2551, FIVE_YEAR_MODE, isInterimPrintMode, interimPrintMode, formLabel, SCHOOL_FIELDS, DOCUMENT_FIELDS, PROFILE_FIELDS, ONET_SUBJECTS, cellKey, courseYears,
+  FIVE_YEAR_MODE, transcriptSetupMessage, islamicTraitSummary, isInterimPrintMode, interimPrintMode, formLabel, SCHOOL_FIELDS, DOCUMENT_FIELDS, PROFILE_FIELDS, cellKey, courseYears,
   checkCourseCriteria, readiness, fiveTermPeriods, fiveYearPeriods, fiveTermResults, documentDefaults, documentSaveRow, documentNumber, validDocumentNumber,
   documentIssues, sequenceDocumentNumbers, transcriptAssessments, transcriptAverages, printCriteria,
   schoolNameOnForm, transcriptGivenName, transcriptFullName
-} from "../shared/transcript.js?v=20261229-4";
-import { loadCatalog, loadCohort, getCohortCell } from "./transcript-data.js?v=20261229-4";
-import { escapeHtml as e, FORM_FONT, GARUDA_URL, SHEET_WIDTH_PT, renderTranscriptForm,
-  transcriptLayoutIssues } from "./transcript-form-2551.js?v=20261229-4";
+} from "../shared/transcript.js?v=20261229-5";
+import { loadCatalog, loadCohort, getCohortCell } from "./transcript-data.js?v=20261229-5";
+import { escapeHtml as e, FORM_FONT, GARUDA_URL, SCHOOL_LOGO_URL, SHEET_WIDTH_PT, renderTranscriptForm,
+  transcriptLayoutIssues } from "./transcript-form-2551.js?v=20261229-5";
 import { isPrintSetupMissing, loadPrintData, loadSigners, loadPrintHistory, loadPrintDocuments, loadOfficialPrintKeys, savePrintSchool, savePrintDocuments,
-  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261229-4";
+  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261229-5";
 import { CERTIFICATE_FONT, CERTIFICATE_SIDES, certificateAffiliation, certificateDigits, certificatePages,
-  certificateValues, renderCertificateForm } from "./certificate-form.js?v=20261229-4";
-import { TRANSCRIPT_TITLE, ordinaryNavClick, printSection, transcriptSections, updateTranscriptNav } from "./transcript-nav.js?v=20261229-4";
+  certificateValues, renderCertificateForm } from "./certificate-form.js?v=20261229-5";
+import { TRANSCRIPT_TITLE, ordinaryNavClick, printSection, transcriptSections, updateTranscriptNav } from "./transcript-nav.js?v=20261229-5";
 
 const $ = id => document.getElementById(id);
 const scopeUrl = new URL(location.href);
 const settingsLink = '<a href="academic-settings.html#curricula-card">ตั้งค่าที่หลักสูตรที่ใช้</a>';
 const staffLink = '<a href="../personnel/staff.html">กำหนดผู้ถือตำแหน่งที่ฝ่ายบุคคล</a>';
-const missingSetup = "ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ ปพ.1 กรุณาแจ้งผู้ดูแลระบบ";
 const certificateSetup = "ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ ปพ.2 กรุณาแจ้งผู้ดูแลระบบ";
 const paperSettings = "ตั้งกระดาษ A4 · ขนาด 100% · พิมพ์สองหน้าพลิกด้านยาว";
 const interimPaper = "กระดาษธรรมดาขนาด A4 · ขนาด 100% · พิมพ์สองหน้าพลิกด้านยาว · ลงนามและประทับตราหลังพิมพ์";
@@ -29,27 +28,37 @@ const certificateFields = [["cert_no", "เลขที่ ปพ.2"], firstFiel
 const affiliationField = ["certificate_affiliation", "สังกัดบน ปพ.2"];
 const fieldLabels = new Map([...DOCUMENT_FIELDS, ...SCHOOL_FIELDS, ...certificateFields, affiliationField]);
 const draft = new Map();
-const finalSelected = new Set(), interimSelected = new Set();
+const selections = new Map();
 const tabState = Object.fromEntries(Object.keys(transcriptSections).filter(key => transcriptSections[key].doc)
   .map(key => [key, { filter:"all", bulk:new Set(), bulkOpen:false, bulkStarted:false, printerOpen:false }]));
 let activeDoc = printSection(scopeUrl);
-let pendingDoc;
-let catalog, scope, model, printData, roster, busy = false, dialogStudent;
+let historyPosition = history.state?.transcriptPosition ?? 0;
+let confirmingForm = false;
+let catalog, catalogForm, scope, model, printData, roster, busy = false, dialogStudent;
 let activeRosterStudent = "";
 let schoolDirty = false;
 let detailDraftAtOpen;
 let errors = [];
-let toastTimer, assetRequest, garudaRequest, certificateMeasure;
+let toastTimer, assetRequest, certificateMeasure;
 const numberFields = new Set(["set_no", "doc_no", "cert_no"]);
-const offsetKeys = { pp1:"crs-transcript-print-offset-a4", pp1t5:"crs-transcript-5-terms-print-offset-a4", pp2:"crs-certificate-print-offset" };
+const offsetKeys = {
+  pp1:"crs-transcript-print-offset-a4", pp1t5:"crs-transcript-5-terms-print-offset-a4", pp2:"crs-certificate-print-offset",
+  po1:"crs-islamic-transcript-print-offset-a4", po1t5:"crs-islamic-transcript-interim-print-offset-a4"
+};
 const offsetByDoc = {};
-const isCertificate = () => activeDoc === "pp2";
-const isInterimTab = () => activeDoc === "pp1t5";
+const currentSection = () => transcriptSections[activeDoc];
+const currentForm = () => currentSection().form;
+const isCertificate = () => currentSection().kind === "certificate";
+const isInterimTab = () => currentSection().kind === "interim";
 const currentInterimMode = () => interimPrintMode(scope?.grade);
 const interimPeriods = (mode, years, coursesByYear) =>
   (mode === FIVE_YEAR_MODE ? fiveYearPeriods : fiveTermPeriods)(years, coursesByYear);
-const printSelection = () => isInterimTab() ? interimSelected : finalSelected;
-const certificateAvailable = () => scope?.grade === "ม.3" && printData?.certificateInstalled;
+function printSelection() {
+  const key = JSON.stringify([scope?.grade, scope?.year, currentForm().code, isInterimTab()]);
+  if (!selections.has(key)) selections.set(key, new Set());
+  return selections.get(key);
+}
+const certificateAvailable = () => currentForm().certificate && scope?.grade === "ม.3" && printData?.certificateInstalled;
 const schoolFields = () => certificateAvailable() ? [...SCHOOL_FIELDS, affiliationField] : SCHOOL_FIELDS;
 const bulkSelection = () => tabState[activeDoc].bulk;
 
@@ -88,11 +97,6 @@ function setBusy(value, message = "") {
     status(message);
     clearTimeout(toastTimer);
   }
-  if (!value && pendingDoc) {
-    const doc = pendingDoc;
-    pendingDoc = null;
-    queueMicrotask(() => changeDocument(doc, "replace"));
-  }
 }
 
 function currentScope() {
@@ -112,23 +116,49 @@ function renderFilters() {
 }
 
 function scopeLink(page, extra = {}) {
-  return page + "?" + new URLSearchParams({ grade:scope.grade, year:scope.year, ...extra });
+  const params = new URLSearchParams({ grade:scope.grade, year:scope.year, ...extra });
+  if (page === "transcript-courses.html" && currentForm().url) params.set("form", currentForm().url);
+  return page + "?" + params;
 }
 
 function updateDocumentUrl(method = "replace") {
   const url = new URL(location.href);
   for (const [key, value] of Object.entries(scope ?? {})) if (value) url.searchParams.set(key, value);
   url.searchParams.set("doc", activeDoc);
-  history[method + "State"](null, "", url);
+  if (method === "push") historyPosition++;
+  history[method + "State"]({ transcriptPosition:historyPosition }, "", url);
   updateTranscriptNav($("transcript-nav"), activeDoc, scope ?? Object.fromEntries(url.searchParams));
 }
 
-function changeDocument(doc, method = "push") {
-  if (doc === activeDoc) return;
-  if (busy) {
-    pendingDoc = doc;
+async function changeDocument(doc, pop) {
+  const restoreHistory = () => {
+    if (pop && pop.position !== historyPosition) history.go(historyPosition - pop.position);
+  };
+  if (busy || confirmingForm) return restoreHistory();
+  const nextForm = transcriptSections[doc].form;
+  const reload = nextForm !== currentForm() ||
+    (pop && (pop.scope.grade !== scope?.grade || pop.scope.year !== scope?.year));
+  if (doc === activeDoc && !reload) {
+    if (pop) historyPosition = pop.position;
     return;
   }
+  if (reload && hasDrafts()) {
+    confirmingForm = true;
+    setBusy(true);
+    let ok;
+    try {
+      ok = await window.crsAskConfirm({
+        title:"เปลี่ยนแบบใบหรือรุ่นที่จะจบ?", message:"ข้อมูลใบหรือข้อมูลโรงเรียนที่ยังไม่ได้บันทึกจะหาย",
+        okLabel:"เปลี่ยนโดยไม่บันทึก", danger:true, enterConfirms:false
+      });
+    } finally {
+      confirmingForm = false;
+      setBusy(false);
+    }
+    if (!ok) return restoreHistory();
+  }
+  if (pop) historyPosition = pop.position;
+  const method = pop ? "replace" : "push";
   const current = tabState[activeDoc];
   current.filter = $("filter").value;
   current.bulkOpen = $("bulk-panel").open;
@@ -139,6 +169,13 @@ function changeDocument(doc, method = "push") {
   $("preview-dialog").close();
   const wasInterim = isInterimTab();
   activeDoc = doc;
+  if (reload) {
+    const next = pop?.scope ?? scope;
+    renderOffsets();
+    status("");
+    await load(next, method);
+    return;
+  }
   if (printData && currentInterimMode() && wasInterim !== isInterimTab()) {
     roster = buildRoster();
     for (const row of roster) if (row.reasons.length) printSelection().delete(row.id);
@@ -158,23 +195,25 @@ function changeDocument(doc, method = "push") {
 
 function renderDocumentView() {
   const certificate = isCertificate();
+  const kind = currentSection().kind;
+  const markup = kind === "interim" ? "pp1t5" : certificate ? "pp2" : "pp1";
   const grade = scope?.grade;
-  const supported = transcriptSections[activeDoc].grades.includes(grade);
+  const supported = currentSection().grades.includes(grade);
   const mode = currentInterimMode();
   if (isInterimTab() && mode) $("print-five-terms").textContent = "พิมพ์ " + mode;
   const workspace = supported && Boolean(printData) && (!certificate || certificateAvailable());
-  const message = grade === "ม.6" ? `ยังไม่มีแบบฟอร์ม ${certificate ? "ปพ.2" : "ปพ.1"} ระดับ ม.ปลาย`
+  const message = grade === "ม.6" ? `ยังไม่มีแบบฟอร์ม ${certificate ? "ปพ.2" : currentForm().short} ระดับ ม.ปลาย`
     : certificate && grade === "ป.6" ? "ระดับประถมไม่มี ปพ.2"
     : certificate && printData && !certificateAvailable() ? certificateSetup : "";
   $("document-message").textContent = message;
   $("document-message").hidden = !message;
   $("forms").hidden = !supported || (certificate && Boolean(printData));
   for (const node of $("print-app").querySelectorAll("[data-pp1], [data-pp1t5], [data-pp2], [data-transcript-school]")) {
-    node.hidden = node.hasAttribute("data-transcript-school") ? certificate : !node.hasAttribute("data-" + activeDoc);
+    node.hidden = node.hasAttribute("data-transcript-school") ? certificate : !node.hasAttribute("data-" + markup);
   }
-  $("bulk-school-label").hidden = activeDoc !== "pp1" || grade !== "ม.3";
+  $("bulk-school-label").hidden = kind !== "final" || grade !== "ม.3";
   $("workspace").hidden = $("cohort-status").hidden = !workspace;
-  $("printer").hidden = !supported;
+  $("printer").hidden = !supported || (Boolean(currentForm().url) && !printData);
   $("certificate-side-panel").hidden = !workspace || !certificate || !roster?.length;
   if (workspace) {
     renderSchool(false);
@@ -244,8 +283,11 @@ function effectiveDocument(row, useDraft = false) {
 function academicStatus(student) {
   const getCell = (id, course) => getCohortCell(model, id, course);
   const missing = readiness(student, model.years, model.coursesByYear, getCell);
+  const traits = model.islamicTraits;
+  const islamic = traits ? islamicTraitSummary(traits.items,
+    itemId => traits.levels.get(cellKey(student.id, itemId))) : null;
   const assessments = transcriptAssessments(printData.assessments.get(student.id) ?? [],
-    printData.traits, printData.literacy, printData.usesLiteracy);
+    printData.traits, printData.literacy, printData.usesLiteracy, islamic);
   return { missing, assessments };
 }
 
@@ -254,11 +296,14 @@ function buildRoster() {
   const measures = model.measure;
   const periods = mode ? interimPeriods(mode, model.years, model.coursesByYear)
     : model.years.map(row => ({ ...row, courses:model.coursesByYear.get(row.year) ?? [] }));
-  const layout = measures ? transcriptLayoutIssues(periods, scope.grade === "ป.6", measures, mode) : [];
+  const layout = measures ? transcriptLayoutIssues(periods, scope.grade === "ป.6", measures, mode, currentForm()) : [];
   const totals = mode ? [] : checkCourseCriteria(model.coursesByYear, model.years, model.criteria).total;
   const common = [
     ...totals.filter(check => check.passed === false).map(check => ({
       label:"โครงวิชาต่ำกว่าเกณฑ์ " + check.label, link:scopeLink("transcript-courses.html", { tab:"courses" }) })),
+    ...(!mode && currentForm().url && !model.criteria?.criteria_text?.trim() ? [{
+      label:"ยังไม่มีข้อความเกณฑ์การจบ", link:scopeLink("transcript-courses.html", { tab:"courses" })
+    }] : []),
     ...layout.map(label => ({ label, link:scopeLink("transcript-courses.html", { tab:"courses" }) })),
     ...schoolGaps(printData.school).map(([, name]) => ({ label:"ยังขาดข้อมูลโรงเรียน · " + name, link:"#school-panel" })),
     ...signerGaps(printData.signers).map(label => ({ label, link:"../personnel/staff.html" }))
@@ -271,7 +316,7 @@ function buildRoster() {
     const profileLink = "student-profile.html?id=" + encodeURIComponent(student.id);
     const results = mode ? fiveTermResults(periods, course => getCohortCell(model, student.id, course)) : null;
     const { missing, assessments = {} } = results ?? academicStatus(student);
-    const row = { ...student, profile, assessments, periods:results?.periods, defaults:documentDefaults(profile, scope.grade) };
+    const row = { ...student, profile, assessments, periods:results?.periods, defaults:documentDefaults(profile, scope.grade, currentForm()) };
     const doc = effectiveDocument(row);
     const optional = [
       [profile.nationality, "สัญชาติ", profileLink], [profile.religion, "ศาสนา", profileLink],
@@ -285,6 +330,9 @@ function buildRoster() {
     const reasons = [
       ...missing.map(courseReason),
       ...(assessments.issues ?? []).map(label => ({ label, link:scopeLink("traits.html", { room:scope.grade + "|" + student.classroom, term:"2" }), hint:"ครูประจำชั้นประเมินที่หน้าคุณลักษณะ" })),
+      ...(assessments.traitIssues ?? []).map(label => ({
+        label, link:scopeLink("transcript-courses.html", { tab:"traits" })
+      })),
       ...common,
       ...(!mode ? [
         ...firstFields.filter(([key]) => !doc[key]).map(([key, label]) => ({ label:"ยังไม่ได้กรอก" + label, key })),
@@ -422,13 +470,11 @@ function updateDirty() {
   if ($("save-detail")) $("save-detail").disabled = !draft.size;
 }
 
-function clearWorkspace() {
+function clearWorkspace(resetTabs) {
   errors = [];
   draft.clear();
-  finalSelected.clear();
-  interimSelected.clear();
   activeRosterStudent = "";
-  for (const state of Object.values(tabState)) {
+  if (resetTabs) for (const state of Object.values(tabState)) {
     state.bulk.clear();
     state.bulkOpen = false;
     state.bulkStarted = false;
@@ -449,16 +495,33 @@ function clearWorkspace() {
   printData = null;
 }
 
-async function load(next = currentScope()) {
-  scope = next;
-  updateDocumentUrl();
-  clearWorkspace();
-  renderFilters();
+async function load(next, method = "replace") {
+  const sameScope = next && scope?.grade === next.grade && scope?.year === next.year;
+  clearWorkspace(!sameScope);
   $("retry").hidden = true;
-  renderDocumentView();
+  $("printer").hidden = true;
   loadMessage("กำลังโหลดรุ่น…");
   setBusy(true);
   try {
+    const form = currentForm();
+    if (!catalog || catalogForm !== form) {
+      catalog = await loadCatalog(form);
+      catalogForm = form;
+    }
+    scope = next ?? currentScope();
+    updateDocumentUrl(method);
+    renderFilters();
+    const state = tabState[activeDoc];
+    $("filter").value = state.filter;
+    $("bulk-approved").value = state.approved ?? "";
+    $("printer-settings").open = state.printerOpen;
+    renderDocumentView();
+    if (form.url && !catalog.islamicInstalled) {
+      $("forms").hidden = false;
+      $("forms").innerHTML = `<p class="warning">${e(transcriptSetupMessage(form))} · ${settingsLink}</p>`;
+      loadMessage("");
+      return;
+    }
     if (!scope.grade || !scope.year) {
       loadMessage("ยังไม่มีรุ่นที่จะจบ กรุณาตรวจชั้นที่เปิดสอนและปีการศึกษา");
       return;
@@ -467,26 +530,27 @@ async function load(next = currentScope()) {
       loadMessage("");
       return;
     }
-    model = await loadCohort(catalog, scope.grade, scope.year, { withNames:true });
-    $("forms").innerHTML = model.forms.length > 1
-      ? `<div class="field"><label for="form-choice">แบบ ปพ.1</label><select id="form-choice">${model.forms.map(
-        form => option(form.code, formLabel(form), form.ready, !form.ready)).join("")}</select></div>`
-      : model.forms.length ? `<p class="hint">${e(formLabel(model.forms[0]))}</p>` : "";
-    if (!model.forms.some(form => form.code === FORM_2551)) {
-      $("forms").insertAdjacentHTML("beforeend", `<p class="warning">${model.forms.length ? "แบบที่เลือกไว้ยังไม่มีแบบฟอร์ม" :
-        "ยังไม่ได้เลือกแบบ ปพ.1 สำหรับหลักสูตรของรุ่นนี้"} · ${settingsLink}</p>`);
+    model = await loadCohort(catalog, scope.grade, scope.year, { withNames:true, form });
+    $("forms").innerHTML = model.forms.includes(form) ? `<p class="hint">${e(formLabel(form))}</p>` : "";
+    if (!model.forms.includes(form)) {
+      const message = !form.url && model.forms.length ? "แบบที่เลือกไว้ยังไม่มีแบบฟอร์ม"
+        : "ยังไม่ได้เปิดใช้ " + form.label + " สำหรับหลักสูตรของรุ่นนี้";
+      $("forms").innerHTML = `<p class="warning">${e(message)} · ${settingsLink}</p>`;
       if (!model.students.length) loadMessage("ยังไม่มีนักเรียนในรุ่นที่เลือก");
       else loadMessage("");
       return;
     }
-    printData = await loadPrintData(scope.grade, scope.year, model);
+    printData = await loadPrintData(scope.grade, scope.year, model, form);
     try {
       model.measure = await loadFonts();
     } catch {
-      status("โหลดฟอนต์ใบ ปพ.1 ไม่สำเร็จ · ลองเปิดตัวอย่างหรือพิมพ์อีกครั้ง", false);
+      status("โหลดฟอนต์ใบ " + currentForm().short + " ไม่สำเร็จ · ลองเปิดตัวอย่างหรือพิมพ์อีกครั้ง", false);
     }
     roster = buildRoster();
     renderSchool();
+    $("bulk-panel").open = state.bulkOpen;
+    if (state.bulkStarted) renderBulk();
+    for (const row of roster) if (row.reasons.length) printSelection().delete(row.id);
     renderDocumentView();
     loadMessage("");
   } catch (error) {
@@ -526,7 +590,7 @@ function showErrors(items, focus = false) {
 }
 
 function writeError(error) {
-  if (isPrintSetupMissing(error)) return isCertificate() ? certificateSetup : missingSetup;
+  if (isPrintSetupMissing(error)) return isCertificate() ? certificateSetup : transcriptSetupMessage(currentForm());
   if (isCertificateDuplicate(error)) return "เลขที่ ปพ.2 ซ้ำกับนักเรียนคนอื่นที่จบปีเดียวกัน";
   if (error.code === "23505") return "ชุดที่และเลขที่ซ้ำกับนักเรียนคนอื่น กรุณาตรวจเลขทั้งสองช่อง";
   if (error.code === "23514" && /dates_ok/.test(error.message)) return "วันออกต้องตรงกับหรือหลังวันอนุมัติจบ";
@@ -578,7 +642,7 @@ async function saveDocuments() {
   showErrors([]);
   setBusy(true, "กำลังบันทึกข้อมูลใบ…");
   try {
-    await savePrintDocuments(scope.grade, rows);
+    await savePrintDocuments(scope.grade, rows, currentForm());
     for (const row of rows) printData.documents.set(row.student_id, row);
     draft.clear();
     roster = buildRoster();
@@ -760,7 +824,7 @@ function openStudent(id) {
     </div><p class="hint">ค่าที่แก้เก็บเป็นฉบับร่าง กดบันทึกข้อมูลใบที่รายชื่อเพื่อบันทึก</p></fieldset>
     <div class="actions">
       ${certificate ? `<button class="ghost no-print" type="button" data-preview="${e(id)}">ดูตัวอย่าง ปพ.2</button>` : ""}
-      ${interim ? `<button class="ghost no-print" type="button" data-preview="${e(id)}">ดูตัวอย่าง ปพ.1 ${e(currentInterimMode())}</button>` : ""}
+      ${interim ? `<button class="ghost no-print" type="button" data-preview="${e(id)}">ดูตัวอย่าง ${e(currentForm().short)} ${e(currentInterimMode())}</button>` : ""}
       <button class="ghost" type="button" id="save-detail">บันทึกข้อมูลใบทั้งหมดที่แก้</button>
     </div>
     <details id="history-panel"><summary>ประวัติพิมพ์</summary><div id="history-body" role="status"></div></details>`;
@@ -782,8 +846,8 @@ async function renderHistory(id) {
   const doc = activeDoc;
   target.textContent = "กำลังโหลดประวัติ…";
   try {
-    const modes = { pp1:["ใบจริง", "ให้นักเรียน"], pp1t5:[currentInterimMode()], pp2:["ปพ.2"] };
-    const history = (await loadPrintHistory(id, scope.grade)).filter(row => modes[doc].includes(row.mode));
+    const modes = isCertificate() ? ["ปพ.2"] : isInterimTab() ? [currentInterimMode()] : ["ใบจริง", "ให้นักเรียน"];
+    const history = (await loadPrintHistory(id, scope.grade, currentForm())).filter(row => modes.includes(row.mode));
     if (dialogStudent !== id || doc !== activeDoc || !target.isConnected) return;
     target.innerHTML = history.length ? `<ul>${history.map(row => `<li>
       ${e(new Date(row.printed_at).toLocaleString("th-TH", { timeZone:"Asia/Bangkok" }))} ·
@@ -827,7 +891,7 @@ function loadFonts() {
     assetRequest = Promise.all([400, 700].map(weight => loadFont(FORM_FONT, weight, sample)))
       .then(() => textMeasurer(FORM_FONT)).catch(() => {
       assetRequest = null;
-      throw new Error("โหลดฟอนต์ใบ ปพ.1 ไม่สำเร็จ · กรุณาลองอีกครั้ง");
+      throw new Error("โหลดฟอนต์ใบ " + currentForm().short + " ไม่สำเร็จ · กรุณาลองอีกครั้ง");
     });
   }
   return assetRequest;
@@ -847,28 +911,33 @@ async function prepareCertificate(values) {
   }
 }
 
+const imageRequests = new Map();
+
 async function prepareAssets() {
-  if (!garudaRequest) {
+  const schoolLogo = currentForm().url && scope.grade === "ม.3";
+  const url = schoolLogo ? SCHOOL_LOGO_URL : GARUDA_URL;
+  if (!imageRequests.has(url)) {
     const image = new Image();
-    image.src = GARUDA_URL;
-    garudaRequest = image.decode().catch(() => {
-      garudaRequest = null;
-      throw new Error("โหลดรูปครุฑไม่สำเร็จ · กรุณาลองอีกครั้ง");
-    });
+    image.src = url;
+    imageRequests.set(url, image.decode().catch(() => {
+      imageRequests.delete(url);
+      throw new Error("โหลด" + (schoolLogo ? "ตราโรงเรียน" : "รูปครุฑ") + "ไม่สำเร็จ · กรุณาลองอีกครั้ง");
+    }));
   }
-  const [measure] = await Promise.all([loadFonts(), garudaRequest]);
+  const [measure] = await Promise.all([loadFonts(), imageRequests.get(url)]);
   return measure;
 }
 
-function preparedForm({ grade, periods, document:doc, profile, school, signers, assessments, criteria, onet, mode, watermark }) {
+function preparedForm({ grade, periods, document:doc, profile, school, signers, assessments, criteria, onet, mode, watermark, form }) {
   const courses = periods.flatMap(row => row.courses);
   const forType = type => courses.filter(row => row.course_type === type);
   const passed = row => row.course_type === "กิจกรรม" ? row.grade === "ผ" : Number(row.grade) >= 1;
   const allPassed = type => forType(type).length > 0 && forType(type).every(passed);
   const units = (type, predicate = () => true) => forType(type).filter(predicate).reduce((sum, row) => sum + Number(row.hours), 0) / 40;
   const primary = grade === "ป.6";
-  return { grade, periods, document:doc, profile, school, signers, assessments, onet, mode, watermark,
-    criteria:printCriteria(criteria, primary), averages:transcriptAverages(courses, primary, onet, criteria?.onet_percent),
+  return { form, grade, periods, document:doc, profile, school, signers, assessments, onet, mode, watermark,
+    criteria:form.url && !criteria?.criteria_text?.trim() ? [] : printCriteria(criteria, primary),
+    averages:transcriptAverages(courses, primary, onet, criteria?.onet_percent, form),
     baseCredits:units("พื้นฐาน"), extraCredits:units("เพิ่มเติม"), passedBaseCredits:units("พื้นฐาน", passed),
     passedExtraCredits:units("เพิ่มเติม", passed), basePassed:allPassed("พื้นฐาน"), extraPassed:allPassed("เพิ่มเติม"),
     activitiesPassed:allPassed("กิจกรรม") };
@@ -878,12 +947,32 @@ function studentForm(row, mode, preview = false) {
   const interim = isInterimPrintMode(mode);
   const periods = interim ? row.periods : model.years.map(period => ({ ...period, courses:(model.coursesByYear.get(period.year) ?? [])
     .map(course => ({ ...course, grade:getCohortCell(model, row.id, course).grade })) }));
-  const onet = new Map(interim ? [] : ONET_SUBJECTS.map(subject => [subject, model.onetByCell.get(cellKey(row.id, subject))]));
+  const onet = new Map(interim ? [] : currentForm().examSubjects.map(subject => [subject, model.onetByCell.get(cellKey(row.id, subject))]));
   return preparedForm({
     grade:scope.grade, periods, document:effectiveDocument(row, preview), profile:row.profile,
     school:printData.school, signers:printData.signers, assessments:row.assessments, criteria:model.criteria,
-    onet, mode, watermark:preview ? row.reasons.length || hasDrafts() ? "ยังพิมพ์ไม่ได้" : "ตัวอย่าง" : ""
+    onet, mode, form:currentForm(), watermark:preview ? row.reasons.length || hasDrafts() ? "ยังพิมพ์ไม่ได้" : "ตัวอย่าง" : ""
   });
+}
+
+function islamicDemoPeriods(mode, primary, periods) {
+  const form = currentForm();
+  const hoursByArea = primary ? [80, 40, 40, 40, 40, 40, 40, 40] : [60, 20, 20, 40, 20, 20, 40, 40];
+  const demo = periods.map(period => {
+    const courses = (primary ? [null] : ["1", "2"]).flatMap(term => {
+      const fields = { term, grade_level:period.grade };
+      const rows = form.areas.map((name, i) => ({
+        ...fields, id:"base-" + term + "-" + i, seq:i + 1, code:"อ" + (primary ? "1" : "2") + period.grade.at(-1) + "1" + String(i + 1).padStart(2, "0"),
+        name, course_type:"พื้นฐาน", learning_area:name, hours:hoursByArea[i], grade:"3.5"
+      }));
+      return [...rows,
+        { ...fields, id:"extra-" + term, seq:9, code:"อ" + (primary ? "1" : "2") + period.grade.at(-1) + "209",
+          name:"อัลกุรอาน", learning_area:form.areas[0], course_type:"เพิ่มเติม", hours:primary ? 40 : 20, grade:"3" },
+        { ...fields, id:"activity-" + term, seq:10, name:"ศาสนา", course_type:"กิจกรรม", hours:primary ? 40 : 20, grade:"ผ" }];
+    });
+    return { ...period, courses };
+  });
+  return isInterimPrintMode(mode) ? interimPeriods(mode, demo, new Map(demo.map(p => [p.year, p.courses]))) : demo;
 }
 
 function testForm(mode) {
@@ -898,7 +987,8 @@ function testForm(mode) {
       { id:"demo-act-" + i, grade_level:grade, term, seq:3, name:"กิจกรรมทดสอบ", course_type:"กิจกรรม", hours:40, grade:"ผ" }
     ])
   }));
-  const demoPeriods = interim ? interimPeriods(mode, periods, new Map(periods.map((period, yearIndex) => [
+  const form = currentForm();
+  const demoPeriods = form.url ? islamicDemoPeriods(mode, primary, periods) : interim ? interimPeriods(mode, periods, new Map(periods.map((period, yearIndex) => [
     period.year, period.courses.flatMap(course => {
       const counts = mode === FIVE_YEAR_MODE ? [9 + yearIndex % 2, 3 + yearIndex % 3, 3 + yearIndex % 2] : [9, 2, 3];
       const count = counts[course.seq - 1];
@@ -909,17 +999,17 @@ function testForm(mode) {
     })
   ]))) : periods;
   return preparedForm({
-    grade:scope.grade, periods:demoPeriods, mode, watermark:"ใบทดสอบ",
+    grade:scope.grade, periods:demoPeriods, form, mode, watermark:"ใบทดสอบ",
     document:{ set_no:"00001", doc_no:"000007", entry_date:"2022-05-19", prev_school:"โรงเรียนสมมติ",
       prev_school_province:"จังหวัดสมมติ", prev_school_grade:"ประถมศึกษาปีที่ 6",
-      approved_date:"2027-03-31", left_date:"2027-03-31", left_reason:documentDefaults(null, scope.grade).left_reason },
+      approved_date:"2027-03-31", left_date:"2027-03-31", left_reason:documentDefaults(null, scope.grade, form).left_reason },
     profile:{ given_name:"เด็กหญิงทดสอบ", last_name:"ข้อมูลสมมติ", student_no:"00001", citizen_id:"0-0000-00000-00-0",
       birth_date:"2014-01-07", gender:"หญิง", nationality:"ไทย", religion:"-", father:"นายตัวอย่าง สมมติ", mother:"นางตัวอย่าง สมมติ" },
     school:{ name:"โรงเรียนทดสอบ", affiliation:"สังกัดสมมติ", subdistrict:"ตำบลทดสอบ", district:"อำเภอทดสอบ",
       province:"จังหวัดทดสอบ", area_office:"เขตพื้นที่ทดสอบ" },
     signers:{ registrar_name:"นายลงนาม สมมติ", registrar_position:"นายทะเบียน", director_name:"นางลงนาม สมมติ",
       director_position:"ผู้อำนวยการโรงเรียน" },
-    assessments:{ literacy:3, trait:3 }, criteria:{ base_hours_total:primary ? 5040 : 2640,
+    assessments:{ literacy:3, trait:3 }, criteria:form.url ? model?.criteria : { base_hours_total:primary ? 5040 : 2640,
       extra_hours_total:primary ? null : 440, onet_percent:0 }, onet:new Map()
   });
 }
@@ -951,7 +1041,7 @@ async function previewStudent(id) {
   if (busy || !row) return;
   setBusy(true);
   const certificate = isCertificate();
-  $("preview-title").textContent = certificate ? "ดูตัวอย่าง ปพ.2" : isInterimTab() ? "ดูตัวอย่าง ปพ.1 " + currentInterimMode() : "ดูตัวอย่าง ปพ.1";
+  $("preview-title").textContent = certificate ? "ดูตัวอย่าง ปพ.2" : "ดูตัวอย่าง " + currentForm().short + (isInterimTab() ? " " + currentInterimMode() : "");
   $("preview-sheets").replaceChildren();
   $("preview-status").textContent = "กำลังเตรียมตัวอย่างของ " + row.name + "…";
   $("preview-dialog").showModal();
@@ -1065,7 +1155,7 @@ function numberRange(rows) {
 }
 
 async function checkLatestDocuments(rows, certificate = false) {
-  const current = await loadPrintDocuments(scope.grade, rows.map(row => row.id), certificate);
+  const current = await loadPrintDocuments(scope.grade, rows.map(row => row.id), certificate, currentForm());
   const fields = certificate ? [...DOCUMENT_FIELDS, certificateFields[0]] : isInterimTab() ? interimFields : DOCUMENT_FIELDS;
   const changed = rows.filter(row => {
     const latest = documentRow(row.id, null, current);
@@ -1079,7 +1169,7 @@ async function checkLatestDocuments(rows, certificate = false) {
 async function printSelected(mode) {
   const interim = isInterimPrintMode(mode);
   const selected = printSelection();
-  if (busy || activeDoc !== (interim ? "pp1t5" : "pp1") || $("workspace").hidden ||
+  if (busy || currentSection().kind !== (interim ? "interim" : "final") || $("workspace").hidden ||
     !selected.size || $("print-job").hasAttribute("data-authorized")) return;
   if (hasDrafts()) {
     status("มีข้อมูลที่ยังไม่บันทึก · บันทึกก่อนพิมพ์", false);
@@ -1094,10 +1184,10 @@ async function printSelected(mode) {
   }
   const label = interim ? "พิมพ์ " + mode : mode === "ใบจริง" ? "พิมพ์ลงใบจริง" : "พิมพ์ให้นักเรียน";
   const ids = rows.map(row => row.id);
-  setBusy(true, interim ? "กำลังเตรียมใบ ปพ.1 " + mode + "…" : "กำลังเตรียมใบ ปพ.1…");
+  setBusy(true, "กำลังเตรียมใบ " + currentForm().short + (interim ? " " + mode : "") + "…");
   try {
     const [measure, printKeys] = await Promise.all([
-      prepareAssets(), mode === "ใบจริง" ? loadOfficialPrintKeys(scope.grade, ids) : new Set()
+      prepareAssets(), mode === "ใบจริง" ? loadOfficialPrintKeys(scope.grade, ids, mode, currentForm()) : new Set()
     ]);
     const repeated = printKeys.size ? rows.filter(row => printKeys.has(printKey(row.id, storedDocument(row)))) : [];
     const sheets = rows.map(row => ({ row, ...renderTranscriptForm(studentForm(row, mode), measure) }));
@@ -1119,7 +1209,7 @@ async function printSelected(mode) {
     clearTimeout(toastTimer);
     // ตรวจข้อมูลใบอีกครั้งหลังยืนยัน เผื่อเปิดหลายแท็บพร้อมกัน
     await checkLatestDocuments(rows);
-    await logTranscriptPrint(scope.grade, mode, ids);
+    await logTranscriptPrint(scope.grade, mode, ids, currentForm());
     openPrintJob(sheets.map(sheet => sheet.html).join(""));
     status("ลงทะเบียนพิมพ์แล้ว " + rows.length + " คน");
   } catch (error) {
@@ -1209,7 +1299,7 @@ async function printTest() {
     const ok = await window.crsAskConfirm({
       title:"พิมพ์ใบทดสอบตำแหน่ง", message:certificate
         ? "ใบทดสอบ ปพ.2 · ข้อมูลสมมติ · ด้านหน้าและด้านหลัง 2 หน้า\n" + certificatePaper
-        : isInterimPrintMode(mode) ? "ใบทดสอบ ปพ.1 " + mode + " · ข้อมูลสมมติ · 2 หน้า\n" + interimPaper
+        : isInterimPrintMode(mode) ? "ใบทดสอบ " + currentForm().short + " " + mode + " · ข้อมูลสมมติ · 2 หน้า\n" + interimPaper
         : `ใบทดสอบ ${mode === "ใบจริง" ? "ไม่มีหัว" : "มีหัว"} · 2 หน้า\n${paperSettings}`,
       okLabel:"พิมพ์ใบทดสอบ", danger:false, enterConfirms:false
     });
@@ -1248,8 +1338,9 @@ async function changeScope() {
 
 function focusField(id, key) {
   const targetDoc = key === "cert_no" ? "pp2" : isInterimTab() && interimFields.some(([field]) => field === key) ? activeDoc
-    : key === "approved_date" && isCertificate() ? activeDoc : "pp1";
-  if (targetDoc !== activeDoc) changeDocument(targetDoc);
+    : key === "approved_date" && isCertificate() ? activeDoc
+    : Object.values(transcriptSections).find(section => section.kind === "final" && section.form === currentForm()).doc;
+  if (targetDoc !== activeDoc) void changeDocument(targetDoc);
   const rowInput = $("row-" + id + "-" + key);
   if ($("student-dialog").open && dialogStudent === id) {
     $("detail-" + id + "-" + key)?.focus();
@@ -1370,12 +1461,12 @@ $("transcript-nav").addEventListener("click", event => {
   const link = event.target.closest("a");
   if (!link || !ordinaryNavClick(event, link) || link.dataset.transcriptSection === "courses") return;
   event.preventDefault();
-  if (!busy) changeDocument(link.dataset.transcriptSection);
+  void changeDocument(link.dataset.transcriptSection);
 });
-window.addEventListener("popstate", () => {
-  const doc = printSection(new URL(location.href));
-  if (busy) pendingDoc = doc;
-  else if (doc !== activeDoc) changeDocument(doc, "replace");
+window.addEventListener("popstate", event => {
+  const url = new URL(location.href);
+  const next = { grade:url.searchParams.get("grade") ?? scope?.grade, year:url.searchParams.get("year") ?? scope?.year };
+  void changeDocument(printSection(url), { scope:next, position:event.state?.transcriptPosition ?? 0 });
 });
 $("filter").onchange = renderRoster;
 $("school-form").onsubmit = saveSchool;
@@ -1466,7 +1557,6 @@ async function start() {
       loadMessage("หน้านี้สำหรับฝ่ายวิชาการ", true);
       return;
     }
-    catalog = await loadCatalog();
     renderOffsets();
     $("print-app").hidden = false;
     $("transcript-nav").hidden = false;

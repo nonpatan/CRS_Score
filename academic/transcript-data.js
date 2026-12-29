@@ -3,9 +3,9 @@ import {
   academicYearOf, bangkokNow, toDateStr, computeStudentSubjectResults, isKindergartenSubject
 } from "../supabase-client.js?v=20261227-7";
 import {
-  TRANSCRIPT_FORMS, FORM_2551, enabledTranscriptForms, EXIT_LEVELS, cohortGrades, courseYears,
+  TRANSCRIPT_FORMS, GENERAL_TRANSCRIPT, ISLAMIC_TRANSCRIPT, isIslamicColumnMissing, enabledTranscriptForms, EXIT_LEVELS, cohortGrades, courseYears,
   cellKey, resultsBySubject, linkedResult, suggestedActivityGrade, resolveGrade
-} from "../shared/transcript.js?v=20261229-4";
+} from "../shared/transcript.js?v=20261229-5";
 
 export const scopeKey = (grade, year) => grade + "|" + year;
 
@@ -28,14 +28,22 @@ export function groupBy(rows, keyFor) {
 
 export const byId = rows => new Map(rows.map(row => [row.id, row]));
 
-export async function loadCatalog() {
+export async function loadTranscriptCurricula(columns, order) {
+  const read = forms => fetchAllRows(() => sb.from("curricula")
+    .select(columns + "," + forms.map(form => form.field).join(",")), order);
+  let result = await read(TRANSCRIPT_FORMS);
+  const islamicInstalled = !isIslamicColumnMissing(result.error);
+  if (!islamicInstalled) result = await read(TRANSCRIPT_FORMS.filter(form => form !== ISLAMIC_TRANSCRIPT));
+  return { rows:getRows(result), islamicInstalled };
+}
+
+export async function loadCatalog(form = GENERAL_TRANSCRIPT) {
   const [scopes, setting, curricula, courseScopes] = await Promise.all([
     fetchAllRows(() => sb.from("student_year_placements").select("id,year,grade_level")
       .in("grade_level", Object.keys(EXIT_LEVELS))),
     sb.from("app_settings").select("value").eq("key", "highest_grade").maybeSingle(),
-    fetchAllRows(() => sb.from("curricula").select(
-      "id,kind," + TRANSCRIPT_FORMS.map(form => form.field).join(","))),
-    fetchAllRows(() => sb.from("transcript_courses").select("id,year,grade_level").eq("form", FORM_2551))
+    loadTranscriptCurricula("id,kind"),
+    fetchAllRows(() => sb.from("transcript_courses").select("id,year,grade_level").eq("form", form.code))
   ]);
   if (setting.error) throw setting.error;
   const placements = getRows(scopes);
@@ -45,7 +53,7 @@ export async function loadCatalog() {
     .filter(row => /^[0-9]{4}$/.test(row.year));
   const currentYear = academicYearOf(toDateStr(bangkokNow()), years.filter(row => row.start_date)) ||
     getActiveYear() || years[0]?.year;
-  return { grades, years, currentYear, curricula:byId(getRows(curricula)), courseYearsInDb };
+  return { grades, years, currentYear, curricula:byId(curricula.rows), islamicInstalled:curricula.islamicInstalled, courseYearsInDb };
 }
 
 export async function loadRoster(grade, year, withNames = false) {
@@ -59,12 +67,11 @@ export async function loadRoster(grade, year, withNames = false) {
       String(a.student_no).localeCompare(b.student_no, "th", { numeric:true }) || a.id.localeCompare(b.id));
 }
 
-async function loadSubjects(catalog, years, grades) {
+async function loadSubjects(years, grades) {
   const rows = getRows(await fetchAllRows(() => sb.from("subjects")
     .select("id,year,grade_level,level,term,subject_type,curriculum_id,code,name,credits,course_type")
     .in("year", years).in("grade_level", grades)));
-  return groupBy(rows.filter(row => !isKindergartenSubject(row) &&
-    catalog.curricula.get(row.curriculum_id)?.kind !== "อิสลามศึกษา"), row => scopeKey(row.grade_level, row.year));
+  return rows.filter(row => !isKindergartenSubject(row));
 }
 
 function formsForScope(catalog, subjects) {
@@ -117,7 +124,7 @@ async function loadActivitySuggestions(courses, studentIds, placements) {
   return suggestions;
 }
 
-async function loadSystemResults(courses, sources, studentIds) {
+async function loadSystemResults(courses, sources, studentIds, form) {
   if (!sources.length || !studentIds.length) return new Map();
   const linked = new Set(sources.map(row => row.course_id));
   const scopes = groupBy(courses.filter(row => linked.has(row.id)), row =>
@@ -132,7 +139,8 @@ async function loadSystemResults(courses, sources, studentIds) {
   // โหลดตัวคิดเดิมทีละขอบเขต ลดคำขอพร้อมกันและเก็บเฉพาะผลของรุ่นนี้
   for (const key of scopes.keys()) {
     const [grade, year, term] = JSON.parse(key);
-    const raw = await computeStudentSubjectResults({ grade, year, term });
+    const raw = await computeStudentSubjectResults(form === GENERAL_TRANSCRIPT ? { grade, year, term } :
+      { grade, year, term, curriculumScope:form.curriculumScope });
     for (const [studentId, row] of raw) {
       if (!wanted.has(studentId)) continue;
       const entries = resultsBySubject(row.subjects);
@@ -145,7 +153,7 @@ async function loadSystemResults(courses, sources, studentIds) {
   return results;
 }
 
-export async function loadCohort(catalog, grade, year, { withNames = false } = {}) {
+export async function loadCohort(catalog, grade, year, { withNames = false, form = GENERAL_TRANSCRIPT } = {}) {
   const years = courseYears(grade, year);
   const resultYears = years.map(row => row.year);
   const resultGrades = years.map(row => row.grade);
@@ -157,30 +165,46 @@ export async function loadCohort(catalog, grade, year, { withNames = false } = {
       .in("student_id", chunk).in("year", relevantYears);
   }, ids));
   const currentPlacements = placements.filter(row => row.year === catalog.currentYear);
-  const subjectsByScope = await loadSubjects(catalog,
+  const subjects = await loadSubjects(
     [...new Set([...resultYears, ...currentPlacements.map(row => row.year)])],
     [...new Set([...resultGrades, ...currentPlacements.map(row => row.grade_level)])]
   );
-  const cohortSubjects = subjectsByScope.get(scopeKey(grade, year)) || [];
-  const currentSubjects = [...new Set(currentPlacements.map(row => scopeKey(row.grade_level, row.year)))]
-    .flatMap(key => subjectsByScope.get(key) || []);
-  const fallback = currentSubjects.length ? currentSubjects : cohortSubjects;
-  const forms = formsForScope(catalog, cohortSubjects.length ? cohortSubjects : fallback);
-  const supportedYears = new Set(years.filter(scope => {
-    const subjects = subjectsByScope.get(scopeKey(scope.grade, scope.year)) || [];
-    return formsForScope(catalog, subjects.length ? subjects : fallback).some(form => form.code === FORM_2551);
-  }).map(scope => scope.year));
+  const islamic = form === ISLAMIC_TRANSCRIPT;
+  const subjectScope = row => scopeKey(row.grade_level, row.year);
+  const isIslamic = row => catalog.curricula.get(row.curriculum_id)?.kind === ISLAMIC_TRANSCRIPT.code;
+  const generalSubjectsByScope = groupBy(subjects.filter(row => !isIslamic(row)), subjectScope);
+  const subjectsByScope = islamic ? groupBy(subjects.filter(isIslamic), subjectScope) : generalSubjectsByScope;
+  const currentScopes = [...new Set(currentPlacements.map(subjectScope))];
+  const subjectsForForm = (byScope, scope) => {
+    const inScope = byScope.get(scopeKey(scope.grade, scope.year)) || [];
+    if (inScope.length) return inScope;
+    const current = currentScopes.flatMap(key => byScope.get(key) || []);
+    return current.length ? current : byScope.get(scopeKey(grade, year)) || [];
+  };
+  const scope = { grade, year };
+  const islamicSubjectsByScope = islamic ? subjectsByScope : groupBy(subjects.filter(isIslamic), subjectScope);
+  const forms = formsForScope(catalog, [
+    ...subjectsForForm(generalSubjectsByScope, scope),
+    ...subjectsForForm(islamicSubjectsByScope, scope)
+  ]);
+  const supportedYears = new Set(years.filter(scope =>
+    formsForScope(catalog, subjectsForForm(subjectsByScope, scope)).includes(form)
+  ).map(scope => scope.year));
 
-  const base = { students, years, forms, supportedYears, subjectsByScope,
+  const base = { form, students, years, forms, supportedYears, subjectsByScope, generalSubjectsByScope,
     placements:new Map(placements.map(row => [cellKey(row.student_id, row.year), row.grade_level])) };
-  if (!forms.some(form => form.code === FORM_2551)) return base;
-  const [courseResult, criteriaResult, onetResult] = await Promise.all([
-    fetchAllRows(() => sb.from("transcript_courses").select(courseColumns).eq("form", FORM_2551)
+  if (!forms.includes(form)) return base;
+  const [courseResult, criteriaResult, onetResult, islamicTraits] = await Promise.all([
+    fetchAllRows(() => sb.from("transcript_courses").select(courseColumns).eq("form", form.code)
       .in("year", resultYears).in("grade_level", resultGrades), ["seq", "id"]),
-    sb.from("transcript_criteria").select("*").eq("form", FORM_2551).eq("level", EXIT_LEVELS[grade].level).maybeSingle(),
+    sb.from("transcript_criteria").select("*").eq("form", form.code).eq("level", EXIT_LEVELS[grade].level).maybeSingle(),
     // O-NET ใช้คะแนนเดียวต่อเด็ก ชั้น และวิชา ตามคีย์ของตาราง
-    fetchAllRowsByIds(chunk => sb.from("transcript_onet_scores").select("student_id,subject,score")
-      .eq("grade_level", grade).in("student_id", chunk), ids, ["student_id", "subject"])
+    fetchAllRowsByIds(chunk => {
+      const query = sb.from("transcript_onet_scores").select("student_id,subject,score")
+        .eq("grade_level", grade).in("student_id", chunk);
+      return islamic ? query.in("subject", form.examSubjects) : query;
+    }, ids, ["student_id", "subject"]),
+    islamic && ["ป.6", "ม.3"].includes(grade) ? loadIslamicTraits(form, grade, ids) : null
   ]);
   if (criteriaResult.error) throw criteriaResult.error;
   const gradeForYear = new Map(years.map(row => [row.year, row.grade]));
@@ -188,10 +212,10 @@ export async function loadCohort(catalog, grade, year, { withNames = false } = {
   const courseIds = courses.map(row => row.id);
   const [sourceResult, gradeResult] = await Promise.all([
     fetchAllRowsByIds(chunk => sb.from("transcript_course_sources").select("course_id,subject_id,hours")
-      .eq("form", FORM_2551).in("course_id", chunk), courseIds, ["course_id", "subject_id"]),
+      .eq("form", form.code).in("course_id", chunk), courseIds, ["course_id", "subject_id"]),
     fetchAllRowsByIds(chunk => sb.from("transcript_course_grades")
       .select("id,student_id,course_id,grade,source_note,updated_by,updated_at,course:transcript_courses!inner(form)")
-      .eq("course.form", FORM_2551).in("student_id", chunk)
+      .eq("course.form", form.code).in("student_id", chunk)
       .gte("course.year", resultYears[0]).lte("course.year", year), ids)
   ]);
   const sources = getRows(sourceResult);
@@ -200,19 +224,38 @@ export async function loadCohort(catalog, grade, year, { withNames = false } = {
   const writers = [...new Set(grades.map(row => row.updated_by).filter(Boolean))];
   const [authorResult, activity, system] = await Promise.all([
     fetchAllRowsByIds(chunk => sb.from("profiles").select("id,name").in("id", chunk), writers),
-    loadActivitySuggestions(courses, ids, base.placements), loadSystemResults(courses, sources, ids)
+    islamic ? new Map() : loadActivitySuggestions(courses, ids, base.placements),
+    loadSystemResults(courses, sources, ids, form)
   ]);
-  return { ...base, coursesByYear:groupBy(courses, row => row.year), courseById:byId(courses),
+  return { ...base, islamicTraits, coursesByYear:groupBy(courses, row => row.year), courseById:byId(courses),
     cellCache:new Map(),
     gradesByCell:new Map(grades.map(row => [cellKey(row.student_id, row.course_id), row])),
-    onetByCell:new Map(getRows(onetResult).map(row => [cellKey(row.student_id, row.subject), row.score])),
+    onetByCell:new Map(getRows(onetResult).filter(row => form.examSubjects.includes(row.subject)).map(row => [cellKey(row.student_id, row.subject), row.score])),
     authors:byId(getRows(authorResult)), sources:groupBy(sources, row => row.course_id),
     activity, system, criteria:criteriaResult.data };
 }
 
+async function loadIslamicTraits(form, grade, ids) {
+  const items = getRows(await fetchAllRows(() => sb.from("transcript_traits").select("id,seq,name")
+    .eq("form", form.code).eq("active", true), ["seq", "id"]));
+  const levels = getRows(await fetchAllRowsByIds(chunk => sb.from("transcript_trait_results")
+    .select("student_id,trait_id,level").eq("exit_grade", grade)
+    .in("student_id", chunk).in("trait_id", items.map(item => item.id)), items.length ? ids : [], ["student_id", "trait_id"]));
+  return { items, levels:new Map(levels.map(row => [cellKey(row.student_id, row.trait_id), row.level])) };
+}
+
+export async function writeIslamicTraits(grade, changes, remove = false) {
+  const table = sb.from("transcript_trait_results");
+  const query = remove
+    ? table.delete().eq("exit_grade", grade).or(changes.map(({ student_id, trait_id }) =>
+      `and(student_id.eq.${student_id},trait_id.eq.${trait_id})`).join(","))
+    : table.upsert(changes.map(row => ({ ...row, exit_grade:grade })), { onConflict:"student_id,trait_id,exit_grade" });
+  return getRows(await query.select("student_id,trait_id,level"));
+}
+
 export function getCohortCell(model, studentId, course) {
   if (!model.supportedYears.has(course.year)) {
-    return { mode:"blocked", grade:null, ready:false, reason:"ชั้นนี้ยังไม่ได้เปิดใช้ ปพ.1 แบบหลักสูตร 51" };
+    return { mode:"blocked", grade:null, ready:false, reason:"ชั้นนี้ยังไม่ได้เปิดใช้ " + model.form.label };
   }
   const key = cellKey(studentId, course.id);
   if (model.cellCache.has(key)) return model.cellCache.get(key);

@@ -1,20 +1,23 @@
 import { sb, requireAuth, fetchAllRows } from "../supabase-client.js?v=20261227-7";
 import {
-  FORM_2551, formLabel, EXIT_LEVELS, SCHOOL_GRADES, normalizeGrade, displayGrade, validGrade,
-  cellKey, gradeSaveRows, readiness, classifySubject, replaceCourseGrade, courseIdentity, LEARNING_AREAS,
-  COURSE_TYPES, CRITERIA_FIELDS, checkCourseCriteria, courseTotals, ONET_SUBJECTS, parseOnetScore, previewExcel
-} from "../shared/transcript.js?v=20261229-4";
-import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey } from "./transcript-data.js?v=20261229-4";
-import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261229-4";
+  TRANSCRIPT_FORMS, transcriptFormFromUrl, transcriptSetupMessage, islamicTraitSummary, assessmentLabel, formLabel, EXIT_LEVELS, SCHOOL_GRADES, normalizeGrade, displayGrade, validGrade,
+  cellKey, gradeSaveRows, readiness, classifySubject, replaceCourseGrade, courseIdentity,
+  COURSE_TYPES, CRITERIA_FIELDS, checkCourseCriteria, courseTotals, parseOnetScore, previewExcel
+} from "../shared/transcript.js?v=20261229-5";
+import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey, writeIslamicTraits } from "./transcript-data.js?v=20261229-5";
+import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261229-5";
 
 const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[char]);
 const e = escapeHtml;
-const tabs = { readiness:"ความพร้อม", grades:"ลงเกรด", courses:"วิชาและเกณฑ์" };
+const tabs = { readiness:"ความพร้อม", grades:"ลงเกรด", courses:"วิชาและเกณฑ์", traits:"คุณลักษณะ" };
 const draftGrades = new Map();
-const url = new URL(location.href);
-let filters, catalog, model;
+const draftTraits = new Map();
+let url = new URL(location.href);
+let historyPosition = history.state?.transcriptPosition ?? 0;
+const currentForm = () => transcriptFormFromUrl(url.searchParams);
+let filters, catalog, catalogForm, model;
 let busy = false;
 let confirming = false;
 let gradeIssues = [];
@@ -90,9 +93,11 @@ function cohortFilters() {
   return { grade, year, tab:Object.hasOwn(tabs, tab) ? tab : "readiness", course_year:url.searchParams.get("course_year") };
 }
 
-function writeUrl() {
+function writeUrl(method = "replace") {
+  if (method === "push") historyPosition++;
+
   for (const [key, value] of Object.entries(filters)) if (value) url.searchParams.set(key, value);
-  history.replaceState(null, "", url);
+  history[method + "State"]({ transcriptPosition:historyPosition }, "", url);
   updateTranscriptNav($("transcript-nav"), "courses", filters);
 }
 
@@ -102,7 +107,7 @@ function getCell(studentId, course) {
 
 function yearProgress(year) {
   const courses = coursesFor(year);
-  if (!model.supportedYears.has(year)) return "ยังไม่ได้เปิดใช้แบบ 51";
+  if (!model.supportedYears.has(year)) return "ยังไม่ได้เปิดใช้ " + currentForm().short;
   if (!courses.length) return "ยังไม่มีรายการวิชา";
   if (!model.students.length) return courses.length + " วิชา · ยังไม่มีนักเรียน";
   const done = courses.filter(course => model.students.every(student => getCell(student.id, course).ready)).length;
@@ -114,21 +119,26 @@ function renderControls() {
   const years = [...new Set([filters.year, ...catalog.years.map(row => row.year)].filter(Boolean))];
   years.sort((a, b) => Number(b) - Number(a));
   $("year").innerHTML = years.map(year => option(year, year, filters.year === year)).join("");
-  $("forms").innerHTML = model.forms.length > 1
-    ? `<div class="field"><label for="form-choice">แบบ ปพ.1</label><select id="form-choice">${model.forms
-      .map(form => option(form.code, formLabel(form), form.ready, !form.ready)).join("")}</select></div>`
-    : model.forms.length ? `<p class="hint">${e(formLabel(model.forms[0]))}</p>` : "";
-  if (!model.forms.some(form => form.code === FORM_2551)) {
-    $("forms").insertAdjacentHTML("beforeend", `<p class="pending">${model.forms.length
-      ? "แบบที่เลือกไว้ยังไม่มีแบบฟอร์ม" : "ยังไม่ได้เลือกแบบ ปพ.1 สำหรับหลักสูตรของรุ่นนี้"} · ${settingsLink}</p>`);
+  const form = currentForm();
+  const ready = model.forms.filter(item => item.ready);
+  $("forms").innerHTML = ready.length > 1
+    ? `<div class="field"><label for="form-choice">แบบใบ</label><select id="form-choice">${ready
+      .map(item => option(item.code, formLabel(item), item === form)).join("")}</select></div>`
+    : model.forms.length ? `<p class="hint">${e(formLabel(ready[0] ?? model.forms[0]))}</p>` : "";
+  if (!model.forms.includes(form)) {
+    const message = form.url && !catalog.islamicInstalled ? transcriptSetupMessage(form)
+      : !form.url && model.forms.length && !ready.length ? "แบบที่เลือกไว้ยังไม่มีแบบฟอร์ม"
+      : "ยังไม่ได้เปิดใช้ " + form.label + " สำหรับหลักสูตรของรุ่นนี้";
+    $("forms").insertAdjacentHTML("beforeend", `<p class="pending">${e(message)} · ${settingsLink}</p>`);
     $("workspace").hidden = true;
     return;
   }
   $("workspace").hidden = false;
   for (const node of $("workspace").querySelectorAll("[data-tab]")) {
+    if (node.dataset.tab === "traits") node.hidden = !model.islamicTraits;
     node.setAttribute("aria-pressed", String(node.dataset.tab === filters.tab));
   }
-  $("year-bar").hidden = filters.tab === "readiness";
+  $("year-bar").hidden = ["readiness", "traits"].includes(filters.tab);
   $("year-bar").innerHTML = model.years.map(({ grade, year }) =>
     `<button type="button" data-action="year" data-value="${e(year)}" aria-pressed="${filters.course_year === year}">
       ${e(grade)} / ${e(year)}<small>${e(yearProgress(year))}</small>
@@ -154,7 +164,7 @@ function renderReadiness() {
             ? "ยังขาดหรือต้องตรวจ " + row.missing.length + " รายการ" : "ครบแล้ว"}</span>
         </button>`).join("") : '<p class="empty">ไม่มีนักเรียนตามตัวกรองนี้</p>'}</div>
       <div class="student-detail" id="student-detail">${student ? renderStudent(student) :
-        '<p class="empty">เลือกนักเรียนเพื่อดูวิชาที่ยังขาดและคะแนน O-NET</p>'}</div>
+        `<p class="empty">เลือกนักเรียนเพื่อดูวิชาที่ยังขาดและคะแนน ${currentForm().exam}</p>`}</div>
     </div>`;
 }
 
@@ -165,16 +175,16 @@ function renderStudent(student) {
       `<details open><summary>ปี ${e(year)} · ${rows.length} รายการ</summary><ul>${rows.map(row =>
         `<li>${e(row.name)}${row.term ? " · ภาค " + e(row.term) : ""}${row.reason ? " · " + e(row.reason) : ""}</li>`).join("")}</ul></details>`
     ).join("") : '<p class="ready">ผลการเรียนและกิจกรรมครบแล้ว</p>'}
-    <details id="onet"><summary>O-NET (ไม่บังคับ)</summary>
+    <details id="onet"><summary>${currentForm().exam} (ไม่บังคับ)</summary>
       <form data-form="onet">
         <p class="hint">กรอก 0–100 ทศนิยมไม่เกิน 2 ตำแหน่ง · เว้นว่างหากไม่มีคะแนน</p>
-        ${ONET_SUBJECTS.map((subject, index) => {
+        ${currentForm().examSubjects.map((subject, index) => {
           const value = model.onetByCell.get(cellKey(student.id, subject));
           return `<div class="field"><label for="onet-${index}">${e(subject)}</label>
             <input type="text" id="onet-${index}" name="onet-${index}" inputmode="decimal"
               value="${e(value)}" aria-describedby="onet-error-${index}"><span class="error cell-note" id="onet-error-${index}"></span></div>`;
         }).join("")}
-        <button type="submit" class="primary">บันทึก O-NET</button>
+        <button type="submit" class="primary">บันทึก ${currentForm().exam}</button>
       </form>
     </details>`;
 }
@@ -327,7 +337,7 @@ function renderCriteriaForm() {
       return `<div class="field"><label for="${field}">${e(label)} (${unit})</label>
         <input type="number" id="${field}" name="${field}" min="0" step="${1 / factor}" value="${e(value)}"></div>`;
     }).join("")}</div>
-    <div class="field"><label for="onet_percent">สัดส่วน O-NET (%)</label>
+    <div class="field"><label for="onet_percent">สัดส่วน ${currentForm().exam} (%)</label>
       <input type="number" id="onet_percent" name="onet_percent" value="${e(model.criteria.onet_percent)}" min="0" max="100" required></div>
     <div class="field"><label for="criteria_text">ข้อความเกณฑ์จบของโรงเรียน</label>
       <textarea id="criteria_text" name="criteria_text" rows="3">${e(model.criteria.criteria_text)}</textarea></div>
@@ -365,7 +375,7 @@ function renderCourseRow(course) {
     ${course.course_type !== "กิจกรรม" ? `<span class="cell-note">${sources.length
       ? "ผูกวิชาในระบบ " + sources.length + " วิชา · " + hours + " ชม." : "ลงเกรดเอง"}</span>` : ""}
     ${sources.length && hours !== Number(course.hours)
-      ? '<span class="pending">ชั่วโมงที่ผูกต่างจากชั่วโมงของแถว ปพ.1</span>' : ""}
+      ? `<span class="pending">ชั่วโมงที่ผูกต่างจากชั่วโมงของแถว ${currentForm().short}</span>` : ""}
     <div class="actions">${button("edit-course","แก้ไขและจัดลำดับ",course.id)}
       ${course.course_type !== "กิจกรรม" ? button("link-course","ผูกวิชาในระบบ",course.id) : ""}
       ${button("delete-course","ลบ",course.id,"danger")}</div></li>`;
@@ -393,7 +403,7 @@ function courseFields(row, index = "") {
       <input type="text" name="code" id="${id("code")}" value="${e(row.code)}"></div>
     <div class="field" data-subject-field${row.course_type === "กิจกรรม" ? " hidden" : ""}><label for="${id("area")}">กลุ่มสาระ</label>
       <select name="learning_area" id="${id("area")}">${option("", "เลือกกลุ่มสาระ", !row.learning_area, true)}
-        ${LEARNING_AREAS.map(value => option(value, value, row.learning_area === value)).join("")}</select></div>
+        ${currentForm().areas.map(value => option(value, value, row.learning_area === value)).join("")}</select></div>
     ${primary ? "" : `<div class="field"><label for="${id("term")}">ภาคเรียน</label>
       <select name="term" id="${id("term")}">${option("", "เลือกภาคเรียน", !row.term, true) + ["1","2"].map(term => option(term,term,term === row.term)).join("")}</select></div>`}
     <div class="field"><label for="${id("hours")}">${label}</label>
@@ -484,13 +494,127 @@ function renderCourseBatch(rows) {
     <button type="submit" class="ghost">บันทึกรายการที่เลือก</button></form>`;
 }
 
+function traitResult(studentId) {
+  const { items, levels } = model.islamicTraits;
+  return islamicTraitSummary(items, traitId => {
+    const key = cellKey(studentId, traitId);
+    return draftTraits.has(key) ? draftTraits.get(key).level : levels.get(key);
+  });
+}
+
+function renderTraits() {
+  const { items, levels } = model.islamicTraits;
+  if (!items.length || !model.students.length) return `<p class="empty">${!items.length
+    ? "ยังไม่มีรายการคุณลักษณะที่เปิดใช้ กรุณาแจ้งผู้ดูแลระบบ" : "ยังไม่มีนักเรียนในรุ่นที่เลือก"}</p>`;
+  return `<form data-form="traits">
+    <ol class="trait-topics">${items.map(item => `<li value="${e(item.seq)}">${e(item.name)}</li>`).join("")}</ol>
+    <div id="trait-errors" class="error-box" role="alert" tabindex="-1" hidden></div>
+    <div class="trait-table">
+      <table aria-label="ผลคุณลักษณะรายคน" role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">นักเรียน</th>
+          ${items.map(item => `<th scope="col">ข้อ ${e(item.seq)}</th>`).join("")}<th scope="col">ผลรวม</th></tr></thead>
+        <tbody role="rowgroup">${model.students.map(student => {
+          const { trait } = traitResult(student.id);
+          return `<tr role="row">
+          <th scope="row" role="rowheader">${e(student.name)}<small class="meta">${e(student.student_no)} · ห้อง ${e(student.classroom)}</small></th>
+          ${items.map(item => {
+            const key = cellKey(student.id, item.id);
+            const level = draftTraits.has(key) ? draftTraits.get(key).level : levels.get(key);
+            return `<td role="cell" class="trait-field"><label for="trait-${e(key)}"><span class="trait-sr">${e(student.name)} · </span>${e(item.name)}</label>
+              <select id="trait-${e(key)}" data-trait-key="${e(key)}" aria-describedby="trait-error-${e(key)}">
+                ${option("", "ยังไม่ประเมิน", level == null)}${[3, 2, 1, 0].map(value => option(value, assessmentLabel(value), level === value)).join("")}
+              </select><span id="trait-error-${e(key)}" class="error cell-note"></span></td>`;
+          }).join("")}
+          <td role="cell"><span class="trait-mobile-label">ผลรวม </span><output id="trait-total-${e(student.id)}">${trait == null
+            ? "ยังประเมินไม่ครบ" : assessmentLabel(trait)}</output></td>
+        </tr>`;
+        }).join("")}</tbody>
+      </table>
+    </div>
+    <button id="save-traits" type="submit" class="primary"${draftTraits.size ? "" : " disabled"}>บันทึกคุณลักษณะ</button>
+    <p id="trait-feedback" role="status"></p>
+  </form>`;
+}
+
+function updateTrait(input) {
+  const key = input.dataset.traitKey;
+  const [student_id, trait_id] = key.split("|");
+  const level = input.value === "" ? null : Number(input.value);
+  const previous = model.islamicTraits.levels.get(key) ?? null;
+  if (previous === level) draftTraits.delete(key);
+  else draftTraits.set(key, { student_id, trait_id, level });
+  input.removeAttribute("aria-invalid");
+  $("trait-error-" + key).textContent = "";
+  $("trait-errors").hidden = true;
+  $("trait-feedback").textContent = "";
+  const { trait } = traitResult(student_id);
+  $("trait-total-" + student_id).textContent = trait == null ? "ยังประเมินไม่ครบ" : assessmentLabel(trait);
+  $("save-traits").disabled = !draftTraits.size;
+}
+
+async function saveTraits(submitter) {
+  if (busy || confirming || !draftTraits.size) return;
+  const changes = [...draftTraits.values()];
+  const deletions = changes.filter(row => row.level == null);
+  if (deletions.length && !await ask({
+    title:"ลบผลคุณลักษณะที่เคยบันทึก " + deletions.length + " ช่อง?",
+    message:"ช่องที่เลือกจะกลับเป็นยังไม่ประเมิน",
+    okLabel:"ลบและบันทึก", requireText:"ลบผลคุณลักษณะ", danger:true, enterConfirms:false
+  })) return;
+  const { levels, items } = model.islamicTraits;
+  const feedback = $("trait-feedback");
+  const summary = $("trait-errors");
+  const students = byId(model.students);
+  const itemById = byId(items);
+  const rowKey = row => cellKey(row.student_id, row.trait_id);
+  const write = async (rows, removing) => {
+    if (!rows.length) return;
+    const expected = new Map(rows.map(row => [rowKey(row), row]));
+    const saved = await writeIslamicTraits(filters.grade, rows, removing);
+    const confirmed = new Set();
+    for (const row of saved) {
+      const key = rowKey(row);
+      if (!expected.has(key) || (!removing && expected.get(key).level !== row.level)) continue;
+      if (removing) levels.delete(key);
+      else levels.set(key, row.level);
+      confirmed.add(key);
+      draftTraits.delete(key);
+      $("trait-" + key).removeAttribute("aria-invalid");
+      $("trait-error-" + key).textContent = "";
+    }
+    if (confirmed.size !== expected.size || saved.length !== expected.size) {
+      throw new Error("ระบบยืนยันจำนวนช่องไม่ตรง กรุณาตรวจสิทธิ์แล้วลองบันทึกอีกครั้ง");
+    }
+  };
+  summary.hidden = true;
+  feedback.textContent = "กำลังบันทึกคุณลักษณะ…";
+  await performWrite(async () => {
+    try {
+      await write(changes.filter(row => row.level != null), false);
+      // จำกัดความยาว URL ของการลบแบบจับคู่คนและข้อ
+      for (let start = 0; start < deletions.length; start += 40) await write(deletions.slice(start, start + 40), true);
+      feedback.textContent = "บันทึกคุณลักษณะแล้ว " + changes.length + " ช่อง";
+    } catch (error) {
+      feedback.textContent = "";
+      summary.innerHTML = `<strong>${e(writeError(error))}</strong>` + [...draftTraits].map(([key, row]) => {
+        $("trait-" + key).setAttribute("aria-invalid", "true");
+        $("trait-error-" + key).textContent = "ยังไม่ได้ยืนยันการบันทึก";
+        return `<a href="#trait-${e(key)}">${e(students.get(row.student_id).name)} · ${e(itemById.get(row.trait_id).name)}</a>`;
+      }).join("");
+      summary.hidden = false;
+    }
+  }, submitter);
+  submitter.disabled = !draftTraits.size;
+  if (!summary.hidden) summary.focus();
+}
+
 function renderPanel(focus = false) {
   const scope = currentScope();
-  const blocked = filters.tab !== "readiness" && !model.supportedYears.has(scope.year);
+  const blocked = ["grades", "courses"].includes(filters.tab) && !model.supportedYears.has(scope.year);
   const content = blocked
-    ? `<p class="pending">ชั้น ${e(scope.grade)} ปี ${e(scope.year)} ยังไม่ได้เปิดใช้ ปพ.1 แบบหลักสูตร 51 · ${settingsLink}</p>`
-    : { readiness:renderReadiness, grades:renderGrades, courses:renderCourses }[filters.tab]();
-  $("panel").innerHTML = `<h2 id="panel-heading" tabindex="-1">${tabs[filters.tab]}${filters.tab === "readiness"
+    ? `<p class="pending">ชั้น ${e(scope.grade)} ปี ${e(scope.year)} ยังไม่ได้เปิดใช้ ${e(currentForm().label)} · ${settingsLink}</p>`
+    : { readiness:renderReadiness, grades:renderGrades, courses:renderCourses, traits:renderTraits }[filters.tab]();
+  $("panel").innerHTML = `<h2 id="panel-heading" tabindex="-1">${tabs[filters.tab]}${["readiness", "traits"].includes(filters.tab)
     ? "" : " · " + e(scope.grade) + " / " + e(scope.year)}</h2>${content}`;
   if ($("grade-errors")) {
     showGradeIssues(gradeIssues, false);
@@ -504,10 +628,11 @@ function render(focus = false) {
   if (!$("workspace").hidden) renderPanel(focus);
 }
 
-const hasDrafts = () => draftGrades.size > 0 || Boolean(sourceNote.trim()) || Boolean(paste?.text.trim()) || formDirty;
+const hasDrafts = () => draftGrades.size > 0 || draftTraits.size > 0 || Boolean(sourceNote.trim()) || Boolean(paste?.text.trim()) || formDirty;
 
 function clearDrafts() {
   draftGrades.clear();
+  draftTraits.clear();
   gradeIssues = [];
   sourceNote = "";
   paste = null;
@@ -531,15 +656,18 @@ async function load(next = filters, focus = false) {
   $("retry").hidden = true;
   $("transcript-app").inert = true;
   try {
-    if (!catalog) {
-      catalog = await loadCatalog();
-      next = cohortFilters();
+    const form = currentForm();
+    if (!catalog || catalogForm !== form) {
+      catalog = await loadCatalog(form);
+      catalogForm = form;
     }
+    next ??= cohortFilters();
     if (!next?.year || !next?.grade) {
       $("load-message").textContent = "ยังไม่พบชั้นปลายระดับหรือปีการศึกษาจากทะเบียนนักเรียน";
       return;
     }
-    const updated = await loadCohort(catalog, next.grade, next.year);
+    const updated = await loadCohort(catalog, next.grade, next.year, { form });
+    if (next.tab === "traits" && !updated.islamicTraits) next.tab = "readiness";
     if (!updated.years.some(row => row.year === next.course_year)) next.course_year = next.year;
     filters = next;
     model = updated;
@@ -584,6 +712,41 @@ async function changeScope(patch) {
     busy = false;
   }
 }
+
+async function changeForm(form, targetUrl, targetPosition) {
+  const fromHistory = Boolean(targetUrl);
+  if (busy || confirming || !await discardDrafts()) {
+    const select = $("form-choice");
+    if (select) select.value = currentForm().code;
+    if (fromHistory && historyPosition !== targetPosition) history.go(historyPosition - targetPosition);
+    return;
+  }
+  clearDrafts();
+  management = null;
+  selectedStudent = activeGradeStudent = mobileCourse = "";
+  readinessFilter = "all";
+  if (fromHistory) {
+    url = targetUrl;
+    historyPosition = targetPosition;
+  } else {
+    if (form.url) url.searchParams.set("form", form.url);
+    else url.searchParams.delete("form");
+    historyPosition++;
+    url.searchParams.set("tab", "readiness");
+    history.pushState({ transcriptPosition:historyPosition }, "", url);
+  }
+  await load(cohortFilters(), true);
+}
+
+window.addEventListener("popstate", event => {
+  const next = new URL(location.href);
+  const position = event.state?.transcriptPosition ?? 0;
+  if (transcriptFormFromUrl(next.searchParams) === currentForm()) {
+    historyPosition = position;
+    return;
+  }
+  void changeForm(transcriptFormFromUrl(next.searchParams), next, position);
+});
 
 function setDraft(key, grade) {
   const [studentId, courseId] = key.split("|");
@@ -633,7 +796,7 @@ function showGradeIssues(issues, focus = true) {
 function writeError(error, fallback = "บันทึกไม่สำเร็จ") {
   const message = error.message || String(error);
   if (message.includes("transcript_course_grades_course_id_fkey")) return "วิชานี้มีเกรดที่ลงเองแล้ว จึงลบไม่ได้";
-  if (message.includes("transcript_course_sources_subject_uq")) return "วิชานี้ในระบบถูกผูกกับแถว ปพ.1 อื่นแล้ว";
+  if (message.includes("transcript_course_sources_subject_uq")) return "วิชานี้ในระบบถูกผูกกับแถว " + currentForm().short + " อื่นแล้ว";
   if (message.includes("transcript_courses_code_uq") || message.includes("transcript_courses_activity_uq")) {
     const detail = error.details?.match(/\)=\((.+)\) already exists/);
     return "รหัสวิชาหรือชื่อกิจกรรมซ้ำในปีและชั้นเดียวกัน" + (detail ? " · " + detail[1] : "");
@@ -695,7 +858,7 @@ async function saveGrades(submitter) {
     })) return;
   }
   await performWrite(async () => {
-    // RPC ไม่มีพารามิเตอร์ form · course_id ทุกตัวมาจากรายการ form 2551 ที่โหลดไว้
+    // RPC ไม่มีพารามิเตอร์ form · course_id ทุกตัวมาจากรายการของแบบใบที่โหลดไว้
     const result = await sb.rpc("transcript_grades_save", { p_rows:rows });
     if (result.error) throw result.error;
     if (result.data !== rows.length) throw new Error("จำนวนช่องที่บันทึกไม่ตรง กรุณาตรวจรายการก่อนลองใหม่");
@@ -707,8 +870,9 @@ async function saveGrades(submitter) {
 
 async function saveOnet(form, submitter) {
   const changes = [], deletions = [];
+  const { exam } = currentForm();
   let firstError;
-  for (const [index, subject] of ONET_SUBJECTS.entries()) {
+  for (const [index, subject] of currentForm().examSubjects.entries()) {
     const input = form.elements["onet-" + index];
     const score = parseOnetScore(input.value);
     input.setAttribute("aria-invalid", String(Number.isNaN(score)));
@@ -725,10 +889,10 @@ async function saveOnet(form, submitter) {
     }
   }
   if (firstError) return firstError.focus();
-  if (!changes.length && !deletions.length) return status("คะแนน O-NET ไม่มีการเปลี่ยนแปลง");
+  if (!changes.length && !deletions.length) return status("คะแนน " + exam + " ไม่มีการเปลี่ยนแปลง");
   if (deletions.length && !await ask({
-    title:"ลบคะแนน O-NET " + deletions.length + " วิชา?",
-    message:deletions.join(" · "), requireText:"ลบคะแนน O-NET", okLabel:"ลบคะแนน",
+    title:"ลบคะแนน " + exam + " " + deletions.length + " วิชา?",
+    message:deletions.join(" · "), requireText:"ลบคะแนน " + exam, okLabel:"ลบคะแนน",
     danger:true, enterConfirms:false
   })) return;
   await performWrite(async () => {
@@ -737,7 +901,7 @@ async function saveOnet(form, submitter) {
         onConflict:"student_id,grade_level,subject"
       }).select("student_id,subject,score"));
       for (const row of saved) model.onetByCell.set(cellKey(row.student_id, row.subject), row.score);
-      if (saved.length !== changes.length) throw new Error("กรุณาตรวจสิทธิ์การบันทึกคะแนน O-NET");
+      if (saved.length !== changes.length) throw new Error("กรุณาตรวจสิทธิ์การบันทึกคะแนน " + exam);
     }
     if (deletions.length) {
       try {
@@ -751,7 +915,7 @@ async function saveOnet(form, submitter) {
       }
     }
     formDirty = false;
-    status("บันทึกคะแนน O-NET แล้ว");
+    status("บันทึกคะแนน " + exam + " แล้ว");
   }, submitter);
 }
 
@@ -776,7 +940,7 @@ function coursePayload(fields) {
   const seq = Number(read("seq"));
   const term = primary ? null : read("term");
   if (!name || !COURSE_TYPES.includes(course_type)) throw new Error("กรอกชื่อและเลือกประเภทของวิชาหรือกิจกรรม");
-  if (!activity && (!code || !LEARNING_AREAS.includes(learning_area))) throw new Error(name + " · กรุณาระบุรหัสและกลุ่มสาระ");
+  if (!activity && (!code || !currentForm().areas.includes(learning_area))) throw new Error(name + " · กรุณาระบุรหัสและกลุ่มสาระ");
   if (!primary && !["1","2"].includes(term)) throw new Error(name + " · กรุณาเลือกภาคเรียน");
   if (!(hours > 0 && hours <= 400) || !Number.isInteger(hours) || (factor !== 1 && hours % 20 !== 0)) {
     throw new Error(name + (factor === 1 ? " · ชั่วโมงต้องเป็นจำนวนเต็ม 1–400" :
@@ -785,7 +949,7 @@ function coursePayload(fields) {
   if (!read("seq") || !Number.isInteger(seq) || seq < -2147483648 || seq > 2147483647) {
     throw new Error(name + " · กรุณากรอกลำดับเป็นจำนวนเต็ม");
   }
-  return { form:FORM_2551, year:scope.year, grade_level:scope.grade, term, seq,
+  return { form:currentForm().code, year:scope.year, grade_level:scope.grade, term, seq,
     course_type, name, code, learning_area, hours };
 }
 
@@ -822,13 +986,14 @@ function newImportRows() {
   const existingCodes = new Set(selectedCourses().map(course => course.code).filter(Boolean));
   const seq = nextSequence(selectedCourses());
   return rows.filter(row => !existingCodes.has(row.code)).map((row, index) => {
-    const { course_type, learning_area, conflictingCodeType } = classifySubject(row);
+    const { course_type, learning_area, conflictingCodeType, typeReason } = classifySubject(row, currentForm());
     const hours = !grade.startsWith("ป.") && Number(row.credits) > 0 ? Number(row.credits) * 40 : null;
     const notes = [];
+    if (typeReason) notes.push(typeReason);
     if (conflictingCodeType) {
       notes.push(`รายวิชาตั้งเป็น "${course_type}" แต่รหัสเป็นรูปแบบของ "${conflictingCodeType}" · ตรวจก่อนบันทึก`);
     }
-    if (hours == null) notes.push("กรอกเวลาที่จะใช้ใน ปพ.1");
+    if (hours == null) notes.push("กรอกเวลาที่จะใช้ใน " + currentForm().short);
     return { course_type, learning_area, name:row.name, code:row.code, term:row.term, hours, seq:seq + index * 10,
       review:notes.join(" · ") };
   });
@@ -846,13 +1011,13 @@ async function previewCopy(form) {
   submit.textContent = "กำลังโหลด…";
   try {
     const originals = getRows(await fetchAllRows(() => sb.from("transcript_courses")
-      .select(courseColumns).eq("form", FORM_2551).eq("year", year).eq("grade_level", grade), ["seq", "id"]));
+      .select(courseColumns).eq("form", currentForm().code).eq("year", year).eq("grade_level", grade), ["seq", "id"]));
     const keys = new Set(selectedCourses().map(courseIdentity));
     const target = currentScope().grade;
     const primary = target.startsWith("ป.");
     const seq = nextSequence(selectedCourses());
     const rows = originals.map((row, index) => {
-      const code = replaceCourseGrade(row.code, grade, target);
+      const code = replaceCourseGrade(row.code, grade, target, currentForm());
       return { ...row, id:undefined, code, term:primary ? null : row.term, seq:seq + index * 10,
         original:row.name + (row.code ? " · " + row.code : "") + (row.term ? " · ภาค " + row.term : ""),
         review:row.code && !code ? "รหัสเดิมอ่านเลขชั้นไม่ได้ กรุณาระบุรหัสใหม่" : "" };
@@ -883,7 +1048,7 @@ async function saveCourses(form, submitter, batch = false) {
   await performWrite(async () => {
     let query = sb.from("transcript_courses");
     if (edited) {
-      query = query.update(rows[0]).eq("form", FORM_2551).eq("id", edited).eq("updated_at", management.row.updated_at);
+      query = query.update(rows[0]).eq("form", currentForm().code).eq("id", edited).eq("updated_at", management.row.updated_at);
     } else {
       query = query.insert(rows);
     }
@@ -902,20 +1067,20 @@ async function deleteCourse(id, submitter) {
   busy = true;
   try {
     const count = await sb.from("transcript_course_grades").select("course:transcript_courses!inner(form)", { count:"exact", head:true })
-      .eq("course.form", FORM_2551).eq("course_id", id);
+      .eq("course.form", currentForm().code).eq("course_id", id);
     if (count.error) throw count.error;
     if (count.count) return status(course.name + " มีเกรดที่ลงเอง " + count.count + " ช่อง จึงลบไม่ได้", false);
     const links = model.sources.get(id)?.length || 0;
     if (!await ask({
       title:"ลบ " + course.name + "?",
-      message:"ลบ 1 รายการใน ปพ.1" + (links ? " และการผูกวิชา " + links + " รายการ" : ""),
+      message:"ลบ 1 รายการใน " + currentForm().short + (links ? " และการผูกวิชา " + links + " รายการ" : ""),
       requireText:links ? course.name : null, okLabel:"ลบรายการวิชา", danger:true, enterConfirms:false
     })) return;
   } finally {
     busy = false;
   }
   await performWrite(async () => {
-    const rows = getRows(await sb.from("transcript_courses").delete().eq("form", FORM_2551).eq("id", id)
+    const rows = getRows(await sb.from("transcript_courses").delete().eq("form", currentForm().code).eq("id", id)
       .eq("updated_at", course.updated_at).select("id"));
     if (rows.length !== 1) throw new Error("รายการเปลี่ยนไปหรือไม่มีสิทธิ์ลบ กรุณาโหลดใหม่");
     management = null;
@@ -934,9 +1099,9 @@ async function saveLink(form, submitter, editing) {
   }
   await performWrite(async () => {
     const table = sb.from("transcript_course_sources");
-    const query = editing ? table.update({ hours }).eq("form", FORM_2551)
+    const query = editing ? table.update({ hours }).eq("form", currentForm().code)
       .eq("course_id", course.id).eq("subject_id", subject) :
-      table.insert({ form:FORM_2551, course_id:course.id, subject_id:subject, hours });
+      table.insert({ form:currentForm().code, course_id:course.id, subject_id:subject, hours });
     if (getRows(await query.select("course_id")).length !== 1) throw new Error("บันทึกการผูกวิชาไม่ได้ กรุณาโหลดใหม่");
     formDirty = false;
     status("บันทึกการผูกวิชาแล้ว");
@@ -955,7 +1120,7 @@ async function removeLink(subject, submitter) {
     okLabel:"เลิกผูก", danger:true, enterConfirms:false
   })) return;
   await performWrite(async () => {
-    const query = sb.from("transcript_course_sources").delete().eq("form", FORM_2551)
+    const query = sb.from("transcript_course_sources").delete().eq("form", currentForm().code)
       .eq("course_id", course.id).eq("subject_id", subject).select("subject_id");
     if (getRows(await query).length !== 1) throw new Error("เลิกผูกวิชาไม่ได้ กรุณาโหลดใหม่");
     status("เลิกผูกวิชาแล้ว");
@@ -986,7 +1151,7 @@ async function saveCriteria(form, submitter) {
   row.criteria_text = fields.get("criteria_text").trim() || null;
   await performWrite(async () => {
     const saved = getRows(await sb.from("transcript_criteria").update(row)
-      .eq("form", FORM_2551).eq("level", EXIT_LEVELS[filters.grade].level)
+      .eq("form", currentForm().code).eq("level", EXIT_LEVELS[filters.grade].level)
       .eq("updated_at", model.criteria.updated_at).select("*"));
     if (saved.length !== 1) throw new Error("เกณฑ์ถูกแก้ไขแล้วหรือไม่มีสิทธิ์บันทึก กรุณาโหลดใหม่");
     model.criteria = saved[0];
@@ -1089,6 +1254,12 @@ $("transcript-app").addEventListener("click", event => {
     focusGrade(errorLink.dataset.gradeError);
     return;
   }
+  const traitLink = event.target.closest('#trait-errors a');
+  if (traitLink) {
+    event.preventDefault();
+    $(traitLink.getAttribute("href").slice(1))?.focus();
+    return;
+  }
   const tab = event.target.closest("[data-tab]")?.dataset.tab;
   const action = event.target.closest("[data-action]");
   if (tab && tab !== filters.tab) void changeScope({ tab }).catch(error => status(writeError(error), false));
@@ -1099,6 +1270,11 @@ $("transcript-app").addEventListener("change", event => {
   const target = event.target;
   if (target.id === "grade" || target.id === "year") {
     void changeScope({ [target.id]:target.value }).catch(error => status(writeError(error), false));
+  } else if (target.dataset.traitKey) {
+    updateTrait(target);
+  } else if (target.id === "form-choice") {
+    const form = TRANSCRIPT_FORMS.find(item => item.code === target.value && model.forms.includes(item) && item.ready);
+    if (form && form !== currentForm()) void changeForm(form);
   } else if (target.id === "readiness-filter") {
     void (async () => {
       if (!await discardDrafts()) {
@@ -1143,7 +1319,7 @@ $("panel").addEventListener("input", event => {
     updatePasteState();
     $("paste-tools").querySelector(".paste-preview")?.remove();
     showGradeIssues([], false);
-  } else if (input.form?.dataset.form && input.form.dataset.form !== "copy") {
+  } else if (input.form?.dataset.form && !["copy", "traits"].includes(input.form.dataset.form)) {
     formDirty = true;
     if ($("course-preview")) $("course-preview").hidden = true;
   }
@@ -1165,7 +1341,7 @@ $("panel").addEventListener("submit", event => {
   event.preventDefault();
   if (busy || confirming) return;
   const handlers = {
-    grades:() => saveGrades(submitter), onet:() => saveOnet(form, submitter),
+    traits:() => saveTraits(submitter), grades:() => saveGrades(submitter), onet:() => saveOnet(form, submitter),
     criteria:() => saveCriteria(form, submitter), copy:() => previewCopy(form),
     course:() => $("course-preview").hidden ? previewCourse(form) : saveCourses(form, submitter),
     batch:() => saveCourses(form, submitter, true),

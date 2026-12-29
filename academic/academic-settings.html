@@ -393,7 +393,8 @@
 </div>
 
 <script type="module">
-import { TRANSCRIPT_FORMS, enabledTranscriptForms, formLabel, newCurriculumTranscriptFlags } from "../shared/transcript.js?v=20261229-4";
+import { TRANSCRIPT_FORMS, enabledTranscriptForms, formLabel, newCurriculumTranscriptFlags, transcriptSetupMessage, ISLAMIC_TRANSCRIPT } from "../shared/transcript.js?v=20261229-5";
+import { loadTranscriptCurricula } from "./transcript-data.js?v=20261229-5";
 import { sb, requireAuth, signOut, getProfile, loadGradeWeights, listSelectableYears, saveAcademicYear, getActiveYear, distinctYears, isAcademicHead, fetchAllRows, checkDepartment, academicYearOf, bangkokNow, toDateStr } from "../supabase-client.js?v=20261227-7";
 import { EXIT_ITEMS_TITLE, loadTraitCatalog, traitUsedInYear } from "./trait-items.js?v=2";
 const session = await requireAuth();
@@ -941,13 +942,14 @@ const curriculumTrackingOptions = [
   ["track_theme_works", "ตามผลงานตามธีม", "ไม่ตามผลงานตามธีม"],
   ["uses_competency", "ประเมินสมรรถนะ 6 ด้าน", "ไม่ประเมินสมรรถนะ 6 ด้าน", competencyCurriculumKinds],
   ["uses_literacy", "ประเมินอ่าน คิดวิเคราะห์ เขียน", "ไม่ประเมินอ่าน คิดวิเคราะห์ เขียน", ["สพฐ."]],
-  ...TRANSCRIPT_FORMS.map(form => [form.field, formLabel(form), "ปิดใช้ " + form.label, generalCurriculumKinds])
+  ...TRANSCRIPT_FORMS.map(form => [form.field, formLabel(form), "ปิดใช้ " + form.label, form.kinds])
 ];
 const trackingValue = (row, field) => row?.[field] !== false;
 const isTranscriptOption = field => TRANSCRIPT_FORMS.some(form => form.field === field);
 const curriculumOptionChecked = (row, field) => field === "uses_literacy" || isTranscriptOption(field)
   ? row?.[field] === true : trackingValue(row, field);
 let curricula = [];
+let islamicTranscriptInstalled = true;
 let curriculumSubjectCounts = new Map();
 let editingCurriculum = null;
 let typedCurriculumName = false;
@@ -980,6 +982,7 @@ function renderCurricula() {
       const tracking = document.createElement("div");
       tracking.className = "curricula-tracking";
       for (const [field, labelText, , kinds] of curriculumTrackingOptions) {
+        if (field === ISLAMIC_TRANSCRIPT.field && !islamicTranscriptInstalled) continue;
         if (kinds && !kinds.includes(row.kind)) continue;
         const option = document.createElement("label");
         option.className = "curricula-track-option";
@@ -1032,8 +1035,9 @@ function renderCurricula() {
     return item;
   }));
   curriculaTrackingNote.hidden = !curricula.length;
-  curriculaListState.textContent = curricula.length ? "" : "ยังไม่มีหลักสูตร";
-  curriculaListState.hidden = !!curricula.length;
+  curriculaListState.textContent = !islamicTranscriptInstalled ? transcriptSetupMessage(ISLAMIC_TRANSCRIPT)
+    : curricula.length ? "" : "ยังไม่มีหลักสูตร";
+  curriculaListState.hidden = !!curricula.length && islamicTranscriptInstalled;
   renderStandardOffer();
   renderExitSettings();
 }
@@ -1045,11 +1049,12 @@ async function loadCurriculumSettings() {
   curriculaListState.textContent = "กำลังโหลดรายการหลักสูตร…";
   try {
     const [list, subjects] = await Promise.all([
-      fetchAllRows(() => sb.from("curricula").select("id,name,kind,edition,seq,active,track_lesson_plans,track_theme_works,uses_competency,uses_literacy," + TRANSCRIPT_FORMS.map(form => form.field).join(",")), ["seq", "id"]),
+      loadTranscriptCurricula("id,name,kind,edition,seq,active,track_lesson_plans,track_theme_works,uses_competency,uses_literacy", ["seq", "id"]),
       fetchAllRows(() => sb.from("subjects").select("id,curriculum_id"))
     ]);
-    if (list.error || subjects.error) throw list.error || subjects.error;
-    curricula = list.data;
+    if (subjects.error) throw subjects.error;
+    curricula = list.rows;
+    islamicTranscriptInstalled = list.islamicInstalled;
     curriculumSubjectCounts = new Map();
     for (const { curriculum_id:id } of subjects.data) {
       curriculumSubjectCounts.set(id, (curriculumSubjectCounts.get(id) || 0) + 1);
@@ -1202,7 +1207,7 @@ async function saveCurriculum(event) {
         track_lesson_plans: trackingValue(latestSameKind, "track_lesson_plans"),
         track_theme_works: trackingValue(latestSameKind, "track_theme_works"),
         uses_competency: usesCompetency, uses_literacy: usesLiteracy,
-        ...newCurriculumTranscriptFlags(kind, latestTranscriptEdition)
+        ...newCurriculumTranscriptFlags(kind, latestTranscriptEdition, islamicTranscriptInstalled)
       };
       query = sb.from("curricula").insert(added);
     }
@@ -1371,7 +1376,7 @@ async function toggleCurriculumTracking(row, field, input) {
   try {
     let query = sb.from("curricula").update({ [field]: next }).eq("id", row.id).eq(field, previous);
     if (isTranscriptOption(field)) {
-      for (const form of TRANSCRIPT_FORMS.filter(form => form.field !== field)) {
+      for (const form of TRANSCRIPT_FORMS.filter(form => form.field !== field && form.kinds.includes(row.kind))) {
         query = query.eq(form.field, row[form.field] === true);
       }
     }

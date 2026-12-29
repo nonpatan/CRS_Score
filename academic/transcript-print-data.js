@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261227-7";
-import { FORM_2551, isInterimPrintMode, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-4";
-import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-4";
+import { GENERAL_TRANSCRIPT, isInterimPrintMode, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-5";
+import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-5";
 import { loadTraitItems, loadLiteracyCurriculumIds, gradeUsesLiteracy, LITERACY_TITLE } from "./trait-items.js?v=2";
 
 const fields = list => list.map(([key]) => key).join(",");
@@ -19,16 +19,16 @@ export async function loadSigners() {
   return rows[0] ?? {};
 }
 
-export async function loadPrintDocuments(grade, ids, certificate = false) {
+export async function loadPrintDocuments(grade, ids, certificate = false, form = GENERAL_TRANSCRIPT) {
   const columns = certificate ? documentFields + ",cert_no" : documentFields;
   const rows = getRows(await fetchAllRowsByIds(chunk => sb.from("transcript_documents").select(columns)
-    .eq("form", FORM_2551).eq("exit_grade", grade).in("student_id", chunk), ids, "student_id"));
+    .eq("form", form.code).eq("exit_grade", grade).in("student_id", chunk), ids, "student_id"));
   return new Map(rows.map(row => [row.student_id, row]));
 }
 
-export async function loadOfficialPrintKeys(grade, ids, mode = "ใบจริง") {
+export async function loadOfficialPrintKeys(grade, ids, mode = "ใบจริง", form = GENERAL_TRANSCRIPT) {
   const rows = getRows(await fetchAllRowsByIds(chunk => sb.from("transcript_prints").select("id,student_id,set_no,doc_no")
-    .eq("form", FORM_2551).eq("exit_grade", grade).eq("mode", mode).in("student_id", chunk), ids));
+    .eq("form", form.code).eq("exit_grade", grade).eq("mode", mode).in("student_id", chunk), ids));
   return new Set(rows.map(row => printKey(row.student_id, row)));
 }
 
@@ -41,9 +41,9 @@ async function withCertificateFallback(load, includeCertificate) {
   }
 }
 
-export async function loadPrintData(grade, year, cohort) {
+export async function loadPrintData(grade, year, cohort, form = GENERAL_TRANSCRIPT) {
   const ids = cohort.students.map(row => row.id);
-  const includeCertificate = grade === "ม.3";
+  const includeCertificate = form.certificate && grade === "ม.3";
   const [school, signers, docs] = await Promise.all([
     withCertificateFallback(async certificate => getRows(await fetchAllRows(() =>
       sb.from("transcript_school").select(certificate ? schoolFields + ",certificate_affiliation" : schoolFields)
@@ -51,7 +51,7 @@ export async function loadPrintData(grade, year, cohort) {
     loadSigners(),
     withCertificateFallback(async certificate => {
       if (certificate && !ids.length) getRows(await sb.from("transcript_documents").select("cert_no").limit(0));
-      return loadPrintDocuments(grade, ids, certificate);
+      return loadPrintDocuments(grade, ids, certificate, form);
     }, includeCertificate)
   ]);
   if (!school.value) throw Object.assign(new Error("ไม่พบแถวข้อมูลโรงเรียน"), { code:"PGRST205" });
@@ -65,7 +65,7 @@ export async function loadPrintData(grade, year, cohort) {
       .eq("year", year).in("student_id", chunk), ids),
     loadTraitItems(year), loadLiteracyCurriculumIds()
   ]);
-  const usesLiteracy = gradeUsesLiteracy(cohort.subjectsByScope.get(scopeKey(grade, year)) ?? [], grade, literacyIds);
+  const usesLiteracy = gradeUsesLiteracy((cohort.generalSubjectsByScope ?? cohort.subjectsByScope).get(scopeKey(grade, year)) ?? [], grade, literacyIds);
   return {
     school:school.value, signers, documents:docs.value, certificateInstalled:school.installed && docs.installed,
     profiles:new Map(getRows(profiles).map(row => [row.student_id, row])),
@@ -78,10 +78,10 @@ export async function loadPrintData(grade, year, cohort) {
 
 export const printKey = (studentId, row) => JSON.stringify([studentId, row.set_no, row.doc_no]);
 
-export async function loadPrintHistory(id, grade) {
+export async function loadPrintHistory(id, grade, form = GENERAL_TRANSCRIPT) {
   const entries = getRows(await fetchAllRows(() => sb.from("transcript_prints")
     .select("id,printed_at,printed_by,mode,set_no,doc_no")
-    .eq("form", FORM_2551).eq("exit_grade", grade).eq("student_id", id)));
+    .eq("form", form.code).eq("exit_grade", grade).eq("student_id", id)));
   const authors = byId(getRows(await fetchAllRowsByIds(chunk => sb.from("profiles").select("id,name")
     .in("id", chunk), entries.map(row => row.printed_by))));
   return entries.sort((a, b) => b.printed_at.localeCompare(a.printed_at) || b.id.localeCompare(a.id))
@@ -95,18 +95,18 @@ export async function savePrintSchool(row, certificate = false) {
   return data;
 }
 
-async function writePrintRpc(name, grade, args, expected) {
-  const { data, error } = await sb.rpc(name, { p_form:FORM_2551, p_exit_grade:grade, ...args });
+async function writePrintRpc(name, grade, args, expected, form) {
+  const { data, error } = await sb.rpc(name, { p_form:form.code, p_exit_grade:grade, ...args });
   if (error) throw error;
   if (data !== expected) throw new Error("ระบบยืนยันจำนวนรายการไม่ตรง กรุณาตรวจข้อมูลแล้วลองอีกครั้ง");
 }
 
-export const savePrintDocuments = (grade, rows) =>
-  writePrintRpc("transcript_documents_save", grade, { p_rows:rows }, rows.length);
+export const savePrintDocuments = (grade, rows, form = GENERAL_TRANSCRIPT) =>
+  writePrintRpc("transcript_documents_save", grade, { p_rows:rows }, rows.length, form);
 
-export async function logTranscriptPrint(grade, mode, ids) {
+export async function logTranscriptPrint(grade, mode, ids, form = GENERAL_TRANSCRIPT) {
   try {
-    await writePrintRpc("transcript_print_log", grade, { p_mode:mode, p_student_ids:ids }, ids.length);
+    await writePrintRpc("transcript_print_log", grade, { p_mode:mode, p_student_ids:ids }, ids.length, form);
   } catch (error) {
     const oldModeConstraint = error.code === "23514" &&
       [error.constraint, error.message].some(value => value?.includes("transcript_prints_mode_ok"));
