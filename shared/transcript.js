@@ -8,6 +8,10 @@ export const TRANSCRIPT_FORMS = Object.freeze([
 ].map(Object.freeze));
 export const FORM_2551 = TRANSCRIPT_FORMS[0].code;
 export const FIVE_TERM_MODE = "5 ภาคเรียน";
+export const FIVE_YEAR_MODE = "5 ปี";
+const interimModesByGrade = new Map([["ป.6", FIVE_YEAR_MODE], ["ม.3", FIVE_TERM_MODE]]);
+export const interimPrintMode = grade => interimModesByGrade.get(grade);
+export const isInterimPrintMode = mode => mode === FIVE_TERM_MODE || mode === FIVE_YEAR_MODE;
 export const formLabel = form => form.label + (form.ready ? "" : " (ยังไม่มีแบบฟอร์ม)");
 
 export function enabledTranscriptForms(curricula) {
@@ -168,6 +172,12 @@ export function fiveTermPeriods(years, coursesByYear) {
     const courses = (coursesByYear.get(period.year) ?? []).filter(course => terms.includes(course.term));
     return { ...period, terms, courses };
   });
+}
+
+export function fiveYearPeriods(years, coursesByYear) {
+  return years.slice(0, -1).map(period => ({
+    ...period, terms:[null], courses:(coursesByYear.get(period.year) ?? []).filter(course => course.term === null)
+  }));
 }
 
 export function fiveTermResults(periods, getCell) {

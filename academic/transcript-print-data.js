@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261227-7";
-import { FORM_2551, FIVE_TERM_MODE, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-3";
-import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-3";
+import { FORM_2551, isInterimPrintMode, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-4";
+import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-4";
 import { loadTraitItems, loadLiteracyCurriculumIds, gradeUsesLiteracy, LITERACY_TITLE } from "./trait-items.js?v=2";
 
 const fields = list => list.map(([key]) => key).join(",");
@@ -110,8 +110,8 @@ export async function logTranscriptPrint(grade, mode, ids) {
   } catch (error) {
     const oldModeConstraint = error.code === "23514" &&
       [error.constraint, error.message].some(value => value?.includes("transcript_prints_mode_ok"));
-    if (mode === FIVE_TERM_MODE && (oldModeConstraint || /ยังไม่มีชุดที่\s*เลขที่/u.test(error.message))) {
-      throw new Error("ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ 5 ภาคเรียน กรุณาแจ้งผู้ดูแลระบบ");
+    if (isInterimPrintMode(mode) && (oldModeConstraint || /ยังไม่มีชุดที่\s*เลขที่/u.test(error.message))) {
+      throw new Error(`ยังไม่ได้ติดตั้งข้อมูลสำหรับพิมพ์ ${mode} กรุณาแจ้งผู้ดูแลระบบ`);
     }
     throw error;
   }

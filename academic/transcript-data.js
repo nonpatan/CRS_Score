@@ -5,7 +5,7 @@ import {
 import {
   TRANSCRIPT_FORMS, FORM_2551, enabledTranscriptForms, EXIT_LEVELS, cohortGrades, courseYears,
   cellKey, resultsBySubject, linkedResult, suggestedActivityGrade, resolveGrade
-} from "../shared/transcript.js?v=20261229-3";
+} from "../shared/transcript.js?v=20261229-4";
 
 export const scopeKey = (grade, year) => grade + "|" + year;
 

@@ -1,10 +1,10 @@
-// พิกัดหน่วย pt ตามตัวอย่าง ปพ.1 ของโรงเรียน ทั้งสองระดับใช้กรอบ Letter เดียวกัน
-import { FIVE_TERM_MODE, LEARNING_AREAS, assessmentLabel, displayGrade, schoolNameOnForm,
-  transcriptDate, transcriptDateParts, transcriptCitizenId } from "../shared/transcript.js?v=20261229-3";
+// พิกัดหน่วย pt ตามแบบ ปพ.1 เดิม ทั้งสองระดับแปลงเป็น A4 ที่ CSS
+import { FIVE_TERM_MODE, FIVE_YEAR_MODE, isInterimPrintMode, LEARNING_AREAS, assessmentLabel, displayGrade, schoolNameOnForm,
+  transcriptDate, transcriptDateParts, transcriptCitizenId } from "../shared/transcript.js?v=20261229-4";
 
 export const FORM_FONT = "CRS Transcript Sarabun";
 export const GARUDA_URL = new URL("./print-assets/garuda.png", import.meta.url).href;
-export const SHEET_WIDTH_PT = 612;
+export const SHEET_WIDTH_PT = 595.276;
 const X = [74, 191.6, 215, 238.7, 356, 379.6, 403.3, 520.7, 544.3, 568];
 const MIN_SIZE = 7.5;
 const MIN_ROW = 9;
@@ -70,7 +70,7 @@ function worksheetColumns(periods, primary, activities) {
   return [scopes.slice(0, 2), scopes.slice(2, 4), scopes.slice(4, 6)];
 }
 
-function worksheet(periods, primary, activities, fit, issues, layoutOnly = false, fiveTerms = false) {
+function worksheet(periods, primary, activities, fit, issues, layoutOnly = false, interim = false) {
   const columns = worksheetColumns(periods, primary, activities);
   const [top, head, bottom, start, normal] = activities ? [90.8, 118.6, 267.2, 118.8, 12.35]
     : [238.8, 266.6, 755, 265.9, 11.04];
@@ -81,9 +81,9 @@ function worksheet(periods, primary, activities, fit, issues, layoutOnly = false
     return count ? Math.min(normal, room / count) : normal;
   };
   const limits = columns.map(limit);
-  // คงระยะแถวของแบบเต็มที่มีจำนวนแถวต่อภาคเท่ากัน โดยไม่ใช้ข้อมูลภาคที่ 6
-  const [lastTerm] = columns[2];
-  if (fiveTerms && lastTerm) limits.push(Math.max(MIN_ROW, limit([lastTerm, lastTerm], 2)));
+  // คงระยะแถวของแบบเต็มที่มีจำนวนแถวต่อช่วงเท่ากัน โดยใช้ช่วงสุดท้ายที่พิมพ์เป็นตัวเทียบ
+  const [lastPeriod] = columns[2];
+  if (interim && lastPeriod) limits.push(Math.max(MIN_ROW, limit([lastPeriod, lastPeriod], 2)));
   const rowHeight = Math.floor(Math.min(...limits) * 100) / 100;
   for (const [index, sections] of columns.entries()) {
     if (limit(sections, index) >= MIN_ROW) continue;
@@ -117,7 +117,7 @@ function worksheet(periods, primary, activities, fit, issues, layoutOnly = false
           const size = !activities && row.learning_area === LEARNING_AREAS[3] ? 9.7
             : !primary && !activities && row.name.length > 30 ? 9.2 : 10.1;
           const name = fit(left + 1.4, amount - 1.2, y, height, Math.max(MIN_SIZE, Math.min(size, height)), value, {
-            title:`ชื่อ${activities ? "กิจกรรม" : "วิชา"} ${row.name} (ปี ${section.year}${fiveTerms ? " ภาค " + section.term : ""}) ยาวเกินช่อง`
+            title:`ชื่อ${activities ? "กิจกรรม" : "วิชา"} ${row.name} (ปี ${section.year}${interim && section.term ? " ภาค " + section.term : ""}) ยาวเกินช่อง`
           });
           if (!layoutOnly && rowHeight >= MIN_ROW) {
             html += name +
@@ -137,7 +137,7 @@ function worksheet(periods, primary, activities, fit, issues, layoutOnly = false
 export function transcriptLayoutIssues(periods, primary, measure, mode) {
   const issues = new Set();
   const fit = makeFitter(measure, issues);
-  for (const activities of [false, true]) worksheet(periods, primary, activities, fit, issues, true, mode === FIVE_TERM_MODE);
+  for (const activities of [false, true]) worksheet(periods, primary, activities, fit, issues, true, isInterimPrintMode(mode));
   return [...issues];
 }
 
@@ -153,7 +153,7 @@ function header(data, primary, second, fit) {
   }
   return html + bold(122.9, y, 16.2, 14.7, primary ? "ปพ.1:ป" : "ปพ.1:บ") +
     bold(206.2, y - .5, 16.2, 14.7, "ชุดที่") + bold(322.8, y, 16.2, 14.7, "เลขที่") +
-    (data.mode === FIVE_TERM_MODE ? "" :
+    (isInterimPrintMode(data.mode) ? "" :
       fit(227, 321, y - 4, 22.3, 20.2, show(data.document.set_no), { strong:true, aligned:true, title:"ชุดที่ยาวเกินช่อง" }) +
       fit(345, 462, y - 4, 22.3, 20.2, show(data.document.doc_no), { strong:true, aligned:true, title:"เลขที่ยาวเกินช่อง" })) +
     under(227, 321, y + 20) + under(345, 462, y + 20);
@@ -216,7 +216,7 @@ function registrarOnFront(signers, fit) {
 }
 
 function evaluation(data, primary, fit) {
-  const fiveTerms = data.mode === FIVE_TERM_MODE;
+  const interim = isInterimPrintMode(data.mode);
   const bottom = primary ? 383 : 386.6;
   let html = center(74, 332.7, primary ? 273 : 272.7, 14.2, 12.9, "สรุปผลการประเมิน", true) +
     center(332.7, 403.3, primary ? 273 : 272.7, 14.2, 12.9, "ผลการตัดสิน", true) +
@@ -230,8 +230,8 @@ function evaluation(data, primary, fit) {
     ];
     for (const [index, [title, value, result]] of rows.entries()) {
       const y = 306.2 + 15.1 * index;
-      html += bold(75.7, y, 14.2, 12.9, (index + 1) + ".  " + title) + text(275.5, y, 14.2, 12.9, value) +
-        center(332.7, 403.3, y, 14.2, 12.9, result ? "ผ่าน" : result === 0 ? "ไม่ผ่าน" : "-") +
+      html += bold(75.7, y, 14.2, 12.9, (index + 1) + ".  " + title) + text(275.5, y, 14.2, 12.9, interim ? "-" : value) +
+        center(332.7, 403.3, y, 14.2, 12.9, interim ? "-" : result ? "ผ่าน" : result === 0 ? "ไม่ผ่าน" : "-") +
         under(273, 332.7, y + 15.9) + under(332.7, 403, y + 15.9);
     }
   } else {
@@ -244,8 +244,8 @@ function evaluation(data, primary, fit) {
     ];
     for (const [y, x, title, full, got, result] of rows) {
       html += bold(x, y, 14.2, 12.9, title) + bold(281.8, y, 14.2, 12.9, "ได้") +
-        center(298, 332.7, y - .3, 14.2, 12.9, fiveTerms && !full ? "-" : got) +
-        center(332.7, 403.3, y - .3, 14.2, 12.9, fiveTerms ? "-" : result ? "ผ่าน" : result === 0 ? "ไม่ผ่าน" : "-") +
+        center(298, 332.7, y - .3, 14.2, 12.9, interim && !full ? "-" : got) +
+        center(332.7, 403.3, y - .3, 14.2, 12.9, interim ? "-" : result ? "ผ่าน" : result === 0 ? "ไม่ผ่าน" : "-") +
         under(298, 332.7, y + 16) + under(332.7, 403, y + 16);
       if (full) html += center(239, 274, y - .3, 14.2, 12.9, full) + under(239, 274, y + 16);
     }
@@ -256,20 +256,22 @@ function evaluation(data, primary, fit) {
   ]) {
     html += bold(75.6, y, 13.2, 12, title) + under(x, 403, y + (primary ? 14.9 : 14.6));
     if (primary) {
-      html += text(169.6, y, 13.2, 12, transcriptDate(value));
+      html += text(169.6, y, 13.2, 12, interim ? "-" : transcriptDate(value));
     } else {
-      const [day, month, year] = fiveTerms ? [] : transcriptDateParts(value);
+      const [day, month, year] = interim ? [] : transcriptDateParts(value);
       html += text(175.6, y, 13.2, 12, show(day)) + text(209.4, y, 13.2, 12, month) + text(251.9, y, 13.2, 12, year);
     }
   }
   const leftY = primary ? 429 : 432.5;
   return html + bold(75.6, leftY, 13.2, 12, "สาเหตุที่ออกจากโรงเรียน") +
-    fit(169.6, 403, leftY, 13.2, 12, fiveTerms ? "-" : show(data.document.left_reason), { title:"สาเหตุที่ออกยาวเกินช่อง" }) +
+    fit(169.6, 403, leftY, 13.2, 12, interim ? "-" : show(data.document.left_reason), { title:"สาเหตุที่ออกยาวเกินช่อง" }) +
     under(168, 403, leftY + (primary ? 14.9 : 14.6));
 }
 
 function averageSection(data, primary, fit) {
   const { areas, total } = data.averages;
+  const fiveYears = data.mode === FIVE_YEAR_MODE;
+  const primaryRange = fiveYears ? "(ป.4-5)" : "(ป.4-6)";
   const start = primary ? 322.4 : 326;
   const bottom = primary ? 472 : 476.6;
   const y = primary ? 297 : 298.8;
@@ -277,9 +279,9 @@ function averageSection(data, primary, fit) {
     center(403.3, 520.7, primary ? 297.2 : 299, 14.2, 12.9, "การศึกษาค้นคว้าด้วยตนเอง", true) +
     line(403.3, 568, start) + vertical(520.7, 271.7, bottom) + vertical(544.3, 271.7, bottom) +
     rotated(525.5, y, primary ? 10.1 : 12, primary ? "หน่วยน้ำหนัก" : "หน่วยกิต") +
-    rotated(primary ? 537.3 : 537.2, y, primary ? 10.1 : 12, primary ? "รวม (ป.4-6)" : "รวม") +
+    rotated(primary ? 537.3 : 537.2, y, primary ? 10.1 : 12, primary ? "รวม " + primaryRange : "รวม") +
     rotated(549, y, primary ? 10.1 : 12, "ผลการเรียน") +
-    rotated(primary ? 560.8 : 560.7, y, primary ? 10.1 : 12, primary ? "เฉลี่ย (ป.4-6)" : "เฉลี่ย");
+    rotated(primary ? 560.8 : 560.7, y, primary ? 10.1 : 12, primary ? "เฉลี่ย " + primaryRange : "เฉลี่ย");
   for (const [index, area] of [...LEARNING_AREAS, "การศึกษาค้นคว้าด้วยตนเอง (IS)"].entries()) {
     const y = start + index * (primary ? 15.1 : 15.13);
     const result = areas.get(area);
@@ -291,14 +293,14 @@ function averageSection(data, primary, fit) {
   }
   return html + line(74, 568, primary ? 457.3 : 462) + line(403.3, 568, bottom) +
     bold(primary ? 408.2 : 415.1, primary ? 458.4 : 462.6, 13.2, 11,
-      primary ? "ผลการเรียนเฉลี่ยตลอด 3 ปี (ป.4-6)"
+      primary ? (fiveYears ? "ผลการเรียนเฉลี่ย 2 ปี (ป.4-5)" : "ผลการเรียนเฉลี่ยตลอด 3 ปี (ป.4-6)")
         : data.mode === FIVE_TERM_MODE ? "ผลการเรียนเฉลี่ย 5 ภาคเรียน" : "ผลการเรียนเฉลี่ยตลอดหลักสูตร") +
     fit(520.7, 544.3, primary ? 458.2 : 462.4, 13.2, 12, credits(total.credits), { aligned:true }) +
     center(544.3, 568, primary ? 458.2 : 462.4, 13.2, 12, total.gpa);
 }
 
 function nationalSection(data, primary, fit) {
-  const fiveTerms = data.mode === FIVE_TERM_MODE;
+  const interim = isInterimPrintMode(data.mode);
   let html = center(74, 403.3, primary ? 457.8 : 461.8, 14.2, 12.9, "ผลการทดสอบระดับชาติ", true) +
     text(75.5, primary ? 471.5 : 476.3, 13.2, 12, "O-NET ระดับชั้น" + labelForGrade(data.grade));
   const shift = primary ? 0 : 4.8;
@@ -307,13 +309,13 @@ function nationalSection(data, primary, fit) {
     [75.5, 500.9, "คณิตศาสตร์"], [240.1, 500.9, "ภาษาอังกฤษ"]
   ];
   // ช่องว่างใต้คะแนนสี่วิชาใช้เฉพาะกรณีที่มีคะแนนสังคมศึกษาจริง
-  if (!fiveTerms && data.onet.get("สังคมศึกษา") != null) scores.push([75.5, 515.5, "สังคมศึกษา"]);
+  if (!interim && data.onet.get("สังคมศึกษา") != null) scores.push([75.5, 515.5, "สังคมศึกษา"]);
   for (const [x, top, subject] of scores) {
     const y = top + shift;
     const q = x === 75.5 ? 0 : 176.4;
     html += text(x, y, 12.1, 11, subject) + text(122.5 + q, y, 12.1, 11, "คะแนนเต็ม") +
-      text(174.2 + q, y, 12.1, 11, fiveTerms ? "-" : "100") + text(193.1 + q, y, 12.1, 11, "ได้") +
-      fit(203.6 + q, 227 + q, y, 12.1, 11, fiveTerms ? "-" : show(data.onet.get(subject)), { aligned:true }) +
+      text(174.2 + q, y, 12.1, 11, interim ? "-" : "100") + text(193.1 + q, y, 12.1, 11, "ได้") +
+      fit(203.6 + q, 227 + q, y, 12.1, 11, interim ? "-" : show(data.onet.get(subject)), { aligned:true }) +
       under(203.6 + q, 227 + q, y + 14.7);
   }
   html += line(74, 403.3, primary ? 547.3 : 552) +
@@ -325,9 +327,9 @@ function nationalSection(data, primary, fit) {
     [primary ? 574.5 : 578.2, "2. ร้อยละ", a.onetPercent, "ของผลการทดสอบทางการศึกษาระดับชาติขั้นพื้นฐาน", a.onetGpa],
     [primary ? 588.3 : 591.3, "3. ผลการเรียนเฉลี่ยรวม", "", "", a.combined]
   ]) {
-    html += bold(75.5, y, 12.1, 11, label) + center(108, 134, y, 12.1, 11, fiveTerms && percent !== "" ? "-" : percent) +
+    html += bold(75.5, y, 12.1, 11, label) + center(108, 134, y, 12.1, 11, interim && percent !== "" ? "-" : percent) +
       bold(134.2, y, 12.1, 11, explanation) + text(325, y, 12.1, 11, "=") +
-      center(333, 380, y, 12.1, 11, fiveTerms ? "-" : value) + under(333, 380, y + (primary ? 14 : 13.4));
+      center(333, 380, y, 12.1, 11, interim ? "-" : value) + under(333, 380, y + (primary ? 14 : 13.4));
   }
   return html;
 }
@@ -360,16 +362,16 @@ function criteriaSection(data, primary, fit, issues) {
 function signatures(data, primary, fit) {
   const s = data.signers;
   let notes = "";
-  if (data.mode === FIVE_TERM_MODE) {
+  if (isInterimPrintMode(data.mode)) {
     const first = data.periods[0].grade;
     const last = data.periods.at(-1).grade;
     const noteLines = [
-      "ผลการเรียน 5 ภาคเรียน",
-      `(${first} ภาคเรียนที่ 1 – ${last} ภาคเรียนที่ 1)`,
+      "ผลการเรียน " + data.mode,
+      data.mode === FIVE_YEAR_MODE ? `(${first} – ${last})` : `(${first} ภาคเรียนที่ 1 – ${last} ภาคเรียนที่ 1)`,
       "ยังไม่จบการศึกษา"
     ];
     notes = noteLines.map((value, index) => fit(404.8, 564, 662 + 13 * index, 12.1, 11, value,
-      { strong:true, title:"หมายเหตุผลการเรียน 5 ภาคเรียนยาวเกินช่อง" })).join("");
+      { strong:true, title:"หมายเหตุผลการเรียน " + data.mode + "ยาวเกินช่อง" })).join("");
   } else if (data.mode === "ให้นักเรียน") {
     notes = bold(404.8, primary ? 706.3 : 711, 12.1, 11, "เอกสารฉบับนี้เป็นเอกสารคู่ฉบับของเอกสารต้นฉบับ") +
       fit(404.8, 568, primary ? 718.7 : 723.4, 12.1, 11,
@@ -394,14 +396,14 @@ export function renderTranscriptForm(data, measure) {
   const primary = data.grade === "ป.6";
   const issues = new Set();
   const fit = makeFitter(measure, issues);
-  const fiveTerms = data.mode === FIVE_TERM_MODE;
+  const interim = isInterimPrintMode(data.mode);
   const front = header(data, primary, false, fit) + identity(data, fit) +
     center(74, 568, 221.6, 14.2, 12.9, "ผลการเรียนรายวิชา", true) +
-    worksheet(data.periods, primary, false, fit, issues, false, fiveTerms) + registrarOnFront(data.signers, fit);
+    worksheet(data.periods, primary, false, fit, issues, false, interim) + registrarOnFront(data.signers, fit);
   const bottom = primary ? 745 : 749.8;
   const back = header(data, primary, true, fit) +
     center(74, 568, 73.5, 14.2, 12.9, "ผลการประเมินกิจกรรมพัฒนาผู้เรียน", true) +
-    worksheet(data.periods, primary, true, fit, issues, false, fiveTerms) + line(74, 568, 271.7) + vertical(74, 271.7, bottom) +
+    worksheet(data.periods, primary, true, fit, issues, false, interim) + line(74, 568, 271.7) + vertical(74, 271.7, bottom) +
     vertical(568, 271.7, bottom) + line(74, 568, bottom) + vertical(403.3, 271.7, bottom) +
     evaluation(data, primary, fit) + averageSection(data, primary, fit) + nationalSection(data, primary, fit) +
     criteriaSection(data, primary, fit, issues) + signatures(data, primary, fit);

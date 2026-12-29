@@ -1,8 +1,10 @@
+import { FIVE_TERM_MODE, interimPrintMode } from "../shared/transcript.js?v=20261229-4";
+
 export const TRANSCRIPT_TITLE = "พิมพ์ ปพ.";
 export const transcriptSections = {
   courses:{ label:"รายการวิชาและเกรด", page:"transcript-courses.html" },
   pp1:{ label:"ปพ.1 ระเบียนแสดงผลการเรียน", page:"transcript-print.html", doc:"pp1", grades:["ป.6", "ม.3"] },
-  pp1t5:{ label:"ปพ.1 5 ภาคเรียน", page:"transcript-print.html", doc:"pp1t5", grades:["ม.3"] },
+  pp1t5:{ label:"ปพ.1 " + FIVE_TERM_MODE, page:"transcript-print.html", doc:"pp1t5", grades:["ป.6", "ม.3"] },
   pp2:{ label:"ปพ.2 ประกาศนียบัตร", page:"transcript-print.html", doc:"pp2", grades:["ม.3"] }
 };
 
@@ -24,6 +26,10 @@ export function updateTranscriptNav(nav, active, scope) {
   for (const link of nav.children) {
     const id = link.dataset.transcriptSection;
     const { page, doc } = transcriptSections[id];
+    if (id === "pp1t5") {
+      const label = "ปพ.1 " + (interimPrintMode(scope.grade) ?? FIVE_TERM_MODE);
+      if (link.textContent !== label) link.textContent = label;
+    }
     const params = new URLSearchParams();
     for (const key of ["grade", "year"]) if (scope[key]) params.set(key, scope[key]);
     if (doc) params.set("doc", doc);
