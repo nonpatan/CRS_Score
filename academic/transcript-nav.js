@@ -1,4 +1,4 @@
-import { FIVE_TERM_MODE, GENERAL_TRANSCRIPT, ISLAMIC_TRANSCRIPT, interimPrintMode } from "../shared/transcript.js?v=20261229-5";
+import { FIVE_TERM_MODE, GENERAL_TRANSCRIPT, ISLAMIC_TRANSCRIPT, interimPrintMode } from "../shared/transcript.js?v=20261229-6";
 
 export const TRANSCRIPT_TITLE = "พิมพ์ ปพ.";
 export const transcriptSections = {

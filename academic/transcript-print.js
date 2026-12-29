@@ -4,15 +4,16 @@ import {
   checkCourseCriteria, readiness, fiveTermPeriods, fiveYearPeriods, fiveTermResults, documentDefaults, documentSaveRow, documentNumber, validDocumentNumber,
   documentIssues, sequenceDocumentNumbers, transcriptAssessments, transcriptAverages, printCriteria,
   schoolNameOnForm, transcriptGivenName, transcriptFullName
-} from "../shared/transcript.js?v=20261229-5";
-import { loadCatalog, loadCohort, getCohortCell } from "./transcript-data.js?v=20261229-5";
+} from "../shared/transcript.js?v=20261229-6";
+import { loadCatalog, loadCohort, getCohortCell } from "./transcript-data.js?v=20261229-6";
 import { escapeHtml as e, FORM_FONT, GARUDA_URL, SCHOOL_LOGO_URL, SHEET_WIDTH_PT, renderTranscriptForm,
-  transcriptLayoutIssues } from "./transcript-form-2551.js?v=20261229-5";
+  transcriptLayoutIssues } from "./transcript-form-2551.js?v=20261229-6";
 import { isPrintSetupMissing, loadPrintData, loadSigners, loadPrintHistory, loadPrintDocuments, loadOfficialPrintKeys, savePrintSchool, savePrintDocuments,
-  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261229-5";
+  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261229-6";
 import { CERTIFICATE_FONT, CERTIFICATE_SIDES, certificateAffiliation, certificateDigits, certificatePages,
-  certificateValues, renderCertificateForm } from "./certificate-form.js?v=20261229-5";
-import { TRANSCRIPT_TITLE, ordinaryNavClick, printSection, transcriptSections, updateTranscriptNav } from "./transcript-nav.js?v=20261229-5";
+  certificateValues, renderCertificateForm } from "./certificate-form.js?v=20261229-6";
+import { TRANSCRIPT_TITLE, ordinaryNavClick, printSection, transcriptSections, updateTranscriptNav } from "./transcript-nav.js?v=20261229-6";
+import { beginSectionLoading } from "../shared/section-loading.js?v=20261229-1";
 
 const $ = id => document.getElementById(id);
 const scopeUrl = new URL(location.href);
@@ -171,6 +172,7 @@ async function changeDocument(doc, pop) {
   activeDoc = doc;
   if (reload) {
     const next = pop?.scope ?? scope;
+    updateTranscriptNav($("transcript-nav"), activeDoc, next ?? Object.fromEntries(scopeUrl.searchParams));
     renderOffsets();
     status("");
     await load(next, method);
@@ -496,13 +498,14 @@ function clearWorkspace(resetTabs) {
 }
 
 async function load(next, method = "replace") {
-  const sameScope = next && scope?.grade === next.grade && scope?.year === next.year;
-  clearWorkspace(!sameScope);
-  $("retry").hidden = true;
-  $("printer").hidden = true;
-  loadMessage("กำลังโหลดรุ่น…");
-  setBusy(true);
+  const end = beginSectionLoading([$("load-message"), $("retry"), $("print-app")], { below:$("transcript-nav") });
   try {
+    const sameScope = next && scope?.grade === next.grade && scope?.year === next.year;
+    clearWorkspace(!sameScope);
+    $("retry").hidden = true;
+    $("printer").hidden = true;
+    loadMessage("กำลังโหลดรุ่น…");
+    setBusy(true);
     const form = currentForm();
     if (!catalog || catalogForm !== form) {
       catalog = await loadCatalog(form);
@@ -560,6 +563,7 @@ async function load(next, method = "replace") {
     $("load-message").focus();
   } finally {
     setBusy(false);
+    end();
     if (printData) updateDirty();
   }
 }

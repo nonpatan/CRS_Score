@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261227-7";
-import { GENERAL_TRANSCRIPT, isInterimPrintMode, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-5";
-import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-5";
+import { GENERAL_TRANSCRIPT, isInterimPrintMode, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-6";
+import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-6";
 import { loadTraitItems, loadLiteracyCurriculumIds, gradeUsesLiteracy, LITERACY_TITLE } from "./trait-items.js?v=2";
 
 const fields = list => list.map(([key]) => key).join(",");

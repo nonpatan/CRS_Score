@@ -1,6 +1,6 @@
 // พิกัดหน่วย pt ตามแบบ ปพ.1 เดิม ทั้งสองระดับแปลงเป็น A4 ที่ CSS
 import { FIVE_TERM_MODE, FIVE_YEAR_MODE, isInterimPrintMode, GENERAL_TRANSCRIPT, IS_AREA, ADDITIONAL_AREA, LEARNING_AREAS, assessmentLabel, displayGrade, schoolNameOnForm,
-  transcriptDate, transcriptDateParts, transcriptCitizenId } from "../shared/transcript.js?v=20261229-5";
+  transcriptDate, transcriptDateParts, transcriptCitizenId } from "../shared/transcript.js?v=20261229-6";
 
 export const FORM_FONT = "CRS Transcript Sarabun";
 export const GARUDA_URL = new URL("./print-assets/garuda.png", import.meta.url).href;

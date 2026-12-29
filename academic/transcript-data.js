@@ -5,7 +5,7 @@ import {
 import {
   TRANSCRIPT_FORMS, GENERAL_TRANSCRIPT, ISLAMIC_TRANSCRIPT, isIslamicColumnMissing, enabledTranscriptForms, EXIT_LEVELS, cohortGrades, courseYears,
   cellKey, resultsBySubject, linkedResult, suggestedActivityGrade, resolveGrade
-} from "../shared/transcript.js?v=20261229-5";
+} from "../shared/transcript.js?v=20261229-6";
 
 export const scopeKey = (grade, year) => grade + "|" + year;
 

@@ -3,9 +3,10 @@ import {
   TRANSCRIPT_FORMS, transcriptFormFromUrl, transcriptSetupMessage, islamicTraitSummary, assessmentLabel, formLabel, EXIT_LEVELS, SCHOOL_GRADES, normalizeGrade, displayGrade, validGrade,
   cellKey, gradeSaveRows, readiness, classifySubject, replaceCourseGrade, courseIdentity,
   COURSE_TYPES, CRITERIA_FIELDS, checkCourseCriteria, courseTotals, parseOnetScore, previewExcel
-} from "../shared/transcript.js?v=20261229-5";
-import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey, writeIslamicTraits } from "./transcript-data.js?v=20261229-5";
-import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261229-5";
+} from "../shared/transcript.js?v=20261229-6";
+import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey, writeIslamicTraits } from "./transcript-data.js?v=20261229-6";
+import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261229-6";
+import { beginSectionLoading } from "../shared/section-loading.js?v=20261229-1";
 
 const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>
@@ -648,14 +649,17 @@ async function discardDrafts() {
   });
 }
 
-async function load(next = filters, focus = false) {
-  busy = true;
-  $("load-state").hidden = false;
-  $("load-state").setAttribute("aria-busy", "true");
-  $("load-message").textContent = "กำลังโหลดข้อมูลรุ่นที่จะจบ…";
-  $("retry").hidden = true;
-  $("transcript-app").inert = true;
+async function load(next = filters, focus = false, { showSectionLoading = true } = {}) {
+  const end = showSectionLoading
+    ? beginSectionLoading([$("load-state"), $("transcript-app")], { below:$("transcript-nav") })
+    : undefined;
   try {
+    busy = true;
+    $("load-state").hidden = false;
+    $("load-state").setAttribute("aria-busy", "true");
+    $("load-message").textContent = "กำลังโหลดข้อมูลรุ่นที่จะจบ…";
+    $("retry").hidden = true;
+    $("transcript-app").inert = true;
     const form = currentForm();
     if (!catalog || catalogForm !== form) {
       catalog = await loadCatalog(form);
@@ -683,6 +687,7 @@ async function load(next = filters, focus = false) {
   } finally {
     $("load-state").removeAttribute("aria-busy");
     busy = false;
+    end?.();
   }
 }
 
@@ -864,7 +869,7 @@ async function saveGrades(submitter) {
     if (result.data !== rows.length) throw new Error("จำนวนช่องที่บันทึกไม่ตรง กรุณาตรวจรายการก่อนลองใหม่");
     clearDrafts();
     status("บันทึกเกรดแล้ว " + rows.length + " ช่อง");
-    await load(filters, true);
+    await load(filters, true, { showSectionLoading:false });
   }, submitter);
 }
 
@@ -1057,7 +1062,7 @@ async function saveCourses(form, submitter, batch = false) {
     formDirty = false;
     management = null;
     status("บันทึกรายการวิชาแล้ว " + saved.length + " รายการ");
-    await load(filters, true);
+    await load(filters, true, { showSectionLoading:false });
   }, submitter);
 }
 
@@ -1085,7 +1090,7 @@ async function deleteCourse(id, submitter) {
     if (rows.length !== 1) throw new Error("รายการเปลี่ยนไปหรือไม่มีสิทธิ์ลบ กรุณาโหลดใหม่");
     management = null;
     status("ลบรายการวิชาแล้ว");
-    await load(filters, true);
+    await load(filters, true, { showSectionLoading:false });
   }, submitter);
 }
 
@@ -1105,7 +1110,7 @@ async function saveLink(form, submitter, editing) {
     if (getRows(await query.select("course_id")).length !== 1) throw new Error("บันทึกการผูกวิชาไม่ได้ กรุณาโหลดใหม่");
     formDirty = false;
     status("บันทึกการผูกวิชาแล้ว");
-    await load(filters);
+    await load(filters, false, { showSectionLoading:false });
     $("management-heading")?.focus();
   }, submitter);
 }
@@ -1124,7 +1129,7 @@ async function removeLink(subject, submitter) {
       .eq("course_id", course.id).eq("subject_id", subject).select("subject_id");
     if (getRows(await query).length !== 1) throw new Error("เลิกผูกวิชาไม่ได้ กรุณาโหลดใหม่");
     status("เลิกผูกวิชาแล้ว");
-    await load(filters);
+    await load(filters, false, { showSectionLoading:false });
     $("management-heading")?.focus();
   }, submitter);
 }
