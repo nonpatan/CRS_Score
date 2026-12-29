@@ -1,5 +1,5 @@
-import { schoolNameOnForm, transcriptDateParts, transcriptFullName } from "../shared/transcript.js?v=20261229-2";
-import { escapeHtml as e } from "./transcript-form-2551.js?v=20261229-2";
+import { schoolNameOnForm, transcriptDateParts, transcriptFullName } from "../shared/transcript.js?v=20261229-3";
+import { escapeHtml as e } from "./transcript-form-2551.js?v=20261229-3";
 
 export const CERTIFICATE_FONT = "Charm";
 export const CERTIFICATE_WIDTH_MM = 210;

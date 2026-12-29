@@ -88,6 +88,13 @@ async function visitReleaseRooms({ rooms, cancelled, progress, compute, onRows }
   }
 }
 
+export function gradeReleaseDoneMessage({ isRefresh = false, published = 0, repairs = 0, usesCompetency = true } = {}) {
+  if (isRefresh) return `บันทึกสมรรถนะใหม่ ${published} ห้อง`;
+  return usesCompetency
+    ? `อนุมัติแล้ว · บันทึกสมรรถนะ ${published} ห้อง · รายชื่อซ่อม ${repairs} รายการ`
+    : `อนุมัติแล้ว · รายชื่อซ่อม ${repairs} รายการ`;
+}
+
 export async function runGradeRelease({ rooms, cancelled, progress, compute, publish, repairs, approve }) {
   let published = 0;
   await visitReleaseRooms({ rooms, cancelled, progress, compute,
@@ -418,7 +425,7 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
   function render() {
     const { release, scopedSubjects, locked, otherLock } = scope;
     const releaseDate = release?.calendar?.start_date;
-    const exams = scopedSubjects.filter(row => row.term === scope.term);
+    const exams = scopedSubjects.filter(row => row.term === scope.term || (!row.term && row.level === "ประถม"));
     const lead = release
       ? locked ? `อนุมัติแล้ว ${gradeDate(release.locked_at, true)} · ผู้ปกครองเห็น ${gradeDate(releaseDate)}`
         : `${releaseDate > today() ? "กำหนดประกาศ" : "ประกาศแล้ว"} ${gradeDate(releaseDate)} · ${otherLock ? "ล็อกจากการอนุมัติภาค 2" : "ยังไม่ล็อก"}`
@@ -426,7 +433,7 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
     let html = `<p><strong>${gradeEscape(lead)}</strong></p>`;
     if (!locked) {
       html += `<p class="hint" id="release-exams" role="status">${examStatus(scope.pendingExams)}</p>`;
-      if (!release && !exams.length) html += '<p class="empty">ยังไม่มีรายวิชาที่ระบุภาคเรียนนี้ กรุณาตรวจสอบการตั้งค่ารายวิชา</p>';
+      if (!release && !exams.length) html += '<p class="empty">ยังไม่มีรายวิชาของปีและภาคเรียนนี้</p>';
       else {
         if (!release) html += `<div class="field"><label for="release-date">วันที่ผู้ปกครองเห็นผล</label>
           <input id="release-date" type="date" min="${today()}" required></div>`;
@@ -522,7 +529,7 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
     }
   }
 
-  async function execute(operation, date, publishRooms = true) {
+  async function execute(operation, date, publishRooms = true, showCompetency = true) {
     const current = scope;
     const isRefresh = operation === "refresh";
     let after = "";
@@ -548,8 +555,7 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
         showError(null, isRefresh ? refresh : approve);
         return;
       }
-      after = isRefresh ? `บันทึกสมรรถนะใหม่ ${result.published} ห้อง`
-        : `อนุมัติแล้ว · บันทึกสมรรถนะ ${result.published} ห้อง · รายชื่อซ่อม ${result.repairs} รายการ`;
+      after = gradeReleaseDoneMessage({ isRefresh, published:result.published, repairs:result.repairs, usesCompetency:showCompetency });
     } catch (error) {
       updateProgress("");
       showError(new Error((isRefresh ? "บันทึกสมรรถนะใหม่ไม่สำเร็จ · " : "อนุมัติไม่สำเร็จ · ") + error.message),
@@ -580,7 +586,9 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
     let accepted;
     let schoolUsesCompetency = true;
     try {
-      if (release) schoolUsesCompetency = await hasActiveCompetencyCurriculum();
+      schoolUsesCompetency = (release
+        ? await hasActiveCompetencyCurriculum()
+        : await hasActiveCompetencyCurriculum().catch(() => true)) !== false;
       accepted = await window.crsAskConfirm({
         title:release ? "อนุมัติย้อนหลัง (ล็อกคะแนน)" : "อนุมัติผลและประกาศ",
         message:`ภาคเรียน ${term}/${year} · ผู้ปกครองเห็น ${gradeDate(date || release?.calendar?.start_date)}\n` +
@@ -595,7 +603,7 @@ export async function initGradeReleaseTab(host, { admin, prepareRun }) {
       return;
     } finally { toggleBusy(false); }
     find("approve")?.focus();
-    if (accepted) await execute("approve", date, !release || (schoolUsesCompetency && accepted.checked));
+    if (accepted) await execute("approve", date, !release || (schoolUsesCompetency && accepted.checked), schoolUsesCompetency);
   }
 
   async function refresh() {

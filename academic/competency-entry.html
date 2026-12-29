@@ -167,7 +167,7 @@
   </div>
   <div class="card" id="activity-pass-card" style="display:none">
     <div class="score-heading">ผลกิจกรรมพัฒนาผู้เรียน (ผ่าน/ไม่ผ่าน)</div>
-    <div class="meta" style="margin-bottom:10px">ผลนี้มีหนึ่งค่าต่อกิจกรรมต่อนักเรียน ไม่ผูกกับครั้งประเมิน</div>
+    <div class="meta" id="pass-result-note" style="margin-bottom:10px">ผลนี้มีหนึ่งค่าต่อกิจกรรมต่อนักเรียน ไม่ผูกกับครั้งประเมิน</div>
     <div id="activity-pass-readonly" class="readonly" style="display:none">คุณมีสิทธิ์ดูอย่างเดียว</div>
     <div id="activity-pass-summary" class="activity-summary"></div>
     <button type="button" class="ghost" id="btn-activity-all-pass" style="width:100%;margin-bottom:4px">ติ๊กผ่านทั้งหมด</button>
@@ -189,21 +189,27 @@
   </main>
 </div>
 <script type="module">
-import { sb, requireAuth, signOut, getProfile, getActiveYear, setActiveYear, listSelectableYears, competencyStageForGrade, getStudentPlacements, getSetting, availableCompetencyStages, fetchAllRowsByIds, ID_CHUNK, KG_COMPETENCY_STAGE, KG_COMPETENCY_LEVELS, loadCompetencyRubrics, hasActiveCompetencyCurriculum } from "../supabase-client.js?v=20261227-7";
+import { sb, requireAuth, signOut, getProfile, getActiveYear, setActiveYear, listSelectableYears, competencyStageForGrade, getStudentPlacements, getSetting, availableCompetencyStages, fetchAllRows, fetchAllRowsByIds, ID_CHUNK, KG_COMPETENCY_STAGE, KG_COMPETENCY_LEVELS, loadCompetencyRubrics, hasActiveCompetencyCurriculum } from "../supabase-client.js?v=20261227-7";
 import { readGradeLock, gradeRowLocked, gradeLockError, renderGradeLockBanner, renderGradeLockRow } from "./grade-lock.js?v=9";
 const session=await requireAuth();
 if(!session){
   // requireAuth กำลังพาไปหน้า login — ไม่เริ่มโค้ดของหน้านี้และไม่โยน error ลง console
 }else{
 document.getElementById("btn-signout").addEventListener("click",e=>{e.preventDefault();signOut();});
-void hasActiveCompetencyCurriculum().then(usesComp => {
-  if (usesComp) return;
+function applyNoCompetencyLabels() {
   document.title = "กรอกผลกิจกรรม — CRS MIS";
-  const h1 = document.querySelector("header h1");
-  const desc = document.querySelector("header p");
-  if (h1) h1.textContent = "กรอกผลกิจกรรม";
-  if (desc) desc.textContent = "บันทึกผลผ่าน/ไม่ผ่านของกิจกรรมพัฒนาผู้เรียน";
-}).catch(() => { /* โหลดไม่ได้คงชื่อเดิมไว้ */ });
+  const setText = (selector, text) => { const el = document.querySelector(selector); if (el) el.textContent = text; };
+  setText("header h1", "กรอกผลกิจกรรม");
+  setText("header p", "บันทึกผลผ่าน/ไม่ผ่านของกิจกรรมพัฒนาผู้เรียน");
+  setText('header a[href="competency-entry.html"]', "กรอกผลกิจกรรม");
+  setText('header a[href="competency-manage.html"]', "กำหนดกิจกรรม");
+  const coreLink = document.querySelector('header a[href="competency-core.html"]');
+  if (coreLink) coreLink.hidden = true;
+  const passNote = document.getElementById("pass-result-note");
+  if (passNote) passNote.hidden = true;
+}
+const usesCompetency = await hasActiveCompetencyCurriculum().catch(() => true) !== false;
+if (!usesCompetency) applyNoCompetencyLabels();
 const profile = await getProfile(session.user.id);
 const isAdmin = profile && profile.role === "admin";
 let assessments = [];
@@ -281,9 +287,9 @@ function applyYearPlacements(students, placements) {
 
 // รายชื่อสมาชิกกิจกรรมต้องอ่านชั้น/ห้องตามปีของรายการ ไม่ใช่ students.grade_level ปัจจุบัน
 async function loadAssessmentMembersForYear(assessmentId, year) {
-  const { data, error } = await sb.from("competency_assessment_members")
+  const { data, error } = await fetchAllRows(() => sb.from("competency_assessment_members")
     .select("student_id, student:student_id(id,student_no,name,grade_level,classroom)")
-    .eq("assessment_id", assessmentId);
+    .eq("assessment_id", assessmentId));
   if (error) return { data: [], error };
 
   const studentIds = (data || []).map(member => member.student_id).filter(Boolean);
@@ -302,9 +308,9 @@ async function loadAssessmentMembersForYear(assessmentId, year) {
 }
 
 async function loadActivityPassResults(assessmentId) {
-  return sb.from("activity_pass_results")
+  return fetchAllRows(() => sb.from("activity_pass_results")
     .select("id,assessment_id,student_id,passed,note,updated_at")
-    .eq("assessment_id", assessmentId);
+    .eq("assessment_id", assessmentId));
 }
 
 function sortedAssessmentMembers() {
@@ -1218,7 +1224,10 @@ function syncStageChoices() {
 }
 function syncEntryTab() {
   const activity = current && current.source_type === "กิจกรรม";
-  $("entry-tabs").hidden = !activity; $("entry-selection").hidden = !current;
+  $("entry-tabs").hidden = !activity || !usesCompetency;
+  $("score-tab").hidden = !usesCompetency;
+  if (!usesCompetency && activity) entryTab = "pass";
+  $("entry-selection").hidden = !current;
   $("selected-name").textContent = current ? " · " + current.name : "";
   $("pass-tab").setAttribute("aria-selected", String(entryTab === "pass"));
   $("score-tab").setAttribute("aria-selected", String(entryTab === "score"));
@@ -1272,7 +1281,7 @@ $("sel-assessment").addEventListener("change", () => { entryTab="pass"; syncEntr
 $("f-stage").addEventListener("change", syncStageChoices);
 $("pass-tab").onclick = () => { entryTab="pass";syncEntryTab(); };
 $("score-tab").onclick = () => { entryTab="score";syncEntryTab(); };
-$("entry-tabs").addEventListener("keydown", event => { if (["ArrowLeft","ArrowRight"].includes(event.key)) { event.preventDefault(); entryTab=entryTab === "pass" ? "score" : "pass";syncEntryTab();$(entryTab === "pass" ? "pass-tab" : "score-tab").focus(); } });
+$("entry-tabs").addEventListener("keydown", event => { if (!$("entry-tabs").hidden && ["ArrowLeft","ArrowRight"].includes(event.key)) { event.preventDefault(); entryTab=entryTab === "pass" ? "score" : "pass";syncEntryTab();$(entryTab === "pass" ? "pass-tab" : "score-tab").focus(); } });
 $("change-assessment").onclick = () => $("entry-picker").scrollIntoView({ block:"start" });
 $("btn-activity-all-pass").addEventListener("click", syncPassButtons);
 syncEntryChoices();

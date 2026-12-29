@@ -411,7 +411,7 @@ import { isRegularStudent, isKindergartenSubject,
   getActiveYear, setActiveYear, distinctYears, listSelectableYears, saveAcademicYear,
   getSetting, setSetting, GRADE_ORDER, PRE_SCHOOL_GRADE, nextGrade, promoteClassroom,
   getStudentPlacements, fetchAllRows, fetchAllRowsByIds,
-  loadIslamicCurriculumIds, loadUntrackedCurriculumIds, gradeUsesCompetency
+  loadIslamicCurriculumIds, loadUntrackedCurriculumIds, gradeUsesCompetency, hasActiveCompetencyCurriculum
 } from "../supabase-client.js?v=20261227-7";
 
 // ต้องล็อกอินก่อนถึงจะใช้หน้านี้ได้ ไม่งั้นเด้งไปหน้า login.html ให้อัตโนมัติ
@@ -420,6 +420,8 @@ if (!session) {
   // requireAuth กำลังพาไปหน้า login — ไม่เริ่มโค้ดของหน้านี้และไม่โยน error ลง console
 } else {
 document.getElementById("btn-signout").addEventListener("click", (e) => { e.preventDefault(); signOut(); });
+
+const usesCompetency = await hasActiveCompetencyCurriculum().catch(() => true) !== false;
 
 const elToast = document.getElementById("toast");
 function showToast(msg, ok) {
@@ -438,7 +440,7 @@ const UNASSIGNED_KEY = "__unassigned__";
 const STEP_ORDER = ["init", "settings", "structure", "students", "enrollments", "activities", "done"];
 const STEP_LABELS = {
   init: "เตรียมข้อมูลก่อนเริ่ม (นักเรียนและวิชายังไม่ถูกแตะ)",
-  settings: "คัดลอกค่าตั้งเกรดและสมรรถนะแล้ว (ยังไม่เขียนวิชาและนักเรียน)",
+  settings: (usesCompetency ? "คัดลอกค่าตั้งเกรดและสมรรถนะแล้ว" : "คัดลอกค่าตั้งเกรดแล้ว") + " (ยังไม่เขียนวิชาและนักเรียน)",
   structure: "ยกวิชาและโครงสร้างครบแล้ว (นักเรียนยังไม่ถูกเลื่อนชั้น)",
   students: "เลื่อนชั้นนักเรียนและบันทึกประวัติชั้น/ห้องปีใหม่แล้ว (รอลงทะเบียนวิชาและกิจกรรม)",
   enrollments: "ลงทะเบียนวิชาเสร็จแล้ว (เหลือกิจกรรม)",
@@ -2184,7 +2186,7 @@ async function executeRollover({ resume = false } = {}) {
       (integConfirm.warnings.length ? "• หมายเหตุบูรณาการ: " + integConfirm.warnings.map(x => `${x.parent.name}/${x.member.name}`).join(", ") + " ต่างหลักสูตรอยู่ตั้งแต่ปีเดิม\n" : "") +
       (emptyRosterSubjects.length ? "• วิชาพื้นฐานที่ต้นทางไม่มีรายชื่อ (จะลงทะเบียนทั้งชั้น): " + emptyRosterSubjects.map(s => s.name).join(", ") + "\n" : "") +
       "• ยกกิจกรรม " + activitiesToClone.length + " กิจกรรม ไปปี " + newYear + "\n" +
-      "• ยกน้ำหนัก 3 แหล่งและเกณฑ์แปลผลสมรรถนะไปปีใหม่\n" +
+      (usesCompetency ? "• ยกน้ำหนัก 3 แหล่งและเกณฑ์แปลผลสมรรถนะไปปีใหม่\n" : "") +
       "• ลงทะเบียนนักเรียนให้วิชาปีใหม่อัตโนมัติ\n\n" +
       "ทำแล้วย้อนกลับอัตโนมัติไม่ได้ — ตรวจให้ดีก่อนกดยืนยัน";
 
@@ -2477,9 +2479,9 @@ async function executeRollover({ resume = false } = {}) {
     // ขั้น 2 จาก 7: คัดลอกค่าตั้งเดิม 2 ชุด (อัตราส่วนคะแนน + สมรรถนะ)
     // =====================================================================
     if (needSettings) {
-      addLog("ขั้น 2 จาก 7: คัดลอกอัตราส่วนคะแนนและค่าตั้งสมรรถนะ...");
+      addLog("ขั้น 2 จาก 7: คัดลอกอัตราส่วนคะแนน" + (usesCompetency ? "และค่าตั้งสมรรถนะ" : "") + "...");
       await copyGradeWeightsToYear(src, newYear, addLog);
-      await copyCompetencySettingsToYear(src, newYear, addLog);
+      await copyCompetencySettingsToYear(src, newYear, usesCompetency ? addLog : () => {});
       runState.step = "settings";
       const { error: stErr } = await writeRolloverRunState(newYear, runState);
       if (stErr) throw stErr;

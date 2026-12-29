@@ -9,6 +9,30 @@ export function traitLevel(rows, traitId, { primary = false, half = "", term = "
   return levels.length ? Math.ceil(levels.reduce((a, b) => a + b, 0) / levels.length) : null;
 }
 
+export function activityCategoryActiveInYear(category, year) {
+  return Boolean(category.active) && (!category.start_year || Number(category.start_year) <= Number(year));
+}
+
+// ผลโอนแทนผลกิจกรรมประเภทเดียวกันเฉพาะภาคที่มีผลโอน
+export function mergePromotionActivities(activities, externalRows) {
+  const transferredTerms = new Map();
+  for (const row of externalRows) {
+    if (!transferredTerms.has(row.category_code)) transferredTerms.set(row.category_code, new Set());
+    transferredTerms.get(row.category_code).add(String(row.term));
+  }
+  const remaining = activities.filter(activity => {
+    if (!activity.activity_category) return true;
+    const terms = transferredTerms.get(activity.activity_category);
+    if (!terms) return true;
+    if (!activity.term) return !(terms.has("1") && terms.has("2"));
+    return !terms.has(String(activity.term));
+  });
+  return [
+    ...remaining.map(({ name, passed }) => ({ name, passed })),
+    ...externalRows.map(row => ({ name: `${row.category_code} ภาค ${row.term} (โอนผล)`, passed: row.passed }))
+  ];
+}
+
 // รวมผลของกิจกรรมในแต่ละประเภทตามลำดับหลักสูตร
 export function activityRows(categories, assessments, memberIds, resultById, requiredTerms, externalRows = []) {
   const mine = new Map();

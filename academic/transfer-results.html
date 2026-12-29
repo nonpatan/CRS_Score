@@ -59,6 +59,7 @@ body{overflow-x:clip!important}
 import {sb,requireAuth,signOut,getProfile,checkDepartment,getAcademicYears,getActiveYear,getStudentPlacements,
   fetchAllRows,pickCountableSubjects,percentToGrade,isAutoPresentStudent,isRegularStudent,GRADE_ORDER,isKindergartenSubject,
   loadIslamicCurriculumIds,isIslamicSubject,loadUntrackedCurriculumIds,gradeUsesCompetency} from "../supabase-client.js?v=20261227-7";
+import { activityCategoryActiveInYear } from "../shared/report-card.js?v=20261229-1";
 import {gradeLockError} from "./grade-lock.js?v=9";
 import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_ITEM_NAME, LITERACY_TITLE } from "./trait-items.js?v=2";
 const el=id=>document.getElementById(id);
@@ -76,7 +77,7 @@ async function loadYear(){
       fetchAllRows(()=>sb.from("subjects").select("*").eq("year",year)),getStudentPlacements(year),
       sb.from("core_competencies").select("id,name,seq").order("seq"),
       loadTraitItems(year),
-      sb.from("activity_categories").select("code,sort_order,active").eq("active",true).order("sort_order"),
+      sb.from("activity_categories").select("code,sort_order,active,start_year").eq("active",true).order("sort_order"),
       sb.from("competency_interpretation_levels").select("min_score,max_score,label").eq("year",year).order("min_score"),
       loadIslamicCurriculumIds(),loadUntrackedCurriculumIds("uses_competency"),loadLiteracyCurriculumIds()]);
     for(const result of [s,p,c,ac,lv])if(result.error)throw result.error;
@@ -96,7 +97,7 @@ async function loadYear(){
     islamicMemberLinks=(links.data||[]).filter(link=>!kindergartenIds.has(link.member_subject_id)&&isIslamicSubject(link.member,islamicIds));
     subjects=pickCountableSubjects(gradeSubjects,links.data||[]).sort(sortSubjects);
     islamicSubjects=pickCountableSubjects(islamicRaw,islamicMemberLinks).sort(sortSubjects);
-    placements=p.data||[];competencies=c.data||[];traits=t.traits;activityCategories=ac.data||[];transferLevels=lv.data||[];
+    placements=p.data||[];competencies=c.data||[];traits=t.traits;activityCategories=(ac.data||[]).filter(row=>activityCategoryActiveInYear(row,year));transferLevels=lv.data||[];
     renderTransferStudents();el("load-status").textContent=`โหลดปี ${year} แล้ว`;
   }catch(error){if(token!==loadSeq)return;el("load-status").textContent="โหลดไม่สำเร็จ: "+error.message+" · กดลองโหลดอีกครั้ง";el("retry").hidden=false;}
   finally{if(token===loadSeq){loading=false;lock(false);}}

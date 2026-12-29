@@ -395,7 +395,8 @@ import {
   filterPrimarySubjectsForPromotion, extendPrimaryPromotion,
   buildPrimaryCriteriaRules, primaryOverallDisplayLabel,
   traitLevelLabel, formatPrimarySubjectName, GRADE6_DOCUMENT_CHECKS
-} from "./primary-promotion.js?v=1";
+} from "./primary-promotion.js?v=2";
+import { mergePromotionActivities } from "../shared/report-card.js?v=20261229-1";
 
 document.head.insertAdjacentHTML("beforeend", `<style>${SCHOOL_LETTER_CSS}</style>`);
 
@@ -940,12 +941,18 @@ async function loadReport() {
 }
 
 async function loadPrimaryActivities(studentIds, year) {
-  const activitiesResult = await fetchAllRows(() => sb.from("competency_assessments")
-    .select("id,name").eq("year", year).eq("source_type", "กิจกรรม"));
+  const [activitiesResult, externalResult] = await Promise.all([
+    fetchAllRows(() => sb.from("competency_assessments")
+      .select("id,name,activity_category,term").eq("year", year).eq("source_type", "กิจกรรม")),
+    fetchAllRowsByIds(chunk => sb.from("external_activity_results")
+      .select("student_id,term,category_code,passed").eq("year", year).in("student_id", chunk), studentIds)
+  ]);
   if (activitiesResult.error) throw new Error("โหลดรายการกิจกรรมไม่สำเร็จ: " + activitiesResult.error.message);
+  if (externalResult.error) throw new Error("โหลดผลโอนกิจกรรมไม่สำเร็จ: " + externalResult.error.message);
   const activities = activitiesResult.data || [];
   const byStudent = new Map(studentIds.map(id => [id, []]));
-  if (!activities.length) return byStudent;
+  const externalByStudent = new Map(studentIds.map(id => [id, []]));
+  for (const row of externalResult.data || []) externalByStudent.get(row.student_id)?.push(row);
   const activityIds = activities.map(item => item.id);
   const activityById = new Map(activities.map(item => [item.id, item]));
   for (let start = 0; start < activityIds.length; start += 100) {
@@ -961,11 +968,11 @@ async function loadPrimaryActivities(studentIds, year) {
     for (const member of memberResult.data || []) {
       const activity = activityById.get(member.assessment_id);
       if (!activity) continue;
-      byStudent.get(member.student_id)?.push({ name: activity.name,
+      byStudent.get(member.student_id)?.push({ ...activity,
         passed: passByKey.get(member.assessment_id + "|" + member.student_id) ?? null });
     }
   }
-  return byStudent;
+  return new Map([...byStudent].map(([id, rows]) => [id, mergePromotionActivities(rows, externalByStudent.get(id))]));
 }
 
 async function loadPrimaryTraitResults(studentIds, year) {

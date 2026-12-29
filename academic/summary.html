@@ -827,8 +827,8 @@ import {
   subjectTotalScore, subjectCurrentScore, PRIMARY_HALVES, renderPrimaryHalfBar,
   isAutoPresentStudent, isAutoAbsentStudent, checkDepartment, getProfile,
 } from "../supabase-client.js?v=20261227-7";
-import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=17";
-import { traitLevel, activityRows, reportTerms, sortReportSubjects, primaryReportRows } from "../shared/report-card.js?v=20261121-2";
+import { initGradeReleaseTab, loadGradeReleasePlacements, releaseRooms, gradeRepairCandidates, competencyPublishRows } from "./grade-release.js?v=18";
+import { traitLevel, activityRows, reportTerms, sortReportSubjects, primaryReportRows, activityCategoryActiveInYear } from "../shared/report-card.js?v=20261229-1";
 
 import { gradeUsesLiteracy, loadLiteracyCurriculumIds, loadTraitItems, LITERACY_ITEM_NAME, LITERACY_TITLE } from "./trait-items.js?v=2";
 
@@ -5058,12 +5058,13 @@ async function pp6LoadActivities(studentId, year, terms) {
   query = query.or("term.in.(" + terms.join(",") + "),term.is.null");
   const [list, categories, external] = await Promise.all([
     query,
-    sb.from("activity_categories").select("code,sort_order,active").order("sort_order"),
+    sb.from("activity_categories").select("code,sort_order,active,start_year").order("sort_order"),
     sb.from("external_activity_results").select("term,category_code,passed").eq("student_id", studentId).eq("year", year).in("term", terms)
   ]);
   if (list.error || categories.error || external.error) throw new Error("โหลดกิจกรรมไม่สำเร็จ: " + (list.error || categories.error || external.error).message);
+  const yearCategories = (categories.data || []).map(category => ({ ...category, active: activityCategoryActiveInYear(category, year) }));
   const ids = (list.data || []).map(row => row.id);
-  if (!ids.length) return activityRows(categories.data || [], [], new Set(), new Map(), terms, external.data || []);
+  if (!ids.length) return activityRows(yearCategories, [], new Set(), new Map(), terms, external.data || []);
   const [members, results] = await Promise.all([
     sb.from("competency_assessment_members").select("assessment_id").eq("student_id", studentId).in("assessment_id", ids),
     sb.from("activity_pass_results").select("assessment_id,passed").eq("student_id", studentId).in("assessment_id", ids)
@@ -5071,7 +5072,7 @@ async function pp6LoadActivities(studentId, year, terms) {
   if (members.error || results.error) throw new Error("โหลดกิจกรรมไม่สำเร็จ: " + (members.error || results.error).message);
   const mine = new Set((members.data || []).map(row => row.assessment_id));
   const resultById = new Map((results.data || []).map(row => [row.assessment_id, row.passed]));
-  return activityRows(categories.data || [], list.data || [], mine, resultById, terms, external.data || []);
+  return activityRows(yearCategories, list.data || [], mine, resultById, terms, external.data || []);
 }
 
 async function pp6LoadCompetencies(student, year, grade, term, half = "กลางปี") {

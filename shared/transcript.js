@@ -1,6 +1,6 @@
 // ตรรกะ ปพ.1 ใช้ข้อมูลที่ผู้เรียกส่งมาเท่านั้น
 import { MS_MAKEUP_GRADE_CAP, percentToGrade } from "./grades.js?v=20261127-1";
-import { traitLevel } from "./report-card.js?v=20261121-2";
+import { traitLevel } from "./report-card.js?v=20261229-1";
 
 export const TRANSCRIPT_FORMS = Object.freeze([
   { code:"2551", label:"ปพ.1 แบบหลักสูตร 51", field:"transcript_2551", ready:true },

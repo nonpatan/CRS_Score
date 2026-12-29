@@ -1,5 +1,5 @@
 // เกณฑ์เลื่อนชั้นประถม (4 ข้อ / 5 ข้อ) และเกณฑ์จบ ป.6 — โมดูลบริสุทธิ์ไม่แตะฐานข้อมูลและ DOM
-import { traitLevel } from "../shared/report-card.js?v=20261121-2";
+import { traitLevel } from "../shared/report-card.js?v=20261229-1";
 
 export const TRAIT_LEVEL_LABELS = ["ไม่ผ่าน", "ผ่าน", "ดี", "ดีเยี่ยม"];
 export const MISSING_TRAIT_CATALOG_MESSAGE = "ไม่พบรายการประเมินของปีนี้ กรุณาติดต่อฝ่ายวิชาการ";

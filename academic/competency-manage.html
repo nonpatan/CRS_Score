@@ -329,6 +329,7 @@
 
     <div class="card" id="panel-members" role="tabpanel" aria-labelledby="tab-members">
       <div class="section" role="heading" aria-level="3">ผู้เข้าร่วม</div>
+      <p class="hint" id="member-pass-only" hidden>ยังไม่ผูกองค์ประกอบสมรรถนะ กรอกได้เฉพาะผ่าน/ไม่ผ่าน</p>
       <div id="member-list"></div>
       <div id="member-form"><details class="fold-form" id="member-add-fold"><summary>+ เพิ่มผู้เข้าร่วม</summary>
         <div class="member-tools">
@@ -393,7 +394,8 @@
 </div>
 
 <script type="module">
-import { isRegularStudent, sb, requireAuth, signOut, getProfile, getActiveYear, setActiveYear, listSelectableYears, getStudentPlacements, competencyStageForGrade, getSetting, availableCompetencyStages, KG_COMPETENCY_STAGE, getAcademicYears, fetchAllRows, canUseDepartment, GRADE_ORDER } from "../supabase-client.js?v=20261227-7";
+import { isRegularStudent, sb, requireAuth, signOut, getProfile, getActiveYear, setActiveYear, listSelectableYears, getStudentPlacements, competencyStageForGrade, getSetting, availableCompetencyStages, KG_COMPETENCY_STAGE, getAcademicYears, fetchAllRows, canUseDepartment, GRADE_ORDER, hasActiveCompetencyCurriculum, ID_CHUNK } from "../supabase-client.js?v=20261227-7";
+import { activityCategoryActiveInYear } from "../shared/report-card.js?v=20261229-1";
 import { gradeLockError, gradeRpc } from "./grade-lock.js?v=9";
 const session = await requireAuth();
 if (!session) {
@@ -409,6 +411,7 @@ let cmTerm="1", cmListScroll=0;
 let profilesById = new Map();
 let allowedCompetencyStages = [];
 let highestGrade = null;
+let usesCompetency = true;
 let categoryOverlaps = new Map(), categoryOverlapError = false;
 let addingMembers = false;
 const $ = id => document.getElementById(id);
@@ -418,8 +421,17 @@ function canManageAssessment(assessment) { return !!(assessment && (isAdmin || a
 function canEdit() { return canManageAssessment(current) || assessmentTeachers.some(teacher=>teacher.user_id===session.user.id); }
 function syncCategoryField(typeId,categoryFieldId,categorySelectId){
   const isActivity=$(typeId).value==="กิจกรรม";
-  $(categoryFieldId).style.display=isActivity&&activityCategories.length?"block":"none";
-  if(!isActivity)$(categorySelectId).value="";
+  const select=$(categorySelectId);
+  $(categoryFieldId).style.display=isActivity&&select.options.length>1?"block":"none";
+  if(!isActivity)select.value="";
+}
+function syncActivitySelection(editing = false){
+  const year=$(editing?"assessment-edit-year":"f-year").value;
+  const category=$(editing?"assessment-edit-activity-category":"f-activity-category");
+  const saved=editing&&year===editingAssessment?.year?editingAssessment.activity_category:"";
+  fillActivityCategorySelect(category,year,category.value,saved);
+  if(editing)syncCategoryField("assessment-edit-type","field-assessment-edit-activity-category","assessment-edit-activity-category");
+  else syncCategoryField("f-type","field-activity-category","f-activity-category");
 }
 function ownerLabel(assessment) {
   if (assessment.owner_id === session.user.id) return "ผู้กำหนด: คุณ";
@@ -427,10 +439,15 @@ function ownerLabel(assessment) {
   return "ผู้กำหนด: " + (owner && (owner.name || owner.email) || "ไม่ระบุ");
 }
 function fill(sel, rows, label, placeholder) { sel.innerHTML="<option value=''>"+placeholder+"</option>"; for(const r of rows){ const o=document.createElement("option"); o.value=r.id || r; o.textContent=label(r); sel.appendChild(o); } }
-function fillActivityCategorySelect(sel, preferred="", includeInactive=false) {
-  const rows=activityCategories.filter(row=>row.active!==false||(includeInactive&&row.code===preferred));
+function fillActivityCategorySelect(sel, year, preferred="", saved="") {
+  const rows=activityCategories.filter(row=>activityCategoryActiveInYear(row,year)||row.code===saved);
   sel.innerHTML="<option value=''>— ไม่อยู่ในหลักสูตร (ไม่ออก ปพ.) —</option>";
-  for(const row of rows){const option=document.createElement("option");option.value=row.code;option.textContent=row.code+(row.active===false?" (ปิดใช้งาน)":"");sel.appendChild(option);}
+  for(const row of rows){
+    const option=document.createElement("option");
+    option.value=row.code;
+    option.textContent=row.code+(activityCategoryActiveInYear(row,year)?"":" (ประเภทเดิม)");
+    sel.appendChild(option);
+  }
   sel.value=rows.some(row=>row.code===preferred)?preferred:"";
 }
 function fillSelectableYearSelect(sel, preferred, placeholder="— เลือกปี —"){
@@ -649,18 +666,36 @@ function refreshTeacherRoomFilter() {
   if(rooms.includes(keep))roomSelect.value=keep;
 }
 
+function applyNoCompetencyLabels() {
+  document.title = "กำหนดกิจกรรม — CRS MIS";
+  const setText = (selector, text) => { const el = document.querySelector(selector); if (el) el.textContent = text; };
+  setText("header h1", "กำหนดกิจกรรม");
+  setText("header p", "สร้างกิจกรรมและกำหนดผู้เข้าร่วมกับครูผู้ดูแล");
+  setText('header a[href="competency-manage.html"]', "กำหนดกิจกรรม");
+  setText('header a[href="competency-entry.html"]', "กรอกผลกิจกรรม");
+  const coreLink = document.querySelector('header a[href="competency-core.html"]');
+  if (coreLink) coreLink.hidden = true;
+  const noSel = $("cm-nosel");
+  if (noSel) noSel.textContent = "เลือกรายการเพื่อดูผู้เข้าร่วมและครูผู้ดูแล";
+  const entryLink = $("entry-link");
+  if (entryLink) entryLink.textContent = "กรอกผลกิจกรรม →";
+}
+
 async function init() {
-  const [a,c,e,p,categoryResult,highestGradeSetting] = await Promise.all([
+  const [a,c,e,p,categoryResult,highestGradeSetting,usesComp] = await Promise.all([
     sb.from("competency_assessments").select("*").order("created_at",{ascending:false}),
     sb.from("core_competencies").select("*").order("seq"),
     sb.from("core_competency_elements").select("*").order("stage").order("seq"),
     sb.from("profiles").select("id,name,email,role"),
-    sb.from("activity_categories").select("code,sort_order,active").order("sort_order"),
-    getSetting("highest_grade")
+    sb.from("activity_categories").select("code,sort_order,active,start_year").order("sort_order"),
+    getSetting("highest_grade"),
+    hasActiveCompetencyCurriculum().catch(()=>true)
   ]);
   assessments=a.data||[]; competencies=c.data||[]; elements=e.data||[];
   activityCategories=categoryResult.error?[]:(categoryResult.data||[]);
   highestGrade=highestGradeSetting;
+  usesCompetency=usesComp!==false;
+  if(!usesCompetency)applyNoCompetencyLabels();
   allowedCompetencyStages=availableCompetencyStages(highestGrade);
   allProfiles=p.data||[];
   profilesById = new Map(allProfiles.map(person => [person.id, person]));
@@ -670,8 +705,7 @@ async function init() {
   fillSelectableYearSelect($("f-year"),preferredYear);
   refreshAssessmentYearFilter();
   fill($("sel-competency"),competencies.filter(row=>row.active!==false),c=>c.name,"— เลือกสมรรถนะ —");
-  fillActivityCategorySelect($("f-activity-category"));
-  syncCategoryField("f-type","field-activity-category","f-activity-category");
+  syncActivitySelection();
   if(isAdmin){
     $("field-assessment-owner").style.display="block";
     fillOwnerSelect($("f-owner")); $("f-owner").value=session.user.id;
@@ -681,8 +715,8 @@ async function init() {
   resetMemberFilters();
   renderAssessments();
 }
-$("f-type").addEventListener("change",()=>syncCategoryField("f-type","field-activity-category","f-activity-category"));
-$("assessment-edit-type").addEventListener("change",()=>syncCategoryField("assessment-edit-type","field-assessment-edit-activity-category","assessment-edit-activity-category"));
+for(const id of ["f-type","f-year"])$(id).addEventListener("change",()=>syncActivitySelection());
+for(const id of ["assessment-edit-type","assessment-edit-year"])$(id).addEventListener("change",()=>syncActivitySelection(true));
 // เติม dropdown เลือกครูผู้รับผิดชอบ (admin เท่านั้นที่เห็นช่องนี้)
 function fillOwnerSelect(sel){
   sel.innerHTML="";
@@ -763,7 +797,7 @@ async function selectAssessment(id) {
   const selectedAssessment=current;
   const [t,m,teacherResult,placementResult]=await Promise.all([
     sb.from("competency_assessment_targets").select("*, competency:competency_id(*), element:element_id(*)").eq("assessment_id",id).order("seq"),
-    sb.from("competency_assessment_members").select("*, student:student_id(*)").eq("assessment_id",id),
+    fetchAllRows(() => sb.from("competency_assessment_members").select("*, student:student_id(*)").eq("assessment_id",id)),
     sb.from("competency_assessment_teachers").select("assessment_id,user_id,created_at").eq("assessment_id",id).order("created_at"),
     getStudentPlacements(current.year)
   ]);
@@ -892,7 +926,47 @@ function mixesKindergartenStages(stages) {
   return stages.has(KG_COMPETENCY_STAGE) && stages.size > 1;
 }
 function targetStageSet(){return new Set(targets.map(t=>t.element&&t.element.stage).filter(Boolean));}
-function renderStudents(){if(!current)return;const grade=$("filter-grade").value;const room=$("filter-room").value;const rooms=[...new Set(students.filter(s=>!grade||s.grade_level===grade).map(s=>s.classroom).filter(Boolean))].sort();const keep=room;fill($("filter-room"),rooms,x=>x,"— ทุกห้อง —");if(rooms.includes(keep))$("filter-room").value=keep;const memberIds=new Set(members.map(m=>m.student_id));const rows=students.filter(s=>(!grade||s.grade_level===grade)&&(!$("filter-room").value||s.classroom===$("filter-room").value)&&!memberIds.has(s.id));const el=$("student-picker");el.innerHTML=rows.length?"":"<div class='empty' style='padding:10px'>ไม่มีรายชื่อให้เพิ่ม</div>";if(categoryOverlapError){const note=document.createElement("div");note.className="empty-note";note.setAttribute("role","status");note.textContent="ตรวจรายชื่อที่อยู่"+current.activity_category+"อื่นไม่สำเร็จ — ระบบจะตรวจอีกครั้งตอนกดเพิ่ม";el.prepend(note);}const stages=targetStageSet();for(const s of rows){const stage=competencyStageForGrade(s.grade_level);const blocked=!stage||!stages.has(stage);const overlaps=categoryOverlaps.get(s.id)||[];const overlap=overlaps.length>0;const label=document.createElement("label");label.className="student-row"+(overlap?" overlap":blocked?" blocked":"");label.innerHTML="<input type='checkbox' value='"+s.id+"'"+((blocked||overlap)?" disabled":"")+"><div class='grow'><div class='title'>"+esc(s.name)+"</div><div class='meta'>"+esc(s.grade_level)+"/"+esc(s.classroom)+" · "+esc(s.student_no)+"</div>"+(overlap?"<div class='overlap-note'>อยู่ใน"+overlaps.map(a=>esc(a.name)).join(", ")+" ("+esc(current.activity_category)+" ภาค "+esc(current.term)+") แล้ว — ต้องเอาออกจากรายการนั้นก่อนจึงเพิ่มที่นี่ได้</div>":"")+(blocked?"<div class='block-note'>ไม่มีองค์ประกอบรองรับ"+esc(stage||"ช่วงชั้นนี้")+" — เพิ่มองค์ประกอบก่อนจึงเพิ่มนักเรียนคนนี้ได้</div>":"")+"</div>";el.appendChild(label);}}
+function renderStudents() {
+  if (!current) return;
+  const grade = $("filter-grade").value;
+  const roomSelect = $("filter-room");
+  const previousRoom = roomSelect.value;
+  const rooms = [...new Set(students.filter(s => !grade || s.grade_level === grade).map(s => s.classroom).filter(Boolean))].sort();
+  fill(roomSelect, rooms, room => room, "— ทุกห้อง —");
+  if (rooms.includes(previousRoom)) roomSelect.value = previousRoom;
+
+  const memberIds = new Set(members.map(member => member.student_id));
+  const rows = students.filter(student =>
+    (!grade || student.grade_level === grade) &&
+    (!roomSelect.value || student.classroom === roomSelect.value) && !memberIds.has(student.id));
+  const picker = $("student-picker");
+  picker.innerHTML = rows.length ? "" : "<div class='empty' style='padding:10px'>ไม่มีรายชื่อให้เพิ่ม</div>";
+  if (categoryOverlapError) {
+    const note = document.createElement("div");
+    note.className = "empty-note";
+    note.setAttribute("role","status");
+    note.textContent = "ตรวจรายชื่อที่อยู่" + current.activity_category + "อื่นไม่สำเร็จ — ระบบจะตรวจอีกครั้งตอนกดเพิ่ม";
+    picker.prepend(note);
+  }
+  const stages = targetStageSet();
+  const activityWithoutTargets = current.source_type === "กิจกรรม" && !targets.length;
+  $("member-pass-only").hidden = !(usesCompetency && activityWithoutTargets);
+  for (const student of rows) {
+    const stage = competencyStageForGrade(student.grade_level);
+    const blocked = !activityWithoutTargets && (!stage || !stages.has(stage));
+    const overlaps = categoryOverlaps.get(student.id) || [];
+    const label = document.createElement("label");
+    label.className = "student-row" + (overlaps.length ? " overlap" : blocked ? " blocked" : "");
+    label.innerHTML = "<input type='checkbox' value='" + student.id + "'" + (blocked || overlaps.length ? " disabled" : "") + ">" +
+      "<div class='grow'><div class='title'>" + esc(student.name) + "</div><div class='meta'>" +
+      esc(student.grade_level) + "/" + esc(student.classroom) + " · " + esc(student.student_no) + "</div>" +
+      (overlaps.length ? "<div class='overlap-note'>อยู่ใน" + overlaps.map(row => esc(row.name)).join(", ") + " (" +
+        esc(current.activity_category) + " ภาค " + esc(current.term) + ") แล้ว — ต้องเอาออกจากรายการนั้นก่อนจึงเพิ่มที่นี่ได้</div>" : "") +
+      (blocked ? "<div class='block-note'>ไม่มีองค์ประกอบรองรับ" + esc(stage || "ช่วงชั้นนี้") +
+        " — เพิ่มองค์ประกอบก่อนจึงเพิ่มนักเรียนคนนี้ได้</div>" : "") + "</div>";
+    picker.appendChild(label);
+  }
+}
 
 $("btn-create").onclick=async()=>{const name=$("f-name").value.trim(),year=$("f-year").value,termChoice=$("f-term").value;const sourceType=$("f-type").value;if(!name||!year||!termChoice){toast("กรอกชื่อ เลือกปีการศึกษา และภาคเรียนก่อน",false);return;}const term=termChoice==="all"?null:termChoice;const ownerId=isAdmin?($("f-owner").value||session.user.id):session.user.id;const payload={name,year,term,source_type:sourceType,owner_id:ownerId,activity_category:sourceType==="กิจกรรม"?($("f-activity-category").value||null):null};if(!activityCategories.length)delete payload.activity_category;const {data,error}=await sb.from("competency_assessments").insert(payload).select().single();if(error){toast("สร้างไม่สำเร็จ: "+error.message,false);return;}assessments.unshift(data);if(!assessmentYears.includes(year)){assessmentYears.push(year);refreshAssessmentYearFilter();}$("f-name").value="";$("f-activity-category").value="";setActiveYear(year);renderAssessments();await selectAssessment(data.id);toast("สร้างรายการแล้ว");};
 $("sel-competency").onchange=renderElements;
@@ -927,8 +1001,8 @@ async function openAssessmentModal(assessment){
   $("assessment-edit-name").value=assessment.name;
   fillSelectableYearSelect($("assessment-edit-year"),assessment.year);
   $("assessment-edit-type").value=assessment.source_type;
-  fillActivityCategorySelect($("assessment-edit-activity-category"),assessment.activity_category||"",true);
-  syncCategoryField("assessment-edit-type","field-assessment-edit-activity-category","assessment-edit-activity-category");
+  fillActivityCategorySelect($("assessment-edit-activity-category"),assessment.year,assessment.activity_category,assessment.activity_category);
+  syncActivitySelection(true);
   $("assessment-edit-term").value=assessment.term===null?"all":(assessment.term||"");
   if(isAdmin)$("assessment-edit-owner").value=assessment.owner_id;
   $("assessment-edit-lock-note").style.display="none";
@@ -1021,7 +1095,18 @@ async function addMembers(ids){if(!ids.length){toast("เลือกราย�
     const allowed=ids.filter(id=>!overlaps.has(id) && students.some(s=>s.id===id && isRegularStudent(s)));
     const skipped=ids.filter(id=>overlaps.has(id));
     if(!allowed.length){toast("ไม่ได้เพิ่ม — นักเรียนที่เลือกอยู่"+assessment.activity_category+"อื่นในภาคนี้แล้วทุกคน",false);await selectAssessment(assessment.id);return;}
-const {data:added,error}=await sb.from("competency_assessment_members").insert(allowed.map(student_id=>({assessment_id:assessment.id,student_id}))).select("id");if(error){toast("เพิ่มไม่สำเร็จ: "+error.message,false);return;}await selectAssessment(assessment.id);if(skipped.length){const names=skipped.slice(0,3).map(id=>students.find(s=>s.id===id)?.name||id).join(", ");toast("เพิ่ม "+(added||[]).length+" คน · ข้าม "+skipped.length+" คนที่อยู่"+assessment.activity_category+"อื่นแล้ว: "+names+(skipped.length>3?" และอีก "+(skipped.length-3)+" คน":""));}else toast("เพิ่มผู้เข้าร่วม "+(added||[]).length+" คนแล้ว");
+const added=[];
+    for(let offset=0;offset<allowed.length;offset+=ID_CHUNK){
+      const rows=allowed.slice(offset,offset+ID_CHUNK).map(student_id=>({assessment_id:assessment.id,student_id}));
+      const {data,error}=await sb.from("competency_assessment_members").insert(rows).select("id");
+      if(error){
+        if(current?.id===assessment.id)await selectAssessment(assessment.id);
+        toast((added.length?"เพิ่มได้ "+added.length+" คน · ":"")+"เพิ่มไม่สำเร็จ: "+error.message,false);
+        return;
+      }
+      added.push(...(data||[]));
+    }
+    if(current?.id===assessment.id)await selectAssessment(assessment.id);if(skipped.length){const names=skipped.slice(0,3).map(id=>students.find(s=>s.id===id)?.name||id).join(", ");toast("เพิ่ม "+(added||[]).length+" คน · ข้าม "+skipped.length+" คนที่อยู่"+assessment.activity_category+"อื่นแล้ว: "+names+(skipped.length>3?" และอีก "+(skipped.length-3)+" คน":""));}else toast("เพิ่มผู้เข้าร่วม "+(added||[]).length+" คนแล้ว");
   }finally{addingMembers=false;buttons.forEach((button,index)=>button.disabled=disabled[index]);}
 }
 $("btn-add-selected").onclick=()=>addMembers([...$("student-picker").querySelectorAll("input:checked:not(:disabled)")].map(i=>i.value));
@@ -1144,7 +1229,7 @@ async function removeAssessmentTeacher(teacher){
 let managePanel=0, manageAssessmentId="", creationIds=new Set(), creationObserved=false, cmPendingCreateId=null;
 function syncManageDetail() {
   if(!current)return;
-  if(manageAssessmentId!==current.id){managePanel=0;manageAssessmentId=current.id;}
+  if(manageAssessmentId!==current.id){managePanel=usesCompetency?0:1;manageAssessmentId=current.id;}
   $("detail-name").textContent=current.name;
   $("detail-term").textContent=current.term===null?"ทั้งปี (รายการเดิม)":"ภาค "+current.term+" · ประถม = "+(String(current.term)==="1"?"กลางปี":"ปลายปี");
   $("detail-category").textContent=current.activity_category?"ปพ. · "+current.activity_category:"ไม่ออก ปพ.";
@@ -1154,6 +1239,7 @@ function syncManageDetail() {
   $("detail-edit").hidden=!canManageAssessment(current);
   $("detail-more").hidden=false;
   $("detail-delete").hidden=!canManageAssessment(current);
+  $("tab-targets").hidden=!usesCompetency;
   const cards=[...$("detail").children].filter(el=>el.classList.contains("card"));
   const counts=[targets.length,members.length,new Set([current.owner_id,...assessmentTeachers.map(t=>t.user_id)]).size];
   const labels=["องค์ประกอบ","ผู้เข้าร่วม","ครูผู้ดูแล"];
@@ -1171,7 +1257,15 @@ function syncManageDetail() {
 }
 $("detail").querySelectorAll(".manage-tabs button").forEach((button,index)=>{
   button.addEventListener("click",()=>{managePanel=index;syncManageDetail();});
-  button.addEventListener("keydown",event=>{if(!["ArrowLeft","ArrowRight"].includes(event.key))return;event.preventDefault();managePanel=(index+(event.key==="ArrowLeft"?2:1))%3;syncManageDetail();$("detail").querySelectorAll(".manage-tabs button")[managePanel].focus();});
+  button.addEventListener("keydown",event=>{
+    if(!["ArrowLeft","ArrowRight"].includes(event.key))return;
+    event.preventDefault();
+    const visibleTabs=[...$("detail").querySelectorAll(".manage-tabs button:not([hidden])")];
+    const step=event.key==="ArrowLeft"?-1:1;
+    const next=visibleTabs[(visibleTabs.indexOf(button)+step+visibleTabs.length)%visibleTabs.length];
+    next.click();
+    next.focus();
+  });
 });
 function cmSelectTerm(value){
   cmTerm=value;
