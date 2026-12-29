@@ -207,6 +207,13 @@ export function classifyCourseCode(code) {
   return { course_type:match ? COURSE_TYPES[Number(match[4]) - 1] : "", learning_area:AREA_BY_CODE[text[0]] || "" };
 }
 
+export function classifySubject(subject) {
+  const { course_type:codeType, learning_area } = classifyCourseCode(subject.code);
+  const configuredType = subject.course_type;
+  const course_type = configuredType === "พื้นฐาน" || configuredType === "เพิ่มเติม" ? configuredType : codeType;
+  return { course_type, learning_area, conflictingCodeType:codeType && codeType !== course_type ? codeType : "" };
+}
+
 function curriculumDigits(grade) {
   if (!SCHOOL_GRADES.includes(grade)) return null;
   const number = Number(grade.at(-1));

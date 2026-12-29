@@ -5,7 +5,7 @@ import {
 import {
   TRANSCRIPT_FORMS, FORM_2551, enabledTranscriptForms, EXIT_LEVELS, cohortGrades, courseYears,
   cellKey, resultsBySubject, linkedResult, suggestedActivityGrade, resolveGrade
-} from "../shared/transcript.js?v=20261229-1";
+} from "../shared/transcript.js?v=20261229-2";
 
 export const scopeKey = (grade, year) => grade + "|" + year;
 
@@ -61,7 +61,7 @@ export async function loadRoster(grade, year, withNames = false) {
 
 async function loadSubjects(catalog, years, grades) {
   const rows = getRows(await fetchAllRows(() => sb.from("subjects")
-    .select("id,year,grade_level,level,term,subject_type,curriculum_id,code,name,credits")
+    .select("id,year,grade_level,level,term,subject_type,curriculum_id,code,name,credits,course_type")
     .in("year", years).in("grade_level", grades)));
   return groupBy(rows.filter(row => !isKindergartenSubject(row) &&
     catalog.curricula.get(row.curriculum_id)?.kind !== "อิสลามศึกษา"), row => scopeKey(row.grade_level, row.year));

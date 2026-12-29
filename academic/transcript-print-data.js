@@ -1,6 +1,6 @@
 import { sb, fetchAllRows, fetchAllRowsByIds } from "../supabase-client.js?v=20261227-7";
-import { FORM_2551, FIVE_TERM_MODE, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-1";
-import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-1";
+import { FORM_2551, FIVE_TERM_MODE, DOCUMENT_FIELDS, SCHOOL_FIELDS } from "../shared/transcript.js?v=20261229-2";
+import { getRows, groupBy, byId, scopeKey } from "./transcript-data.js?v=20261229-2";
 import { loadTraitItems, loadLiteracyCurriculumIds, gradeUsesLiteracy, LITERACY_TITLE } from "./trait-items.js?v=2";
 
 const fields = list => list.map(([key]) => key).join(",");

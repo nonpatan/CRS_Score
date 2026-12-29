@@ -4,15 +4,15 @@ import {
   checkCourseCriteria, readiness, fiveTermPeriods, fiveTermResults, documentDefaults, documentSaveRow, documentNumber, validDocumentNumber,
   documentIssues, sequenceDocumentNumbers, transcriptAssessments, transcriptAverages, printCriteria,
   schoolNameOnForm, transcriptGivenName, transcriptFullName
-} from "../shared/transcript.js?v=20261229-1";
-import { loadCatalog, loadCohort, getCohortCell } from "./transcript-data.js?v=20261229-1";
+} from "../shared/transcript.js?v=20261229-2";
+import { loadCatalog, loadCohort, getCohortCell } from "./transcript-data.js?v=20261229-2";
 import { escapeHtml as e, FORM_FONT, GARUDA_URL, SHEET_WIDTH_PT, renderTranscriptForm,
-  transcriptLayoutIssues } from "./transcript-form-2551.js?v=20261229-1";
+  transcriptLayoutIssues } from "./transcript-form-2551.js?v=20261229-2";
 import { isPrintSetupMissing, loadPrintData, loadSigners, loadPrintHistory, loadPrintDocuments, loadOfficialPrintKeys, savePrintSchool, savePrintDocuments,
-  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261229-1";
+  logTranscriptPrint, printKey } from "./transcript-print-data.js?v=20261229-2";
 import { CERTIFICATE_FONT, CERTIFICATE_SIDES, certificateAffiliation, certificateDigits, certificatePages,
-  certificateValues, renderCertificateForm } from "./certificate-form.js?v=20261229-1";
-import { TRANSCRIPT_TITLE, ordinaryNavClick, printSection, transcriptSections, updateTranscriptNav } from "./transcript-nav.js?v=20261229-1";
+  certificateValues, renderCertificateForm } from "./certificate-form.js?v=20261229-2";
+import { TRANSCRIPT_TITLE, ordinaryNavClick, printSection, transcriptSections, updateTranscriptNav } from "./transcript-nav.js?v=20261229-2";
 
 const $ = id => document.getElementById(id);
 const scopeUrl = new URL(location.href);

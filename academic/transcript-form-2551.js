@@ -1,6 +1,6 @@
 // พิกัดหน่วย pt ตามตัวอย่าง ปพ.1 ของโรงเรียน ทั้งสองระดับใช้กรอบ Letter เดียวกัน
 import { FIVE_TERM_MODE, LEARNING_AREAS, assessmentLabel, displayGrade, schoolNameOnForm,
-  transcriptDate, transcriptDateParts, transcriptCitizenId } from "../shared/transcript.js?v=20261229-1";
+  transcriptDate, transcriptDateParts, transcriptCitizenId } from "../shared/transcript.js?v=20261229-2";
 
 export const FORM_FONT = "CRS Transcript Sarabun";
 export const GARUDA_URL = new URL("./print-assets/garuda.png", import.meta.url).href;

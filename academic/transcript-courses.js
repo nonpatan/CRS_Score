@@ -1,11 +1,11 @@
 import { sb, requireAuth, fetchAllRows } from "../supabase-client.js?v=20261227-7";
 import {
   FORM_2551, formLabel, EXIT_LEVELS, SCHOOL_GRADES, normalizeGrade, displayGrade, validGrade,
-  cellKey, gradeSaveRows, readiness, classifyCourseCode, replaceCourseGrade, courseIdentity, LEARNING_AREAS,
+  cellKey, gradeSaveRows, readiness, classifySubject, replaceCourseGrade, courseIdentity, LEARNING_AREAS,
   COURSE_TYPES, CRITERIA_FIELDS, checkCourseCriteria, courseTotals, ONET_SUBJECTS, parseOnetScore, previewExcel
-} from "../shared/transcript.js?v=20261229-1";
-import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey } from "./transcript-data.js?v=20261229-1";
-import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261229-1";
+} from "../shared/transcript.js?v=20261229-2";
+import { byId, courseColumns, getCohortCell, getRows, groupBy, loadCatalog, loadCohort, scopeKey } from "./transcript-data.js?v=20261229-2";
+import { ordinaryNavClick, updateTranscriptNav } from "./transcript-nav.js?v=20261229-2";
 
 const $ = id => document.getElementById(id);
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char =>
@@ -822,10 +822,15 @@ function newImportRows() {
   const existingCodes = new Set(selectedCourses().map(course => course.code).filter(Boolean));
   const seq = nextSequence(selectedCourses());
   return rows.filter(row => !existingCodes.has(row.code)).map((row, index) => {
-    const classified = classifyCourseCode(row.code);
+    const { course_type, learning_area, conflictingCodeType } = classifySubject(row);
     const hours = !grade.startsWith("ป.") && Number(row.credits) > 0 ? Number(row.credits) * 40 : null;
-    return { ...classified, name:row.name, code:row.code, term:row.term, hours, seq:seq + index * 10,
-      review:hours == null ? "กรอกเวลาที่จะใช้ใน ปพ.1" : "" };
+    const notes = [];
+    if (conflictingCodeType) {
+      notes.push(`รายวิชาตั้งเป็น "${course_type}" แต่รหัสเป็นรูปแบบของ "${conflictingCodeType}" · ตรวจก่อนบันทึก`);
+    }
+    if (hours == null) notes.push("กรอกเวลาที่จะใช้ใน ปพ.1");
+    return { course_type, learning_area, name:row.name, code:row.code, term:row.term, hours, seq:seq + index * 10,
+      review:notes.join(" · ") };
   });
 }
 
